@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/Privacy-Zero%20Remote%20Image%20Upload-0f766e?style=flat-square" alt="Zero Remote Image Upload" />
 </p>
 
-[Overview](#-overview) ·
+[About](#-about-videoredoc) ·
 [Key Features](#-key-features) ·
 [Why VideoReDoc?](#-why-videoredoc) ·
 [Architecture & Tech Stack](#-architecture--tech-stack) ·
@@ -31,11 +31,16 @@
 
 ---
 
-## 📖 Overview
+## 📖 About VideoReDoc
 
-Technical talks, lectures, hands-on software tutorials, and interviews carry essential knowledge not only in speech, but also in **on-screen charts, tables, code snippets, UI settings, formulas, and architecture diagrams**.
+Videos pack valuable information not only into spoken narration and dialogue, but also into **on-screen charts, tables, code, software UI settings, formulas, and diagrams**.
 
-**VideoReDoc** extracts and filters speech and visual evidence **locally on your GPU**, then sends **only compact structured text** (zero raw frames) to a terminal AI CLI to synthesize a **standalone knowledge package** (`knowledge.md`, `data.json`, `evidence.jsonl`, cited `.webp` frames, and interactive `graphs.html`). Readers can grasp every condition, metric, and step without rewatching the video — and verify any sentence directly against its timestamped speech cue and captured slide.
+**VideoReDoc** extracts and filters speech and visual evidence **locally on your GPU**, then sends **only compact structured text** (zero raw frames) to a terminal AI CLI to produce a **standalone knowledge package** (`knowledge.md`, `data.json`, `evidence.jsonl`, cited `.webp` frames, and interactive `graphs.html`). It works across **virtually any kind of video**—lectures, interviews, storytelling, general talks, and screen-heavy technical sessions—opening up flexible ways to use your video library:
+
+- **Understand without rewatching**: Capture the full flow, claims, numbers, and steps without omissions so you can read and grasp everything without opening the video again.
+- **Ask & learn with conversational AI**: Drop the generated files (`knowledge.md`, `data.json`, `evidence.jsonl`) into ChatGPT, Claude, Gemini, or any LLM to have accurate conversations and Q&A grounded in the video—especially effective for screen-critical topics like **stock/financial chart analysis, coding, and software tutorials**.
+- **Searchable, timestamped video archiving**: Archive videos as structured documents so you can instantly find *which video* and *exact timestamp* covered a specific topic, number, or explanation.
+- **Lossless-intent comprehensive summaries**: Ideal whenever you want a thorough, verifiable summary that leaves nothing important behind.
 
 ---
 
