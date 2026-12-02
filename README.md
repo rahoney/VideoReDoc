@@ -1,0 +1,245 @@
+<div align="center">
+
+![VideoReDoc Hero Banner](assets/hero-banner.jpg)
+
+# VideoReDoc
+
+**Turn long videos into self-contained, source-verified knowledge documents — combining local GPU visual extraction with text-only LLM synthesis.**
+
+<p>
+  <b>English</b> &nbsp;|&nbsp; <a href="README.ko.md">한국어 (Korean)</a>
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14" />
+  <img src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Vite-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript React" />
+  <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
+  <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
+  <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
+  <img src="https://img.shields.io/badge/Privacy-Zero%20Remote%20Image%20Upload-0f766e?style=flat-square" alt="Zero Remote Image Upload" />
+</p>
+
+[Overview](#-overview) ·
+[Key Features](#-key-features) ·
+[Why VideoReDoc?](#-why-videoredoc) ·
+[Architecture & Tech Stack](#-architecture--tech-stack) ·
+[Outputs & Web UI](#-outputs--local-web-ui) ·
+[Installation](#-requirements--installation) ·
+[Usage](#-usage)
+
+</div>
+
+---
+
+## 📖 Overview
+
+Technical talks, lectures, hands-on software tutorials, and interviews carry essential knowledge not only in speech, but also in **on-screen charts, tables, code snippets, UI settings, formulas, and architecture diagrams**.
+
+**VideoReDoc** extracts and filters speech and visual evidence **locally on your GPU**, then sends **only compact structured text** (zero raw frames) to a terminal AI CLI to synthesize a **standalone knowledge package** (`knowledge.md`, `data.json`, `evidence.jsonl`, cited `.webp` frames, and interactive `graphs.html`). Readers can grasp every condition, metric, and step without rewatching the video — and verify any sentence directly against its timestamped speech cue and captured slide.
+
+---
+
+## ✨ Key Features
+
+| Area | Highlights |
+|---|---|
+| 🔒 **Zero Remote Image Upload** | Videos, audio tracks, and captured frames stay 100% on your machine. Only structured transcripts, OCR text, and local visual observations leave the device. |
+| 🎯 **Smart 2-Stage Local Visual Gating** | Grayscale change blocks, corner PIP presenter-motion masking, and multi-angle camera/ad deduplication precede `MiniCPM-V` classification, so `LFM3-VL` analyzes **only distinct data slides** (charts, tables, UI, code). |
+| 🧩 **4 GiB+ VRAM Isolated GPU Workers** | RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before `llama-server` loads local VLMs sequentially. |
+| ⚡ **Lossless Packing & Prompt Caching** | Dictionary + bounded delta OCR compression trims token overhead, ≥30 min videos auto-split into ≤25 min overlapping windows, and shared window context is cached across 3-pass synthesis. |
+| ✅ **Source Citations & Automated Fact Checks** | 3-pass grounded synthesis (`Ledger → Draft → Audit`) attaches `cue_ids`/`scene_ids` to every block, table, and chart, followed by automated number/unit/date cross-checking (`verify.py`). |
+| 🖥️ **Bilingual Web GUI (`EN / KO`) & Auto Export** | Built-in React workspace & document reader (English default with instant `EN / KO` toggle in the header), real-time 8-stage progress, and automatic Windows export folder sync. |
+
+---
+
+## 🏆 Why VideoReDoc?
+
+![VideoReDoc vs Existing Video Summarization Approaches](assets/comparison.svg)
+
+| Dimension | Transcript-Only Summarizers | Cloud VLM (All Frames) | **VideoReDoc (Hybrid Local-First)** |
+|---|---|---|---|
+| **Charts, Tables, Code & UI** | ❌ Misses screen-only numbers and settings | △ Sparse sampling can skip key slides | ✅ Change detection + OCR coordinates + local VLM |
+| **Presenter / Ad / Duplicate Filtering** | N/A | ❌ Sends redundant presenter cuts & banners | ✅ Corner PIP masking + multi-angle merge + VLM gate |
+| **Media & Frame Privacy** | Text only | ❌ Uploads hundreds/thousands of raw frames | ✅ **0 images uploaded** (100% local visual extraction) |
+| **Token & Cost Efficiency** | High | ❌ Heavy image-token cost on long videos | ✅ Lossless OCR compression + 3-pass prompt caching |
+| **Long-Video Stability (1h+)** | △ Context dilution & late omissions | ❌ Frequent context / image-count limits | ✅ ≤25m auto-windowing + 3–5m overlap + re-split |
+| **Fact & Citation Verification** | ❌ Manual hallucination check | ❌ Weak traceability back to frames | ✅ Per-block `cue_ids`/`scene_ids` + automated verifier |
+| **Deliverables** | Plain summary text | Unstructured markdown | ✅ `knowledge.md` + `data.json` + `evidence.jsonl` + `.webp` + `graphs.html` |
+
+---
+
+## 🏗️ Architecture & Tech Stack
+
+![VideoReDoc Hybrid Architecture](assets/architecture.svg)
+
+### Tech Stack
+
+| Layer | Languages, Frameworks & Models | Role & Design Notes |
+|---|---|---|
+| **Backend & Pipeline** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | Media probing, WebP frame extraction, persistent job queue, hash-verified resume |
+| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | Multi-video queue, live 8-stage progress bars, TOC/citation reader, instant `EN / KO` UI switch |
+| **Local Speech-to-Text** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | Validates embedded text subtitles first; otherwise runs 32s chunked VAD + gap re-ASR (`ko`/`en`/`ja`) |
+| **Visual Change Gating** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120s grayscale change blocks + 30s sweep, corner PIP motion masking, multi-angle camera & ad merging |
+| **Local GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5 rec`), `onnxruntime-gpu` | Isolated `spawn` CUDA worker (2 GiB VRAM cap), 100% VRAM release on exit, automatic CPU fallback |
+| **2-Stage Local VLMs** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | Stage 1 classifies `camera` vs `material`; Stage 2 extracts structured JSON facts & speech links only for `material` |
+| **Remote Text Synthesis** | **Codex CLI** (`gpt-6.2-sol`, `gpt-6.1-terra`), **Claude Code** (`sonnet-5.5`, `opus-5.5`), **Antigravity CLI** (`gemini-4-hydrogen`, `gemini-4-neon`) | Lossless OCR packing, auto-windowing, 3-pass (`Ledger → Draft → Audit`), Claude 1h cache / Codex `seed + fork` |
+| **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
+
+<details>
+<summary><b>Compact Dataflow Diagram (Mermaid)</b></summary>
+
+```mermaid
+flowchart TD
+    V[Video File / Optional SRT] --> A[FFmpeg 16 kHz Audio / Embedded Subtitle Check]
+    V --> F[Change Detection + PIP Mask + Multi-Angle Merge]
+    A --> STT[faster-whisper large-v3]
+    F --> OCR[RapidOCR Isolated CUDA Worker]
+    OCR --> CLS{MiniCPM-V 4.7 1B<br/>Scene Gate}
+    CLS -->|camera: presenters / subtitles / ads| SKIP[Skip VLM]
+    CLS -->|material: charts / tables / UI / code| LFM[LFM3-VL 2B Structured Analysis]
+    STT --> PACK[Lossless OCR Packing & ≤25m Windowing]
+    OCR --> PACK
+    LFM --> PACK
+    PACK --> P1[Pass 1 · Evidence Ledger]
+    P1 --> P2[Pass 2 · Independent Draft]
+    P2 --> P3[Pass 3 · Audit & Repair]
+    P3 --> VER[verify.py Automated Fact Check]
+    VER --> OUT[knowledge.md · data.json · evidence.jsonl · graphs.html]
+```
+
+</details>
+
+---
+
+## 📦 Outputs & Local Web UI
+
+Completed jobs output a clean, reader-facing package separated from temporary logs/intermediate caches, and automatically sync to Windows `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` by default.
+
+| File | Purpose |
+|---|---|
+| `knowledge.md` | Standalone document with TOC, tables, and cited frame links (distinguishing observations, speaker claims, and verified steps) |
+| `data.json` | Structured sections (`sections[].blocks[]`), tables, chart definitions, citation IDs (`cue_ids`, `scene_ids`), and `evidence_checks` |
+| `evidence.jsonl` | Timestamped raw speech cues (`cue`), OCR/VLM observations (`scene`), and first-pass ASR records (`asr_first_pass`) |
+| `images/t*.webp` | Captured key visual slides referenced by the document |
+| `graphs.html` | Self-contained local interactive charts & value tables (generated when quantitative series are verified) |
+| `export_manifest.json` | File inventory, role mapping, and SHA-256 integrity hashes |
+
+### Local Web Workspace & Document Reader Preview
+
+> Screenshots below were captured directly from the live VideoReDoc web app using **100% synthetic sample data**.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>Workspace (`EN / KO` toggle in header)</b><br/>
+      Drag-and-drop batch queue, synthesis model selector, live 8-stage progress bars, and disk capacity monitor.
+      <br/><br/>
+      <img src="assets/gui-workspace.png" alt="VideoReDoc Web Workspace Preview" />
+    </td>
+    <td width="50%" valign="top">
+      <b>Document Reader</b><br/>
+      Time-indexed TOC, structured prose &amp; tables, interactive source citation drawer, and Markdown/JSON/JSONL downloads.
+      <br/><br/>
+      <img src="assets/gui-reader.png" alt="VideoReDoc Document Reader Preview" />
+    </td>
+  </tr>
+</table>
+
+---
+
+## ⚙️ Requirements & Installation
+
+### System Requirements
+
+| Component | Requirement | Notes |
+|---|---|---|
+| **OS** | Linux / WSL2 (`x86_64`) | On Windows, WSL2 Ubuntu is recommended |
+| **Python** | **3.14** | Tested with pinned `requirements.txt` |
+| **Node.js** | **20.19+ or 22.12+** | Builds the web UI and runs GFM export link rewriting |
+| **Media Tools** | **FFmpeg 9 / ffprobe** | Must include WebP encoder and be on `PATH` |
+| **GPU (Recommended)** | **NVIDIA GPU (4 GiB+ VRAM)** + **CUDA 12+ driver** | Minimum CUDA 12 (compatible with CUDA 13/14 drivers; `setup_assets.py` provides CUDA 12/13 `llama-server` binaries; CPU fallback supported) |
+| **Disk Space** | **~8–10 GB free** | Includes ~6.2 GB of local models & runtimes in `data/o-assets/` |
+| **Remote Synthesis CLI** | Signed-in **Codex CLI (`codex`)**, **Claude Code (`claude`)**, or **Antigravity CLI (`agy`)** | Required in your terminal `PATH` for the final text synthesis stage (no separate API key setup needed; `--prepare-only` runs completely offline without any remote CLI) |
+
+> **💡 WSL Path Recommendation**: Clone and install inside the **Linux native filesystem** (e.g., `~/projects/VideoReDoc`), not `/mnt/c/...`. Frame extraction and model loading are drastically faster and avoid symlink/permission/file-lock issues. Only final exported packages are copied to your Windows folder.
+
+### Step-by-Step Setup
+
+```bash
+# 1. Clone the repository (Linux native path recommended on WSL)
+git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
+cd ~/projects/VideoReDoc
+
+# 2. Create a Python 3.14 virtual environment, install dependencies & register `vrd` / `videoredoc` CLI
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install --no-deps -e .
+python -m pip check
+
+# 3. Download & SHA-256 verify local models, RapidOCR, llama-server, and Whisper
+#    (Auto-configures GPU OCR when an NVIDIA GPU is detected; add --check to verify only)
+python3 scripts/setup_assets.py
+
+# 4. Build the local web workspace & document reader
+npm ci --prefix web && npm run build --prefix web
+```
+
+Local model weights and runtime binaries (`data/o-assets/`, ~6.2 GB) are excluded from Git and fetched from official releases by [setup_assets.py](scripts/setup_assets.py) with SHA-256 verification. Run `python3 scripts/setup_assets.py --check` anytime to verify local assets and GPU OCR readiness.
+
+---
+
+## 🚀 Usage
+
+### 1. Local Web GUI (Recommended)
+
+- **Windows (WSL)**: Double-click **`Start VideoReDoc.cmd`** in the repository folder — it starts the local server and opens `http://localhost:8766` automatically (no extra setup required; if cloned in WSL Linux, open `\\wsl$\<Distro>\home\<user>\projects\VideoReDoc` in Explorer or pin a desktop shortcut).
+- **Linux / Terminal**:
+  ```bash
+  vrd gui
+  ```
+  Then open `http://localhost:8766` (defaults to **English**; click `EN / KO` in the top bar to switch to Korean anytime).
+
+### 2. CLI Quick Start
+
+Pass a video path directly to `vrd` — no subcommand required:
+
+```bash
+vrd "lecture.mp4" --out library/sample
+```
+
+<details>
+<summary><b>Advanced CLI Examples &amp; Options</b></summary>
+
+```bash
+# Supply an existing subtitle file (.srt) to skip local STT
+vrd "workshop.mp4" --srt "workshop.srt" --out library/workshop
+
+# Choose a synthesis model and add topic/format/screen hints
+vrd "seminar.mp4" \
+  --out library/seminar \
+  --synthesis-profile codex \
+  --topic it_dev --format lecture --screen diagram --screen chart
+
+# Local-only extraction & windowing plan (no remote CLI calls)
+vrd "seminar.mp4" --out library/seminar --prepare-only
+
+# Export finished deliverables or search saved records
+vrd export library/seminar
+vrd search library/seminar "timeout"
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--out PATH` | *(required)* | Working directory for extracted intermediates and output documents |
+| `--srt PATH` | none | Use an external `.srt` file and skip local STT |
+| `--language {auto,ko,en,ja}` | `auto` | Speech recognition language (`auto` detects per segment) |
+| `--synthesis-profile` | `codex` | Remote CLI model (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-hydrogen-medium`, `gemini-neon-low`) |
+| `--sample-seconds {60,120}` | none | Keep full transcript while sampling frames at fixed intervals + window boundaries |
+| `--prepare-only` | `false` | Run local extraction & planning only (re-run without this flag to resume synthesis) |
+| `--use-local-stt` | `false` | Force local `faster-whisper` even when embedded text subtitles exist |
+| `--ko-correction` | `false` | Run an extra Codex pass on suspect Korean STT segments |
+
+*(Aliases: `videoredoc`, `vrd document ...`, and `python -m videoknow ...` are all supported.)*
+
+</details>

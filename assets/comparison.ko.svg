@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 428" width="1120" height="428" role="img" aria-labelledby="cmp-ko-title cmp-ko-desc">
+  <title id="cmp-ko-title">기존 영상 요약 방식 대비 VideoReDoc의 구조적 강점</title>
+  <desc id="cmp-ko-desc">자막 단독 요약, 클라우드 VLM 전체 프레임 전송, VideoReDoc 하이브리드 방식의 핵심 역량 비교 차트</desc>
+  <defs>
+    <style>
+      .f { font-family: Pretendard, "Noto Sans KR", "Malgun Gothic", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    </style>
+    <linearGradient id="vrdBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#086d55"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <filter id="softShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#102924" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="2" y="2" width="1116" height="424" rx="18" fill="#f9fcfb" stroke="#d5e4dd" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="32" y="42" class="f" font-size="18.5" font-weight="700" fill="#162e29">기존 영상 요약 방식 대비 VideoReDoc의 구조적 강점</text>
+  <text x="32" y="64" class="f" font-size="12.5" fill="#526b64">화면 자료 보존 · 원격 전송 효율 · 프라이버시 · 수치 검증 · 장시간 안정성 종합 비교</text>
+
+  <!-- Legend -->
+  <g transform="translate(612, 26)">
+    <rect x="0" y="0" width="14" height="14" rx="4" fill="#94a3b8"/>
+    <text x="20" y="12" class="f" font-size="12" fill="#475569">자막 단독 요약</text>
+
+    <rect x="134" y="0" width="14" height="14" rx="4" fill="#d97706"/>
+    <text x="154" y="12" class="f" font-size="12" fill="#475569">클라우드 VLM 전량 전송</text>
+
+    <rect x="318" y="0" width="14" height="14" rx="4" fill="#086d55"/>
+    <text x="338" y="12" class="f" font-size="12" font-weight="700" fill="#086d55">VideoReDoc (하이브리드)</text>
+  </g>
+
+  <!-- Left Chart Card -->
+  <g filter="url(#softShadow)">
+    <rect x="28" y="84" width="664" height="318" rx="12" fill="#ffffff" stroke="#d7e5de" stroke-width="1.2"/>
+  </g>
+
+  <!-- Grid Lines inside Chart -->
+  <g stroke="#edf3f0" stroke-width="1">
+    <line x1="210" y1="102" x2="210" y2="372"/>
+    <line x1="320" y1="102" x2="320" y2="372"/>
+    <line x1="430" y1="102" x2="430" y2="372"/>
+    <line x1="540" y1="102" x2="540" y2="372"/>
+    <line x1="650" y1="102" x2="650" y2="372"/>
+  </g>
+  <g class="f" font-size="11.5" fill="#6b847d" text-anchor="middle">
+    <text x="210" y="390">낮음</text>
+    <text x="430" y="390">보통</text>
+    <text x="650" y="390">최상</text>
+  </g>
+
+  <!-- Row 1 -->
+  <text x="46" y="128" class="f" font-size="12.5" font-weight="700" fill="#162e29">화면 차트·표·코드 보존</text>
+  <rect x="210" y="108" width="52" height="11" rx="5.5" fill="#94a3b8"/>
+  <rect x="210" y="122" width="352" height="11" rx="5.5" fill="#d97706"/>
+  <rect x="210" y="136" width="424" height="12" rx="6" fill="url(#vrdBar)"/>
+
+  <!-- Row 2 -->
+  <text x="46" y="182" class="f" font-size="12.5" font-weight="700" fill="#162e29">비용·토큰 절감 효율</text>
+  <rect x="210" y="162" width="380" height="11" rx="5.5" fill="#94a3b8"/>
+  <rect x="210" y="176" width="88" height="11" rx="5.5" fill="#d97706"/>
+  <rect x="210" y="190" width="406" height="12" rx="6" fill="url(#vrdBar)"/>
+
+  <!-- Row 3 -->
+  <text x="46" y="236" class="f" font-size="12.5" font-weight="700" fill="#162e29">영상·이미지 프라이버시</text>
+  <rect x="210" y="216" width="350" height="11" rx="5.5" fill="#94a3b8"/>
+  <rect x="210" y="230" width="76" height="11" rx="5.5" fill="#d97706"/>
+  <rect x="210" y="244" width="440" height="12" rx="6" fill="url(#vrdBar)"/>
+
+  <!-- Row 4 -->
+  <text x="46" y="290" class="f" font-size="12.5" font-weight="700" fill="#162e29">수치·출처 자동 검증</text>
+  <rect x="210" y="270" width="66" height="11" rx="5.5" fill="#94a3b8"/>
+  <rect x="210" y="284" width="154" height="11" rx="5.5" fill="#d97706"/>
+  <rect x="210" y="298" width="428" height="12" rx="6" fill="url(#vrdBar)"/>
+
+  <!-- Row 5 -->
+  <text x="46" y="344" class="f" font-size="12.5" font-weight="700" fill="#162e29">장시간(1h+) 완주 안정성</text>
+  <rect x="210" y="324" width="240" height="11" rx="5.5" fill="#94a3b8"/>
+  <rect x="210" y="338" width="132" height="11" rx="5.5" fill="#d97706"/>
+  <rect x="210" y="352" width="430" height="12" rx="6" fill="url(#vrdBar)"/>
+
+  <!-- Right Key Differentiator Cards -->
+  <g transform="translate(712, 84)">
+    <g filter="url(#softShadow)">
+      <rect x="0" y="0" width="380" height="96" rx="12" fill="#162e29"/>
+    </g>
+    <text x="18" y="30" class="f" font-size="13.5" font-weight="700" fill="#a2f4d4">1. 지능형 로컬 2단계 게이팅</text>
+    <text x="18" y="54" class="f" font-size="12" fill="#e1f3ec">발표자 클로즈업·다중 카메라 컷·광고판·코너 PIP</text>
+    <text x="18" y="73" class="f" font-size="12" fill="#e1f3ec">움직임을 로컬에서 차단해 불필요한 VLM 호출 방지</text>
+
+    <g filter="url(#softShadow)">
+      <rect x="0" y="111" width="380" height="96" rx="12" fill="#ffffff" stroke="#b9d8cb" stroke-width="1.2"/>
+    </g>
+    <text x="18" y="141" class="f" font-size="13.5" font-weight="700" fill="#086d55">2. 원격 이미지 0장 + 프롬프트 캐싱</text>
+    <text x="18" y="165" class="f" font-size="12" fill="#3a534c">무손실 압축 텍스트만 전송하고 구간별 공유 근거를</text>
+    <text x="18" y="184" class="f" font-size="12" fill="#3a534c">캐싱해 3-Pass 합성 토큰 소모 최소화</text>
+
+    <g filter="url(#softShadow)">
+      <rect x="0" y="222" width="380" height="96" rx="12" fill="#ffffff" stroke="#b9d8cb" stroke-width="1.2"/>
+    </g>
+    <text x="18" y="252" class="f" font-size="13.5" font-weight="700" fill="#086d55">3. 출처 ID 연결 &amp; 자동 수치 교차 검증</text>
+    <text x="18" y="276" class="f" font-size="12" fill="#3a534c">모든 문단·표·그래프에 발화(cue)·장면(scene) ID를</text>
+    <text x="18" y="295" class="f" font-size="12" fill="#3a534c">부착하고 원본 OCR·대사와 숫자를 자동 대조</text>
+  </g>
+</svg>

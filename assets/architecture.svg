@@ -1,0 +1,210 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1120" width="960" height="1120" role="img" aria-labelledby="arch-en-title arch-en-desc">
+  <title id="arch-en-title">VideoReDoc Hybrid Local-First Architecture</title>
+  <desc id="arch-en-desc">Vertical pipeline diagram showing Stage 1 local GPU extraction (STT, frame gating, isolated RapidOCR, 2-stage local VLM), Stage 2 text-only LLM synthesis with prompt caching and fact verification, and Stage 3 self-contained deliverables.</desc>
+  <defs>
+    <style>
+      .f { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+    <linearGradient id="hdrGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#112622"/>
+      <stop offset="100%" stop-color="#1b3f37"/>
+    </linearGradient>
+    <linearGradient id="localZone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#eef8f3"/>
+      <stop offset="100%" stop-color="#e4f3ec"/>
+    </linearGradient>
+    <linearGradient id="remoteZone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#eff5fc"/>
+      <stop offset="100%" stop-color="#e6eff9"/>
+    </linearGradient>
+    <linearGradient id="outZone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f3f9f6"/>
+      <stop offset="100%" stop-color="#e9f4ee"/>
+    </linearGradient>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#086d55"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#1d5f9e"/>
+    </marker>
+    <marker id="arrDark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#23423a"/>
+    </marker>
+    <filter id="shadow" x="-3%" y="-4%" width="106%" height="112%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#102924" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+
+  <!-- Outer Frame -->
+  <rect x="2" y="2" width="956" height="1116" rx="20" fill="#fafdfc" stroke="#d4e4dc" stroke-width="2"/>
+
+  <!-- Header -->
+  <rect x="2" y="2" width="956" height="78" rx="20" fill="url(#hdrGrad)"/>
+  <rect x="2" y="54" width="956" height="26" fill="url(#hdrGrad)"/>
+  <circle cx="38" cy="41" r="13" fill="#a2f4d4" fill-opacity="0.16" stroke="#a2f4d4" stroke-width="1.6"/>
+  <polygon points="35,35 45,41 35,47" fill="#a2f4d4"/>
+  <text x="64" y="38" class="f" font-size="22" font-weight="700" fill="#f5fffb">VideoReDoc Hybrid Architecture</text>
+  <text x="64" y="61" class="f" font-size="13.5" fill="#b9dfd2">100% local video, audio &amp; frame processing · Only compressed text evidence is sent remotely</text>
+  <rect x="696" y="23" width="236" height="34" rx="17" fill="#086d55" stroke="#5ad0aa" stroke-width="1.2"/>
+  <text x="814" y="45" text-anchor="middle" class="f" font-size="12.5" font-weight="700" fill="#ecfff7">ZERO REMOTE IMAGE UPLOAD</text>
+
+  <!-- ==================== STAGE 1: LOCAL EXTRACTION ==================== -->
+  <rect x="24" y="100" width="912" height="422" rx="16" fill="url(#localZone)" stroke="#98c7b3" stroke-width="1.6"/>
+  <rect x="42" y="116" width="218" height="30" rx="15" fill="#086d55"/>
+  <text x="151" y="136" text-anchor="middle" class="f" font-size="13" font-weight="700" fill="#ffffff">STAGE 1 · LOCAL EXTRACTION</text>
+  <text x="276" y="136" class="f" font-size="14" font-weight="600" fill="#18473b">NVIDIA GPU (4 GiB+ VRAM, CUDA 12+) · Runs 100% Offline</text>
+
+  <!-- Input Card -->
+  <g filter="url(#shadow)">
+    <rect x="42" y="160" width="876" height="58" rx="12" fill="#ffffff" stroke="#b6d7c9" stroke-width="1.3"/>
+  </g>
+  <rect x="58" y="174" width="76" height="30" rx="7" fill="#162e29"/>
+  <text x="96" y="194" text-anchor="middle" class="f" font-size="12.5" font-weight="700" fill="#a2f4d4">INPUT</text>
+  <text x="150" y="185" class="f" font-size="15.5" font-weight="700" fill="#162e29">Video File (.mp4 · .mkv · .mov · .webm) + Optional Subtitle (.srt)</text>
+  <text x="150" y="206" class="f" font-size="13" fill="#4c6961">FFmpeg 9 audio normalization (16 kHz) · Embedded subtitle gap check · WebP frame capture</text>
+
+  <!-- Split Arrows -->
+  <line x1="256" y1="218" x2="256" y2="238" stroke="#086d55" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <line x1="704" y1="218" x2="704" y2="238" stroke="#086d55" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+  <!-- Audio & Visual Track Row -->
+  <g filter="url(#shadow)">
+    <rect x="42" y="242" width="428" height="114" rx="12" fill="#ffffff" stroke="#b6d7c9" stroke-width="1.3"/>
+  </g>
+  <rect x="58" y="254" width="142" height="24" rx="6" fill="#e1f4ec"/>
+  <text x="129" y="270" text-anchor="middle" class="f" font-size="12" font-weight="700" fill="#086d55">SPEECH TRACK (STT)</text>
+  <text x="212" y="271" class="f" font-size="15" font-weight="700" fill="#162e29">faster-whisper large-v3</text>
+  <text x="58" y="298" class="f" font-size="13" fill="#3f5b53">• Skips STT when verified embedded subtitles exist</text>
+  <text x="58" y="319" class="f" font-size="13" fill="#3f5b53">• 32s chunks + VAD + automatic missed-speech re-ASR</text>
+  <text x="58" y="340" class="f" font-size="13" fill="#3f5b53">• Auto language detection (ko / en / ja) &amp; topic lexicon</text>
+
+  <g filter="url(#shadow)">
+    <rect x="490" y="242" width="428" height="114" rx="12" fill="#ffffff" stroke="#b6d7c9" stroke-width="1.3"/>
+  </g>
+  <rect x="506" y="254" width="166" height="24" rx="6" fill="#e1f4ec"/>
+  <text x="589" y="270" text-anchor="middle" class="f" font-size="12" font-weight="700" fill="#086d55">VISUAL CHANGE GATING</text>
+  <text x="684" y="271" class="f" font-size="15" font-weight="700" fill="#162e29">Smart Deduplication</text>
+  <text x="506" y="298" class="f" font-size="13" fill="#3f5b53">• 120s grayscale change blocks + 30s safety sweep</text>
+  <text x="506" y="319" class="f" font-size="13" fill="#3f5b53">• Corner PIP presenter-motion masking on static slides</text>
+  <text x="506" y="340" class="f" font-size="13" fill="#3f5b53">• Multi-angle camera cut &amp; static ad-banner merging</text>
+
+  <!-- Arrow to GPU Vision Pipeline -->
+  <line x1="704" y1="356" x2="704" y2="374" stroke="#086d55" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+  <!-- Isolated GPU OCR + 2-Stage VLM -->
+  <g filter="url(#shadow)">
+    <rect x="42" y="378" width="876" height="128" rx="12" fill="#ffffff" stroke="#086d55" stroke-width="1.6"/>
+  </g>
+  <text x="58" y="402" class="f" font-size="14" font-weight="700" fill="#086d55">Sequential Isolated GPU Workers — OCR Releases 100% VRAM Before Local VLMs Load</text>
+
+  <rect x="58" y="414" width="262" height="78" rx="9" fill="#f3faf6" stroke="#b6d7c9"/>
+  <text x="189" y="436" text-anchor="middle" class="f" font-size="14.5" font-weight="700" fill="#162e29">1. RapidOCR (CUDA Worker)</text>
+  <text x="189" y="456" text-anchor="middle" class="mono" font-size="11.5" fill="#086d55">PP-OCRv6 det · cls · KR v5 rec</text>
+  <text x="189" y="478" text-anchor="middle" class="f" font-size="12.5" fill="#446058">2 GiB VRAM cap → exits &amp; frees VRAM</text>
+
+  <line x1="320" y1="453" x2="344" y2="453" stroke="#086d55" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+  <rect x="348" y="414" width="264" height="78" rx="9" fill="#f3faf6" stroke="#b6d7c9"/>
+  <text x="480" y="436" text-anchor="middle" class="f" font-size="14.5" font-weight="700" fill="#162e29">2. MiniCPM-V 4.7 (1B Gate)</text>
+  <text x="480" y="456" text-anchor="middle" class="mono" font-size="11.5" fill="#086d55">Q4_K_M · llama-server</text>
+  <text x="480" y="478" text-anchor="middle" class="f" font-size="12.5" fill="#086d55" font-weight="600">Drops presenters/ads → keeps data slides</text>
+
+  <line x1="612" y1="453" x2="636" y2="453" stroke="#086d55" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+  <rect x="640" y="414" width="262" height="78" rx="9" fill="#e4f5ec" stroke="#086d55" stroke-width="1.3"/>
+  <text x="771" y="436" text-anchor="middle" class="f" font-size="14.5" font-weight="700" fill="#162e29">3. LFM3-VL-2B (Analyzer)</text>
+  <text x="771" y="456" text-anchor="middle" class="mono" font-size="11.5" fill="#086d55">Q4_K_M · llama-server</text>
+  <text x="771" y="478" text-anchor="middle" class="f" font-size="12.5" fill="#1c3a32">Extracts structured facts &amp; speech links</text>
+
+  <!-- ==================== BRIDGE: TEXT-ONLY BOUNDARY ==================== -->
+  <line x1="480" y1="522" x2="480" y2="562" stroke="#1d5f9e" stroke-width="2.8" marker-end="url(#arrBlue)"/>
+  <rect x="334" y="527" width="292" height="28" rx="14" fill="#162e29"/>
+  <text x="480" y="546" text-anchor="middle" class="f" font-size="12.5" font-weight="700" fill="#a2f4d4">TEXT-ONLY BOUNDARY · 0 IMAGES SENT</text>
+
+  <!-- ==================== STAGE 2: TEXT-ONLY SYNTHESIS & VERIFICATION ==================== -->
+  <rect x="24" y="568" width="912" height="314" rx="16" fill="url(#remoteZone)" stroke="#9ab8d9" stroke-width="1.6"/>
+  <rect x="42" y="584" width="296" height="30" rx="15" fill="#1d5f9e"/>
+  <text x="190" y="604" text-anchor="middle" class="f" font-size="13" font-weight="700" fill="#ffffff">STAGE 2 · TEXT-ONLY SYNTHESIS</text>
+  <text x="354" y="604" class="f" font-size="14" font-weight="600" fill="#1c4469">Codex CLI · Claude Code · Antigravity CLI</text>
+
+  <!-- Row 2A: Compact Packing & Auto-Windowing -->
+  <g filter="url(#shadow)">
+    <rect x="42" y="628" width="428" height="106" rx="12" fill="#ffffff" stroke="#b6cde4" stroke-width="1.3"/>
+  </g>
+  <rect x="58" y="640" width="184" height="24" rx="6" fill="#e4effa"/>
+  <text x="150" y="656" text-anchor="middle" class="f" font-size="12" font-weight="700" fill="#1d5f9e">COMPACT PACKING &amp; SPLIT</text>
+  <text x="58" y="684" class="f" font-size="14.5" font-weight="700" fill="#162e29">Lossless OCR Compression &amp; Windowing</text>
+  <text x="58" y="705" class="f" font-size="12.8" fill="#3e566d">• Dictionary + bounded delta chains + static UI stripping</text>
+  <text x="58" y="724" class="f" font-size="12.8" fill="#3e566d">• Auto-splits ≥30m videos into ≤25m windows (3–5m overlap)</text>
+
+  <!-- Row 2B: Automated Fact Verification -->
+  <g filter="url(#shadow)">
+    <rect x="490" y="628" width="428" height="106" rx="12" fill="#ffffff" stroke="#b6cde4" stroke-width="1.3"/>
+  </g>
+  <rect x="506" y="640" width="174" height="24" rx="6" fill="#dff5ea"/>
+  <text x="593" y="656" text-anchor="middle" class="f" font-size="12" font-weight="700" fill="#086d55">AUTOMATED FACT CHECK</text>
+  <text x="506" y="684" class="f" font-size="14.5" font-weight="700" fill="#162e29">Cross-Verification Against Raw Evidence</text>
+  <text x="506" y="705" class="f" font-size="12.8" fill="#3e566d">• Verifies numbers, units, dates &amp; chart axes vs raw OCR/STT</text>
+  <text x="506" y="724" class="f" font-size="12.8" fill="#3e566d">• Attaches cue_ids / scene_ids &amp; flags mismatches</text>
+
+  <!-- Row 2C: 3-Pass Synthesis + Prompt Caching -->
+  <g filter="url(#shadow)">
+    <rect x="42" y="748" width="876" height="118" rx="12" fill="#ffffff" stroke="#1d5f9e" stroke-width="1.5"/>
+  </g>
+  <text x="58" y="772" class="f" font-size="14.5" font-weight="700" fill="#1d5f9e">3-Pass Grounded Synthesis per Window · Shared Prompt Caching (Claude 1h Cache / Codex Seed + Fork)</text>
+
+  <rect x="58" y="786" width="262" height="64" rx="9" fill="#f1f6fc" stroke="#b6cde4"/>
+  <text x="189" y="812" text-anchor="middle" class="f" font-size="14.5" font-weight="700" fill="#162e29">Pass 1 · Evidence Ledger</text>
+  <text x="189" y="834" text-anchor="middle" class="f" font-size="12.5" fill="#465e75">Indexes claims, numbers &amp; scenes</text>
+
+  <line x1="320" y1="818" x2="344" y2="818" stroke="#1d5f9e" stroke-width="2" marker-end="url(#arrBlue)"/>
+
+  <rect x="348" y="786" width="264" height="64" rx="9" fill="#f1f6fc" stroke="#b6cde4"/>
+  <text x="480" y="812" text-anchor="middle" class="f" font-size="14.5" font-weight="700" fill="#162e29">Pass 2 · Independent Draft</text>
+  <text x="480" y="834" text-anchor="middle" class="f" font-size="12.5" fill="#465e75">Writes standalone prose, tables &amp; charts</text>
+
+  <line x1="612" y1="818" x2="636" y2="818" stroke="#1d5f9e" stroke-width="2" marker-end="url(#arrBlue)"/>
+
+  <rect x="640" y="786" width="262" height="64" rx="9" fill="#e4effa" stroke="#1d5f9e" stroke-width="1.3"/>
+  <text x="771" y="812" text-anchor="middle" class="f" font-size="14.5" font-weight="700" fill="#162e29">Pass 3 · Audit &amp; Repair</text>
+  <text x="771" y="834" text-anchor="middle" class="f" font-size="12.5" fill="#1c4469">Resolves gaps, conflicts &amp; citations</text>
+
+  <!-- Arrow Down to Stage 3 -->
+  <line x1="480" y1="882" x2="480" y2="914" stroke="#23423a" stroke-width="2.4" marker-end="url(#arrDark)"/>
+
+  <!-- ==================== STAGE 3: DELIVERABLES (2x3 GRID) ==================== -->
+  <rect x="24" y="920" width="912" height="178" rx="16" fill="url(#outZone)" stroke="#98c7b3" stroke-width="1.6"/>
+  <rect x="42" y="934" width="204" height="28" rx="14" fill="#162e29"/>
+  <text x="144" y="953" text-anchor="middle" class="f" font-size="12.5" font-weight="700" fill="#a2f4d4">STAGE 3 · DELIVERABLES</text>
+  <text x="262" y="953" class="f" font-size="14" font-weight="600" fill="#18473b">Self-Contained Knowledge Package — Readable Without Rewatching the Video</text>
+
+  <!-- 2 rows x 3 cols -->
+  <g transform="translate(42, 974)">
+    <!-- Row 1 -->
+    <rect x="0" y="0" width="282" height="50" rx="9" fill="#ffffff" stroke="#b6d7c9" stroke-width="1.2"/>
+    <text x="16" y="22" class="mono" font-size="14" font-weight="700" fill="#086d55">knowledge.md</text>
+    <text x="16" y="40" class="f" font-size="12" fill="#4a665e">Standalone explanations, tables &amp; citations</text>
+
+    <rect x="297" y="0" width="282" height="50" rx="9" fill="#ffffff" stroke="#b6d7c9" stroke-width="1.2"/>
+    <text x="313" y="22" class="mono" font-size="14" font-weight="700" fill="#086d55">data.json</text>
+    <text x="313" y="40" class="f" font-size="12" fill="#4a665e">Structured sections, tables &amp; fact checks</text>
+
+    <rect x="594" y="0" width="282" height="50" rx="9" fill="#ffffff" stroke="#b6d7c9" stroke-width="1.2"/>
+    <text x="610" y="22" class="mono" font-size="14" font-weight="700" fill="#086d55">evidence.jsonl</text>
+    <text x="610" y="40" class="f" font-size="12" fill="#4a665e">Timestamped speech cues, OCR &amp; VLM logs</text>
+
+    <!-- Row 2 -->
+    <rect x="0" y="60" width="282" height="50" rx="9" fill="#ffffff" stroke="#b6d7c9" stroke-width="1.2"/>
+    <text x="16" y="82" class="mono" font-size="14" font-weight="700" fill="#086d55">images/t*.webp</text>
+    <text x="16" y="100" class="f" font-size="12" fill="#4a665e">Key visual slides cited in the document</text>
+
+    <rect x="297" y="60" width="282" height="50" rx="9" fill="#ffffff" stroke="#b6d7c9" stroke-width="1.2"/>
+    <text x="313" y="82" class="mono" font-size="14" font-weight="700" fill="#086d55">graphs.html</text>
+    <text x="313" y="100" class="f" font-size="12" fill="#4a665e">Reproducible interactive charts &amp; tables</text>
+
+    <rect x="594" y="60" width="282" height="50" rx="9" fill="#162e29"/>
+    <text x="610" y="82" class="f" font-size="14" font-weight="700" fill="#a2f4d4">Web Reader · Auto Export</text>
+    <text x="610" y="100" class="f" font-size="12" fill="#d3ebe2">Local React GUI + SHA-256 export folder</text>
+  </g>
+</svg>

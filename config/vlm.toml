@@ -1,0 +1,67 @@
+# 화면 분석(VLM) 백엔드 설정
+# 사용: profile 이름, 또는 "profile:effort" (예: "gemini_flash:high", "claude_haiku:low", "codex_terra:medium")
+# 실패(한도 초과·타임아웃 등) 시 fallback 순서대로 넘어간다.
+#
+# effort 전달 방식
+#   agy    : 모델 이름 뒤에 붙음  gemini-3.8-flash-{low|medium|high}
+#   claude : --effort {low|medium|high|xhigh|max}
+#   codex  : -c model_reasoning_effort={low|medium|high|xhigh}
+
+default_profile = "claude_sonnet:medium"   # 정보 보존 우선 기본 프로필
+log_path = "logs/vlm_calls.jsonl"   # 호출마다 시간·성공 여부·비용 기록
+
+[profiles.gemini_flash]
+backend = "agy"
+model = "gemini-3.8-flash"
+effort = "low"
+efforts = ["low", "medium", "high"]
+timeout = 300
+fallback = ["claude_sonnet:medium"]
+
+[profiles.gemini_argon]
+backend = "agy"
+model = "gemini-4-argon"
+effort = "low"
+efforts = ["low", "medium", "high"]
+timeout = 400
+fallback = ["gemini_flash"]
+
+[profiles.claude_haiku]
+backend = "claude"
+model = "claude-haiku-5-5"
+effort = "low"
+efforts = ["low", "medium", "high"]
+timeout = 300
+fallback = ["gemini_flash"]
+
+[profiles.claude_sonnet]
+backend = "claude"
+model = "claude-sonnet-5-5"
+effort = "low"
+efforts = ["low", "medium", "high"]
+timeout = 400
+fallback = ["gemini_flash:low"]   # 속도·비용을 중시할 때도 명시적으로 선택 가능
+
+[profiles.codex_luna]
+backend = "codex"
+model = "gpt-6-luna"
+effort = "low"
+efforts = ["low", "medium", "high"]
+timeout = 400
+fallback = ["gemini_flash"]
+
+[profiles.codex_terra]
+backend = "codex"
+model = "gpt-6.1-terra"
+effort = "low"
+efforts = ["low", "medium", "high"]
+timeout = 400
+fallback = ["gemini_flash"]
+
+[profiles.codex_sol]
+backend = "codex"
+model = "gpt-6.1-sol"
+effort = "low"
+efforts = ["low", "medium", "high"]
+timeout = 400
+fallback = ["gemini_flash"]

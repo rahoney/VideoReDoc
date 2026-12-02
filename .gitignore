@@ -1,0 +1,57 @@
+# Environment and local secrets
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+
+# Python caches, build artifacts, and tool caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local runtime state, media, models, and logs
+logs/
+data/
+library/
+
+# Private agent rules, internal docs, eval datasets, and tests
+AGENTS.md
+docs/
+eval/
+tests/
+scripts/docs.py
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.lock
+
+# Web frontend build and caches
+/web/node_modules/
+/web/dist/
+/web/.vite/
+/web/*.tsbuildinfo
+npm-debug.log*
+
+# OS, WSL, and editor temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
+*:Zone.Identifier
+*.swp
+*.swo
+*~
+*.tmp
+*.bak
+.vscode/
+.idea/

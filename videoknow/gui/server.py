@@ -1,0 +1,533 @@
+"""Serve the compiled workspace and the local jobs API on loopback."""
+
+from functools import lru_cache
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from threading import Thread
+import time
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+from ..config import (
+    DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_MODELS, SYNTHESIS_PROFILE_UPDATES,
+    document_tag_catalog, export_directory, synthesis_model,
+)
+from ..delivery import MarkdownExportUnavailable, _document_files, check_markdown_export_runtime, manifest_role_files
+from ..document_notes import reader_note
+from ..media import executable
+from ..plan_o.local import ocr_files, runtime_files
+from .jobs import Jobs, checked_file, progress_bars, read, stage_records, submission_options
+
+
+@lru_cache(maxsize=128)
+def folder_size(folder):
+    return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file() and not p.is_symlink())
+
+
+@lru_cache(maxsize=256)
+def cached_manifest_roles(manifest_path, modified, size):
+    try:
+        manifest = read(manifest_path)
+        if not isinstance(manifest, dict):
+            return None, {}
+        return manifest.get("status"), manifest_role_files(manifest)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None, {}
+
+
+def _already_copied_bytes(queue, key, has_srt):
+    try:
+        folder = queue.folder(key)
+    except ValueError:
+        return 0
+    if not folder.is_dir():
+        return 0
+    copied = 0
+    for role in ("video", "srt") if has_srt else ("video",):
+        receipt = folder / f"{role}.json"
+        if not receipt.is_file():
+            continue
+        try:
+            saved = read(receipt)
+            target = checked_file(folder, saved["file"])
+            if isinstance(saved.get("size"), int) and target.stat().st_size == saved["size"]:
+                copied += saved["size"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return copied
+
+
+def is_export_bundle(path):
+    manifest_file = path / "export_manifest.json"
+    if not manifest_file.is_file():
+        return False
+    if (path / "data.json").is_file() and (path / "evidence.jsonl").is_file():
+        return True
+    try:
+        st = manifest_file.stat()
+    except OSError:
+        return False
+    status, roles = cached_manifest_roles(manifest_file, st.st_mtime_ns, st.st_size)
+    if status != "final":
+        return False
+    return (
+        "data.json" in roles
+        and "evidence.jsonl" in roles
+        and (path / roles["data.json"]).is_file()
+        and (path / roles["evidence.jsonl"]).is_file()
+    )
+
+
+def require_cli(profile):
+    label, backend, _, _ = synthesis_model(profile)
+    if not shutil.which(backend):
+        raise ValueError(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다. "
+                         "설치를 확인한 뒤 Start VideoReDoc.cmd로 서버를 다시 열어 주세요.")
+
+
+def check_local_resources(assets=ROOT / "data/o-assets"):
+    errors = []
+    for tool in ("ffmpeg", "ffprobe"):
+        try:
+            executable(tool)
+        except ValueError as exc:
+            errors.append(str(exc))
+    missing = [str(f.relative_to(assets)) for f in runtime_files(assets) if not f.is_file()]
+    if missing:
+        errors.append(f"로컬 화면 분석 모델/런타임이 없습니다: {', '.join(missing)}")
+    try:
+        ocr_files()
+    except (ImportError, ValueError, OSError) as exc:
+        errors.append(str(exc))
+    return errors
+
+
+def check_destination_warning(config):
+    try:
+        destination = export_directory(config)
+    except ValueError as exc:
+        return str(exc)
+    existing = next((p for p in (destination, *destination.parents) if p.exists()), None)
+    if existing is None or not existing.is_dir() or not os.access(existing, os.W_OK | os.X_OK):
+        return (f"최종 저장 경로에 쓸 수 없습니다 ({destination}). "
+                "로컬 준비 후 저장 위치를 변경하거나 저장을 다시 시도할 수 있습니다.")
+    return None
+
+
+class Workspace:
+    def __init__(self, queue):
+        self.queue = queue
+        self.worker = None
+
+    def kick(self):
+        self.worker = subprocess.Popen(
+            [sys.executable, "-m", "videoknow.gui.jobs", str(self.queue.root), str(self.queue.config)],
+            cwd=ROOT, stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+
+    def watch(self):
+        first = True
+        while True:
+            if self.worker is None or self.worker.poll() is not None:
+                if first or any(row["state"] in {"queued", "cloud_queued", "export_queued", "running"}
+                                for row in self.queue.all()):
+                    self.kick()
+            first = False
+            time.sleep(2)
+
+    def exports(self):
+        return {
+            "existing-" + sha256(str(path).encode()).hexdigest()[:24]: path
+            for parent in self.queue.export_roots() if parent.is_dir()
+            for path in sorted(parent.iterdir()) if path.is_dir() and not path.is_symlink()
+            and not path.name.startswith(".") and is_export_bundle(path)
+        }
+
+    def preflight(self, items, *, assets=ROOT / "data/o-assets"):
+        if not isinstance(items, list) or not items:
+            raise ValueError("점검할 작업 목록이 필요합니다")
+        common_errors = check_local_resources(assets)
+        warning = check_destination_warning(self.queue.config)
+        warnings = [warning] if warning else []
+        work_free = shutil.disk_usage(self.queue.root).free
+        available = {cli: bool(shutil.which(cli)) for cli in ("codex", "agy", "claude")}
+        default_profile = self.queue.synthesis_profile()
+        results = {}
+        runtime_checked = False
+        export_error = None
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                raise ValueError("점검 항목 형식을 확인하세요")
+            key = item["id"]
+            item_errors = list(common_errors)
+            selected_srt = item.get("has_srt")
+            has_srt = selected_srt is True
+            try:
+                if selected_srt is not None and type(selected_srt) is not bool:
+                    raise ValueError("선택한 자막 구성을 확인하세요")
+                requested = item.get("options", {})
+                if self.queue.replay_submission(key, requested, expected_srt=selected_srt) is not None:
+                    results[key] = {"ok": True, "registered": True, "errors": [], "warnings": []}
+                    continue
+                options = submission_options(
+                    requested, default_profile=default_profile, has_srt=has_srt,
+                )
+            except ValueError as exc:
+                options = None
+                item_errors.append(str(exc))
+            if options is not None and not options["prepare_only"]:
+                if not runtime_checked:
+                    try:
+                        check_markdown_export_runtime()
+                    except MarkdownExportUnavailable as exc:
+                        export_error = str(exc)
+                    runtime_checked = True
+                if export_error:
+                    item_errors.append(export_error)
+                label, backend, _, _ = synthesis_model(options["synthesis_profile"])
+                if not available[backend]:
+                    item_errors.append(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
+                if options["ko_correction"] and not available["codex"]:
+                    item_errors.append("한국어 AI 교정에는 WSL의 Codex CLI(codex)가 필요합니다.")
+            size = item.get("size")
+            if type(size) is not int or size < 1:
+                item_errors.append("영상 파일 크기를 확인할 수 없습니다.")
+            elif not item_errors:
+                needed = max(0, size - _already_copied_bytes(self.queue, key, has_srt))
+                if needed > work_free:
+                    item_errors.append("WSL 작업 디스크 여유 공간이 부족합니다.")
+                else:
+                    work_free -= needed
+            results[key] = {"ok": not item_errors, "errors": item_errors, "warnings": warnings}
+        return {"common_errors": common_errors, "warnings": warnings, "items": results}
+
+    def settings(self):
+        destination = export_directory(self.queue.config)
+        disk = next((p for p in (destination, *destination.parents) if p.is_dir()), None)
+        available = {cli: bool(shutil.which(cli)) for cli in ("codex", "agy", "claude")}
+        return {
+            "destination": str(destination),
+            "destination_free": shutil.disk_usage(disk).free if disk else None,
+            "work_directory": str(self.queue.root),
+            "work_free": shutil.disk_usage(self.queue.root).free,
+            "codex_available": available["codex"],
+            "synthesis_profile": self.queue.synthesis_profile(),
+            "synthesis_models": [{"id": key, "label": label, "available": available[backend]}
+                                 for key, (label, backend, _, _) in SYNTHESIS_MODELS.items()
+                                 if key not in SYNTHESIS_PROFILE_UPDATES],
+            "document_tags": document_tag_catalog(),
+        }
+
+    def rows(self):
+        jobs = self.queue.all()
+        for job in jobs:
+            if job["state"] == "cleaning":
+                self.queue.recover_cleanup(job["id"])
+        destinations = {job["destination"] for job in jobs} | self.queue.hidden_exports()
+        for key, path in self.exports().items():
+            if str(path) not in destinations:
+                jobs.append(dict(id=key, name=path.name, state="existing", destination=str(path)))
+        with self.queue.db() as db:
+            heartbeat = db.execute("SELECT value FROM setting WHERE name='heartbeat'").fetchone()
+        result = []
+        for job in jobs:
+            row = {k: v for k, v in job.items() if k not in {"manifest_hash", "options"}}
+            row["progress"] = stage_records(row.get("progress", "{}"))
+            if "options" in job:
+                options = json.loads(job["options"])
+                profile = options.get("synthesis_profile")
+                row["synthesis_label"] = synthesis_model(profile)[0] if profile else "Codex"
+                row["prepare_only"] = options.get("prepare_only", False)
+            if row["state"] in {"running", "cloud_queued", "export_queued"}:
+                row["bars"] = progress_bars(row["progress"], options, row["state"])
+            if heartbeat and row["state"] == "running":
+                row["heartbeat"] = float(heartbeat["value"])
+            if job["state"] in {"saved", "cleanup_failed"} and not job["cleaned"]:
+                folder = self.queue.folder(job["id"])
+                if folder.is_dir() and folder.resolve() == folder:
+                    row["work_directory"] = str(folder)
+                    try:
+                        row["bytes"] = folder_size(folder)
+                    except OSError:
+                        row["bytes"] = None
+            result.append(row)
+        return result
+
+    def reader(self, key):
+        if key.startswith("existing-"):
+            root = self.exports().get(key)
+            if root is None:
+                raise FileNotFoundError("내보낸 문서를 찾을 수 없습니다")
+        else:
+            row = self.queue.get(key)
+            if row["state"] in {"saved", "cleaning", "cleanup_failed"}:
+                root = Path(row["destination"])
+            elif row["state"] in {"document", "export_queued", "export_failed"}:
+                root = self.queue.folder(key) / "run"
+                files, details = _document_files(root)
+                return root, files, details["scene_images"]
+            else:
+                raise ValueError("최종 문서가 준비되면 열 수 있습니다")
+        manifest = read(checked_file(root, "export_manifest.json"))
+        if manifest["status"] != "final":
+            raise ValueError("최종 저장된 묶음만 열 수 있습니다")
+        roles = manifest_role_files(manifest)
+        files = dict(roles)
+        for actual in roles.values():
+            files.setdefault(actual, actual)
+        return root, files, {k: v for k, v in manifest.get("scene_images", {}).items() if v in files}
+
+
+@lru_cache(maxsize=6)
+def evidence_rows(path, modified):
+    rows = {}
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            key = row.get(row["kind"] + "_id")
+            if row["kind"] in {"scene", "cue"} and key is not None:
+                rows[row["kind"], str(key)] = row
+    return rows
+
+
+class Server(ThreadingHTTPServer):
+    def __init__(self, address, workspace, assets):
+        super().__init__(address, Handler)
+        self.workspace = workspace
+        self.assets = assets
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.dispatch("GET")
+
+    def do_POST(self):
+        self.dispatch("POST")
+
+    def setup(self):
+        self.request.settimeout(120)
+        super().setup()
+
+    def dispatch(self, method):
+        host = self.headers.get("Host", "")
+        if not re.fullmatch(r"(localhost|127\.0\.0\.1)(:\d{1,5})?", host):
+            self.connection.close()
+            return
+        if method == "POST" and self.headers.get("Origin") != f"http://{host}":
+            self.send_json({"error": "로컬 GUI에서 요청하세요"}, 403)
+            return
+        try:
+            target = urlsplit(self.path)
+            if not target.path.startswith("/api/"):
+                if method != "GET":
+                    raise FileNotFoundError
+                relative = unquote(target.path.lstrip("/")) or "index.html"
+                self.send_file(checked_file(self.server.assets, relative))
+                return
+            parts = [unquote(part) for part in target.path[5:].split("/")]
+            self.api(method, parts, parse_qs(target.query))
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except FileNotFoundError as exc:
+            self.send_json({"error": str(exc) or "파일 또는 작업을 찾을 수 없습니다"}, 404)
+        except BlockingIOError:
+            self.send_json({"error": "이 작업을 처리 중입니다. 잠시 뒤 다시 시도하세요"}, 409)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            self.send_json({"error": str(exc)}, 400)
+
+    def api(self, method, parts, query):
+        ws = self.server.workspace
+        queue = ws.queue
+        if method == "GET" and parts == ["health"]:
+            body = str(ROOT).encode("utf-8")
+            self.headers_for(200, "text/plain; charset=utf-8", len(body))
+            self.wfile.write(body)
+        elif parts == ["settings"]:
+            if method == "POST":
+                body = self.read_json()
+                if body.keys() == {"directory"}:
+                    queue.change_export_directory(body["directory"])
+                elif body.keys() == {"synthesis_profile"}:
+                    queue.set_synthesis_profile(body["synthesis_profile"])
+                else:
+                    raise ValueError("저장 위치 또는 최종 정리 모델을 지정하세요")
+            self.send_json(ws.settings())
+        elif method == "POST" and parts == ["preflight"]:
+            self.send_json(ws.preflight(self.read_json().get("items")))
+        elif method == "GET" and parts == ["jobs"]:
+            self.send_json(ws.rows())
+        elif method == "POST" and parts == ["jobs"]:
+            body = self.read_json()
+
+            def check_resources(options):
+                if not options["prepare_only"]:
+                    check_markdown_export_runtime()
+                    require_cli(options["synthesis_profile"])
+                    if options["ko_correction"]:
+                        require_cli(DEFAULT_SYNTHESIS)
+
+            self.send_json(
+                queue.submit(body["id"], body["options"], expected_srt=body.get("has_srt"),
+                             check_resources=check_resources),
+                202,
+            )
+        elif method == "POST" and parts == ["inputs"]:
+            if self.headers.get("Content-Type") != "application/octet-stream" or self.headers.get("Transfer-Encoding"):
+                raise ValueError("파일의 크기와 바이너리 입력이 필요합니다")
+            key, role, name = (query[field][0] for field in ("id", "role", "name"))
+            self.send_json(queue.upload(key, role, name, self.rfile, int(self.headers["Content-Length"])))
+        elif method == "POST" and parts == ["inputs", "discard"]:
+            queue.discard(self.read_json()["id"])
+            self.send_json({})
+        elif method == "POST" and parts == ["jobs", "cleanup"]:
+            ids = self.read_json()["ids"]
+            if not isinstance(ids, list) or not ids or any(not isinstance(key, str) for key in ids):
+                raise ValueError("선택한 작업 목록을 확인하세요")
+            results = {}
+            for key in dict.fromkeys(ids):
+                try:
+                    queue.cleanup(key)
+                    folder_size.cache_clear()
+                    results[key] = None
+                except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                    results[key] = str(exc)
+            self.send_json(results)
+        elif method == "POST" and parts == ["jobs", "delete"]:
+            ids = self.read_json()["ids"]
+            if not isinstance(ids, list) or not ids or any(not isinstance(key, str) for key in ids):
+                raise ValueError("삭제할 작업 목록을 확인하세요")
+            exports = ws.exports()
+            results = {}
+            for key in dict.fromkeys(ids):
+                try:
+                    if key.startswith("existing-"):
+                        path = exports.get(key)
+                        if path is None:
+                            raise FileNotFoundError("작업을 찾을 수 없습니다")
+                        queue.hide_export(str(path))
+                    else:
+                        queue.remove(key)
+                        folder_size.cache_clear()
+                    results[key] = None
+                except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                    results[key] = str(exc)
+            self.send_json(results)
+        elif len(parts) >= 2 and parts[0] == "jobs":
+            key = parts[1]
+            if method == "GET" and len(parts) == 2:
+                row = next((row for row in ws.rows() if row["id"] == key), None)
+                if row is None:
+                    raise FileNotFoundError("작업을 찾을 수 없습니다")
+                self.send_json(row)
+            elif method == "POST" and len(parts) == 3 and parts[2] in {"resume", "export"}:
+                if parts[2] == "resume":
+                    job = queue.get(key)
+                    options = json.loads(job["options"])
+                    plan_ready = (queue.folder(key) / "run/plan.json").is_file()
+                    if not plan_ready:
+                        local_errors = check_local_resources()
+                        if local_errors:
+                            raise ValueError(" · ".join(local_errors))
+                    if job["state"] == "prepared" or not options.get("prepare_only"):
+                        check_markdown_export_runtime()
+                        require_cli(options.get("synthesis_profile", DEFAULT_SYNTHESIS))
+                        if options.get("ko_correction") and not plan_ready and not (queue.folder(key) / "srt.json").exists():
+                            require_cli(DEFAULT_SYNTHESIS)
+                self.send_json(queue.action(key, parts[2], self.read_json().get("name")), 202)
+            elif method == "GET":
+                self.serve_reader(key, parts[2:], query)
+            else:
+                raise FileNotFoundError
+        else:
+            raise FileNotFoundError
+
+    def serve_reader(self, key, parts, query):
+        root, files, images = self.server.workspace.reader(key)
+        if parts == ["document"]:
+            result = read(checked_file(root, files["data.json"]))
+            result["uncertainties"] = [reader_note(note) for note in result.get("uncertainties", [])]
+            name = root.name if key.startswith("existing-") else self.server.workspace.queue.get(key)["name"]
+            self.send_json(dict(data=result, graphs="graphs.html" in files, review="review.md" in files, name=name))
+        elif parts == ["evidence"]:
+            path = checked_file(root, files["evidence.jsonl"])
+            rows = evidence_rows(path, path.stat().st_mtime_ns)
+            sources = []
+            for kind in ("cue", "scene"):
+                for ref in query.get(kind, []):
+                    row = rows.get((kind, ref))
+                    if row:
+                        sources.append(dict(row, image=ref in images if kind == "scene" else False))
+            self.send_json(sources)
+        elif len(parts) == 2 and parts[0] == "files" and parts[1] in files:
+            self.send_file(checked_file(root, files[parts[1]]), artifact=True)
+        elif len(parts) == 2 and parts[0] == "image" and parts[1] in images:
+            self.send_file(checked_file(root, files[images[parts[1]]]), artifact=True)
+        else:
+            raise FileNotFoundError
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= 65_536 or self.headers.get_content_type() != "application/json":
+            raise ValueError("JSON 요청을 확인하세요")
+        body = json.loads(self.rfile.read(length))
+        if not isinstance(body, dict):
+            raise ValueError("JSON 객체가 필요합니다")
+        return body
+
+    def send_json(self, payload, status=200):
+        body = json.dumps(payload, ensure_ascii=False).encode()
+        try:
+            self.headers_for(status, "application/json; charset=utf-8", len(body))
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def headers_for(self, status, kind, size, *, graph=False, download=None):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(size))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+                         if graph else "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'")
+        if download:
+            ascii_name = re.sub(r'[^A-Za-z0-9._ -]', "_", download).strip() or "download"
+            encoded = quote(download, safe="")
+            self.send_header(
+                "Content-Disposition",
+                f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}',
+            )
+        self.end_headers()
+
+    def send_file(self, path, *, artifact=False):
+        graph = artifact and path.name == "graphs.html"
+        download = path.name if artifact and not graph and path.suffix != ".webp" else None
+        with path.open("rb") as stream:
+            size = path.stat().st_size
+            self.headers_for(200, mimetypes.guess_type(path)[0] or "application/octet-stream",
+                             size, graph=graph, download=download)
+            shutil.copyfileobj(stream, self.wfile)
+
+
+def serve(port, state, config):
+    assets = ROOT / "web/dist"
+    if not (assets / "index.html").is_file():
+        raise ValueError("먼저 npm ci --prefix web 및 npm run build --prefix web을 실행하세요")
+    export_directory(config, create_default=True)
+    workspace = Workspace(Jobs(state, config))
+    with Server(("127.0.0.1", port), workspace, assets) as server:
+        Thread(target=workspace.watch, daemon=True).start()
+        print(f"http://localhost:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass

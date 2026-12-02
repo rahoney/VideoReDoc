@@ -1,0 +1,32 @@
+# 정식 실행기 기본 역할. 화면 전체형 영상+기존 자막의 실제 추출과 저장 결과 조립 지원.
+schema_version = 1
+
+[detail]
+primary = "claude_sonnet:medium"
+secondary = "gemini_flash:low"
+batch_size = 4
+workers = 3
+width = 1280
+quality = 85
+
+[speech]
+profile = "claude_sonnet:medium"
+active_max_characters = 4000
+context_max_characters = 6000
+context_cues_each_side = 2
+context_seconds_each_side = 30
+max_attempts = 2
+
+[relevance]
+selector = "claude_sonnet:medium"
+overview_batch_size = 8
+source_width = 1920
+overview_width = 960
+
+[structure]
+stable_observations = 2
+chapter_window_seconds = 30
+typing_stable_seconds = 1
+
+[export]
+directory = "@downloads"
