@@ -17,6 +17,7 @@
   <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
   <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
   <img src="https://img.shields.io/badge/Privacy-Zero%20Remote%20Image%20Upload-0f766e?style=flat-square" alt="Zero Remote Image Upload" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-1d5f9e?style=flat-square" alt="License: AGPL v3" /></a>
 </p>
 
 [About](#-about-videoredoc) ·
@@ -254,3 +255,11 @@ vrd search library/seminar "timeout"
 *(Aliases: `videoredoc`, `vrd document ...`, and `python -m videoknow ...` are all supported.)*
 
 </details>
+
+---
+
+## 📄 License
+
+VideoReDoc is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
+
+External models and runtime binaries downloaded at install time by [setup_assets.py](scripts/setup_assets.py) (`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`) are not bundled in this repository and remain subject to their respective upstream licenses.

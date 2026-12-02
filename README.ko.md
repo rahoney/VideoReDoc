@@ -17,6 +17,7 @@
   <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
   <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
   <img src="https://img.shields.io/badge/Privacy-Zero%20Remote%20Image%20Upload-0f766e?style=flat-square" alt="Zero Remote Image Upload" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-1d5f9e?style=flat-square" alt="License: AGPL v3" /></a>
 </p>
 
 [소개](#-videoredoc-소개) ·
@@ -254,3 +255,11 @@ vrd search library/seminar "타임아웃"
 *(별칭: `videoredoc`, `vrd document ...`, `python -m videoknow ...` 모두 동일하게 지원됩니다.)*
 
 </details>
+
+---
+
+## 📄 라이선스
+
+VideoReDoc은 **GNU Affero General Public License v3.0 (AGPL-3.0)** 을 따릅니다. 전문은 [LICENSE](LICENSE)를 참고하세요.
+
+설치 시 [setup_assets.py](scripts/setup_assets.py)로 내려받는 외부 모델·런타임(`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`)은 본 저장소에 포함되지 않으며, 각 배포처의 원래 라이선스를 따릅니다.

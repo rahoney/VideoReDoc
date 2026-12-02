@@ -7,6 +7,7 @@ name = "videoredoc"
 version = "0.1.0"
 description = "Convert long videos into self-contained, source-verified knowledge documents via local GPU extraction and text-only LLM synthesis."
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.14"
 
 [project.scripts]
