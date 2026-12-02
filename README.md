@@ -163,29 +163,35 @@ Completed jobs output a clean, reader-facing package separated from temporary lo
 
 > **💡 WSL Path Recommendation**: Clone and install inside the **Linux native filesystem** (e.g., `~/projects/VideoReDoc`), not `/mnt/c/...`. Frame extraction and model loading are drastically faster and avoid symlink/permission/file-lock issues. Only final exported packages are copied to your Windows folder.
 
-### Step-by-Step Setup
+### Quick Install (Recommended)
 
 ```bash
-# 1. Clone the repository (Linux native path recommended on WSL)
+# Clone into a Linux native path and run the one-command installer
 git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
-cd ~/projects/VideoReDoc
+cd ~/projects/VideoReDoc && ./scripts/install.sh
+```
 
-# 2. Create a Python 3.14 virtual environment, install dependencies & register `vrd` / `videoredoc` CLI
+[install.sh](scripts/install.sh) checks prerequisites (Python 3.14, FFmpeg, Node.js, GPU, AI CLIs), creates `.venv`, registers `vrd` / `videoredoc`, downloads & SHA-256 verifies local AI assets (`data/o-assets/`, ~6.2 GB) via [setup_assets.py](scripts/setup_assets.py), auto-configures GPU OCR when an NVIDIA GPU is detected, and builds the web UI. Run `./scripts/install.sh --check` anytime to inspect prerequisites without modifying files.
+
+<details>
+<summary><b>Manual Step-by-Step Setup</b></summary>
+
+```bash
+# 1. Create a Python 3.14 virtual environment, install dependencies & register `vrd` / `videoredoc`
 python3.14 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m pip install --no-deps -e .
 python -m pip check
 
-# 3. Download & SHA-256 verify local models, RapidOCR, llama-server, and Whisper
-#    (Auto-configures GPU OCR when an NVIDIA GPU is detected; add --check to verify only)
-python3 scripts/setup_assets.py
+# 2. Download & SHA-256 verify local models, RapidOCR, llama-server, and Whisper (~6.2 GB)
+python3 scripts/setup_assets.py          # verify only: --check
 
-# 4. Build the local web workspace & document reader
+# 3. Build the local web workspace & document reader
 npm ci --prefix web && npm run build --prefix web
 ```
 
-Local model weights and runtime binaries (`data/o-assets/`, ~6.2 GB) are excluded from Git and fetched from official releases by [setup_assets.py](scripts/setup_assets.py) with SHA-256 verification. Run `python3 scripts/setup_assets.py --check` anytime to verify local assets and GPU OCR readiness.
+</details>
 
 ---
 

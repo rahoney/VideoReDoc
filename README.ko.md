@@ -163,29 +163,35 @@ flowchart TD
 
 > **💡 WSL 설치 경로 권장**: WSL 환경에서는 Windows 드라이브(`/mnt/c/...`)보다 **Linux 네이티브 경로**(예: `~/projects/VideoReDoc`)에 클론·설치하세요. 프레임 추출·모델 로딩 I/O 속도가 훨씬 빠르고 심볼릭 링크·실행 권한·파일 잠금 문제를 피할 수 있습니다. 최종 결과물만 Windows 폴더로 자동 내보내기됩니다.
 
-### 단계별 설치
+### 원클릭 설치 (권장)
 
 ```bash
-# 1. 저장소 클론 (Linux 네이티브 경로 권장)
+# Linux 네이티브 경로에 클론 후 설치 스크립트 한 줄 실행
 git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
-cd ~/projects/VideoReDoc
+cd ~/projects/VideoReDoc && ./scripts/install.sh
+```
 
-# 2. Python 3.14 가상 환경 생성, 의존성 설치 및 `vrd` / `videoredoc` 명령 등록
+[install.sh](scripts/install.sh)가 필수 환경(Python 3.14, FFmpeg, Node.js, GPU, AI CLI)을 점검한 뒤 `.venv` 생성, `vrd` / `videoredoc` 명령 등록, [setup_assets.py](scripts/setup_assets.py)를 통한 로컬 모델·런타임 자산(`data/o-assets/`, 약 6.2 GB) 다운로드·SHA-256 검증·GPU OCR 자동 설정, 웹 UI 빌드까지 한 번에 완료합니다. 변경 없이 환경만 점검하려면 `./scripts/install.sh --check`를 실행하세요.
+
+<details>
+<summary><b>수동 단계별 설치 방법 보기</b></summary>
+
+```bash
+# 1. Python 3.14 가상 환경 생성, 의존성 설치 및 `vrd` / `videoredoc` 명령 등록
 python3.14 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m pip install --no-deps -e .
 python -m pip check
 
-# 3. 로컬 모델·RapidOCR·llama-server·Whisper 자산 다운로드 및 SHA-256 검증
-#    (NVIDIA GPU 감지 시 GPU OCR 런타임 자동 설정 · 상태 점검만 실행: --check)
-python3 scripts/setup_assets.py
+# 2. 로컬 모델·RapidOCR·llama-server·Whisper 자산 다운로드 및 SHA-256 검증 (약 6.2 GB)
+python3 scripts/setup_assets.py          # 상태 점검만 실행: --check
 
-# 4. 웹 워크스페이스 & 문서 리더 빌드
+# 3. 웹 워크스페이스 & 문서 리더 빌드
 npm ci --prefix web && npm run build --prefix web
 ```
 
-로컬 모델과 런타임 바이너리(`data/o-assets/`, 약 6.2 GB)는 Git 저장소에 포함하지 않고 [setup_assets.py](scripts/setup_assets.py)가 공식 배포처에서 내려받아 SHA-256 해시를 검증합니다. 언제든 `python3 scripts/setup_assets.py --check`로 자산과 GPU OCR 준비 상태를 점검할 수 있습니다.
+</details>
 
 ---
 
