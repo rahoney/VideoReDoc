@@ -1,13 +1,13 @@
 # Tested on Linux/WSL x86_64 with Python 3.14.
 # System tools, CUDA driver and model assets are listed in README.md.
 anyio==4.16.0
-av==16.1.0
+av==18.1.1
 certifi==2026.10.23
 chardet==7.7.0
 charset-normalizer==3.5.2
 click==8.5.1
 colorlog==6.12.0
-ctranslate2==4.8.5
+ctranslate2==4.9.1
 faster-whisper==1.2.1
 filelock==4.2.9
 flatbuffers==25.12.19
@@ -26,7 +26,7 @@ nvidia-cuda-runtime-cu12==12.9.79; sys_platform == "linux"
 nvidia-cudnn-cu12==9.28.1.4; sys_platform == "linux"
 omegaconf==2.4.0
 onnxruntime==1.31.1
-opencv-python-headless==5.0.0.93
+opencv-python-headless==5.1.0.95
 packaging==26.3
 pillow==13.0.0
 protobuf==7.36.2
