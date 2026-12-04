@@ -8,9 +8,14 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from .config import (
+    DEFAULT_OCR_LANGUAGE,
+    DEFAULT_OUTPUT_LANGUAGE,
     DEFAULT_SYNTHESIS,
     DOCUMENT_TAGS,
+    OCR_LANGUAGES,
+    OUTPUT_LANGUAGES,
     ROOT,
+    SPEECH_LANGUAGES,
     SYNTHESIS_MODELS,
     normalize_document_tags,
     synthesis_model,
@@ -30,7 +35,19 @@ def configure(commands):
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--srt", type=Path, help="제공한 SRT를 그대로 사용")
     parser.add_argument(
-        "--language", choices=("auto", "ko", "en", "ja"), default="auto"
+        "--language", choices=SPEECH_LANGUAGES, default="auto"
+    )
+    parser.add_argument(
+        "--output-language",
+        choices=OUTPUT_LANGUAGES,
+        default=DEFAULT_OUTPUT_LANGUAGE,
+        help="최종 문서 출력 언어",
+    )
+    parser.add_argument(
+        "--ocr-language",
+        choices=OCR_LANGUAGES,
+        default=DEFAULT_OCR_LANGUAGE,
+        help="로컬 OCR 문자셋 모델 (auto, ko, multi)",
     )
     parser.add_argument("--profile", choices=("general", "none", "stock"), default="general")
     parser.add_argument(
@@ -107,16 +124,22 @@ def document(
     progress=lambda stage: None,
     stage=None,
     defer_synthesis=False,
+    output_language=DEFAULT_OUTPUT_LANGUAGE,
+    ocr_language=DEFAULT_OCR_LANGUAGE,
 ):
     """Return the reader entry path (or plan.json for a local preparation)."""
     video, out = Path(video).resolve(), Path(out).resolve()
     _, backend, model, effort = synthesis_model(synthesis_profile)
-    if language not in ("auto", "ko", "en", "ja") or profile not in (
+    if language not in SPEECH_LANGUAGES or profile not in (
         "general",
         "none",
         "stock",
     ):
         raise ValueError("지원하지 않는 전사 언어 또는 프로필입니다")
+    if output_language not in OUTPUT_LANGUAGES:
+        raise ValueError("지원하지 않는 출력 언어입니다")
+    if ocr_language not in OCR_LANGUAGES:
+        raise ValueError("지원하지 않는 OCR 언어입니다")
     if audio_preset not in (
         "clean",
         "boost",
@@ -215,6 +238,8 @@ def document(
             captured=capture.result() if capture else None,
             document_tags=normalized_tags,
             tag_hint=tag_hint,
+            output_language=output_language,
+            ocr_language=ocr_language,
         )
         prepared = prepare_only or defer_synthesis
         progress("준비 완료" if prepared else "문서 완료")
@@ -249,4 +274,5 @@ def finish_document(out, *, stage=None):
         document_tags=settings.get("document_tags"), tag_hint=settings.get("tag_hint"),
         video_name=settings.get("video_name"),
         resume_prepared=True,
+        output_language=settings.get("output_language", DEFAULT_OUTPUT_LANGUAGE),
     )

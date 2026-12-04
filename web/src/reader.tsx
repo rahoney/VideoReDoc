@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api, clock } from './api'
-import { MEANING_LABELS, translateCheckStatus, useLang } from './i18n'
+import { translateCheckStatus, translateMeaningLabel, useLang } from './i18n'
 
 type Cites = { cue_ids?: number[]; scene_ids?: string[] }
 type Block = Cites & { id: string; text: string }
@@ -37,8 +37,7 @@ function Markdown({ text }: { text: string }) {
 const PAGE_SIZE = 20
 
 export default function Documents({ id }: { id: string | null }) {
-  const { lang } = useLang()
-  const ko = lang === 'ko'
+  const { t } = useLang()
   const list = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ id: string; name: string; state: string }[]>('/jobs'), refetchInterval: 3000 })
   const [expanded, setExpanded] = useState(true)
   const [page, setPage] = useState(0)
@@ -50,10 +49,10 @@ export default function Documents({ id }: { id: string | null }) {
       <div className="panel">
         <div className="panel-title jobs-title">
           <div className="section-icon"><BookOpen size={20} /></div>
-          <h2 id="library-title">{ko ? '완료된 문서' : 'Completed Documents'}</h2>
-          <span className="count">{ko ? `${complete.length}개` : `${complete.length}`}</span>
-          <button className="button outline ml-auto" aria-expanded={expanded} aria-controls="document-list"
-            onClick={() => setExpanded(!expanded)}><ChevronDown size={16} />{expanded ? (ko ? '목록 접기' : 'Collapse') : (ko ? '목록 펼치기' : 'Expand')}</button>
+          <h2 id="library-title">{t('completedDocs')}</h2>
+          <span className="count">{t('docsCount', { count: complete.length })}</span>
+          <button className="button outline ms-auto" aria-expanded={expanded} aria-controls="document-list"
+            onClick={() => setExpanded(!expanded)}><ChevronDown size={16} />{expanded ? t('collapse') : t('expand')}</button>
         </div>
         <div id="document-list" hidden={!expanded}>
           {list.isError && <p className="alert error" role="alert">{String(list.error)}</p>}
@@ -61,11 +60,11 @@ export default function Documents({ id }: { id: string | null }) {
             {complete.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE).map(job => <li key={job.id}>
               <a href={'#document=' + job.id} aria-current={job.id === id ? 'page' : undefined}><FileText size={16} />{job.name}</a>
             </li>)}
-          </ul> : <p className="empty">{list.isPending ? (ko ? '문서를 찾는 중입니다…' : 'Searching for documents…') : (ko ? '완료된 문서가 없습니다.' : 'No completed documents yet.')}</p>}
-          {pageCount > 1 && <nav className="document-pagination" aria-label={ko ? '문서 목록 페이지' : 'Document list pages'}>
-            <button type="button" className="button outline" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>{ko ? '이전' : 'Previous'}</button>
+          </ul> : <p className="empty">{list.isPending ? t('searchingDocs') : t('noCompletedDocs')}</p>}
+          {pageCount > 1 && <nav className="document-pagination" aria-label={t('docListPages')}>
+            <button type="button" className="button outline" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>{t('prev')}</button>
             <span>{visiblePage + 1} / {pageCount}</span>
-            <button type="button" className="button outline" disabled={visiblePage + 1 === pageCount} onClick={() => setPage(visiblePage + 1)}>{ko ? '다음' : 'Next'}</button>
+            <button type="button" className="button outline" disabled={visiblePage + 1 === pageCount} onClick={() => setPage(visiblePage + 1)}>{t('next')}</button>
           </nav>}
         </div>
       </div>
@@ -75,9 +74,7 @@ export default function Documents({ id }: { id: string | null }) {
 }
 
 function Reader({ id }: { id: string }) {
-  const { lang } = useLang()
-  const ko = lang === 'ko'
-  const meaningLabels = MEANING_LABELS[lang]
+  const { lang, t } = useLang()
   const base = '/jobs/' + id
   const response = useQuery({ queryKey: ['document', id], queryFn: () => api<{ data: Document; graphs: boolean; review: boolean; name: string }>(base + '/document'), retry: false })
   const [sectionId, setSectionId] = useState(() => new URLSearchParams(location.hash.slice(1)).get('section'))
@@ -108,8 +105,8 @@ function Reader({ id }: { id: string }) {
     queryFn: () => api<Source[]>(base + '/evidence?' + query),
     enabled: !!sources,
   })
-  if (response.isPending) return <main className="page">{ko ? '문서를 불러오는 중입니다…' : 'Loading document…'}</main>
-  if (response.isError) return <main className="page"><p role="alert" className="error">{String(response.error)}</p><a href="#">{ko ? '작업 공간으로 돌아가기' : 'Back to Workspace'}</a></main>
+  if (response.isPending) return <main className="page">{t('loadingDocument')}</main>
+  if (response.isError) return <main className="page"><p role="alert" className="error">{String(response.error)}</p><a href="#">{t('backToWorkspace')}</a></main>
   const data = response.data.data
   const section = data.sections.find(row => row.id === sectionId) ?? data.sections[0]
   const notes = [...new Set(section?.uncertainties.map(index => data.uncertainties[index]).filter(Boolean))]
@@ -125,22 +122,22 @@ function Reader({ id }: { id: string }) {
       sourceButton.current = event.currentTarget
       setSources(row)
       setImage(undefined)
-    }}><Quote size={15} /> {ko ? `출처 ${count}개` : `${count} ${count === 1 ? 'source' : 'sources'}`}</button>
+    }}><Quote size={15} /> {t('sourcesBtn', { count })}</button>
   }
   return <main className="page reader-page">
     <div className="reader-top">
-      <div><a href="#" className="back-link">{ko ? '작업 목록' : 'Job Queue'}</a><h1>{response.data.name}</h1></div>
+      <div><a href="#" className="back-link">{t('jobQueue')}</a><h1>{response.data.name}</h1></div>
       <div className="reader-actions">
-        <button type="button" className="button outline toc-toggle" aria-expanded={nav} onClick={() => setNav(!nav)}><List size={17} /> {ko ? '목차' : 'Contents'}</button>
+        <button type="button" className="button outline toc-toggle" aria-expanded={nav} onClick={() => setNav(!nav)}><List size={17} /> {t('contents')}</button>
         <a className="button outline" href={'/api' + base + '/files/knowledge.md'}><Download size={17} /> Markdown</a>
         <a className="button outline" href={'/api' + base + '/files/data.json'}><Download size={17} /> JSON</a>
-        <a className="button outline" href={'/api' + base + '/files/evidence.jsonl'}><Download size={17} /> {ko ? '근거 JSONL' : 'Evidence JSONL'}</a>
-        {response.data.review && <a className="button outline" href={'/api' + base + '/files/review.md'}><FileText size={17} /> {ko ? '검수 메모' : 'Review Notes'}</a>}
+        <a className="button outline" href={'/api' + base + '/files/evidence.jsonl'}><Download size={17} /> {t('evidenceJsonl')}</a>
+        {response.data.review && <a className="button outline" href={'/api' + base + '/files/review.md'}><FileText size={17} /> {t('reviewNotes')}</a>}
       </div>
     </div>
     <div className="reader-grid">
-      <nav aria-label={ko ? '문서 목차' : 'Table of contents'} className={'panel toc' + (nav ? ' toc-open' : '')}>
-        <h2><BookOpen size={18} /> {ko ? '목차' : 'Contents'} <span>{ko ? `${data.sections.length}개 구간` : `${data.sections.length} ${data.sections.length === 1 ? 'section' : 'sections'}`}</span></h2>
+      <nav aria-label={t('tocAria')} className={'panel toc' + (nav ? ' toc-open' : '')}>
+        <h2><BookOpen size={18} /> {t('contents')} <span>{t('sectionsCount', { count: data.sections.length })}</span></h2>
         {data.sections.map(row => <a key={row.id} className={row.id === section?.id ? 'active' : ''}
           aria-current={row.id === section?.id ? 'location' : undefined}
           href={'#document=' + id + '&section=' + row.id} onClick={() => { setNav(false); window.scrollTo(0, 0); article.current?.focus({ preventScroll: true }) }}>
@@ -166,17 +163,15 @@ function Reader({ id }: { id: string }) {
             </section>
           })}
           {section.graphs.length > 0 && response.data.graphs && <section className="article-block">
-            <h2>{ko ? '그래프' : 'Charts'}</h2>
+            <h2>{t('charts')}</h2>
             {section.graphs.map(index => <div key={index} className="figure-title"><strong>{data.graphs[index].title}</strong>{citationButton(data.graphs[index])}</div>)}
             <button className="button outline" type="button" onClick={() => setGraphs(!graphs)} aria-expanded={graphs}>
-              {graphs ? (ko ? '그래프 닫기' : 'Hide charts') : (ko ? '그래프와 값 표 열기' : 'Open interactive charts & data table')}
+              {graphs ? t('hideCharts') : t('openCharts')}
             </button>
-            {graphs && <iframe className="figure-frame" title={ko ? '그래프와 값 표' : 'Charts and data table'} sandbox="allow-scripts" src={'/api' + base + '/files/graphs.html'} />}
+            {graphs && <iframe className="figure-frame" title={t('chartsTitle')} sandbox="allow-scripts" src={'/api' + base + '/files/graphs.html'} />}
           </section>}
           {(notes.length > 0 || checks.length > 0) && <details className="uncertainties" open={checks.some(c => c.status === 'mismatch')}><summary>
-            {ko
-              ? `추가 확인이 필요한 내용${checks.length > 0 ? ` · 근거 대조 ${checks.length}건` : ''}`
-              : `Verification & Notes${checks.length > 0 ? ` · ${checks.length} fact ${checks.length === 1 ? 'check' : 'checks'}` : ''}`}
+            {checks.length > 0 ? t('verificationNotesWithChecks', { count: checks.length }) : t('verificationNotes')}
           </summary>
             {checks.length > 0 && <ul className="check-list">
               {checks.map(check => <li key={check.id} className="check-item">
@@ -184,7 +179,7 @@ function Reader({ id }: { id: string }) {
                   <span className={'check-badge ' + check.status}>{translateCheckStatus(check.status, check.status_label, lang)}</span>
                   <strong>{check.target}</strong>
                 </div>
-                <p>{ko ? '문서' : 'Document'}: <code>{check.document_value}</code> · {ko ? '근거' : 'Evidence'}: <code>{check.evidence_value}</code></p>
+                <p>{t('docLabel')}: <code>{check.document_value}</code> · {t('evidenceLabel')}: <code>{check.evidence_value}</code></p>
                 <p className="check-reason">{check.reason}</p>
                 {citationButton(check)}
               </li>)}
@@ -193,28 +188,28 @@ function Reader({ id }: { id: string }) {
               {notes.map(note => <li key={note}>{note}</li>)}
             </ul>}
           </details>}
-        </> : <p>{ko ? '문서 구간이 비어 있습니다.' : 'This section is empty.'}</p>}
+        </> : <p>{t('emptySection')}</p>}
       </article>
       <aside className={'panel evidence' + (sources ? ' source-open' : '')} aria-labelledby="source-title" onKeyDown={event => { if (event.key === 'Escape') closeEvidence() }}>
         <div className="evidence-title">
-          <h2 id="source-title" ref={sourceHeading} tabIndex={-1}><Quote size={18} /> {ko ? '출처' : 'Sources'}</h2>
-          {sources && <button className="icon-button" aria-label={ko ? '출처 닫기' : 'Close sources'} onClick={closeEvidence}><X size={18} /></button>}
+          <h2 id="source-title" ref={sourceHeading} tabIndex={-1}><Quote size={18} /> {t('sourcesHeading')}</h2>
+          {sources && <button className="icon-button" aria-label={t('closeSources')} onClick={closeEvidence}><X size={18} /></button>}
         </div>
-        {!sources ? <p className="source-placeholder">{ko ? '본문이나 표의 출처 버튼을 선택하세요.' : 'Select a source button in any paragraph or table.'}</p> :
-          evidence.isPending ? <p className="source-placeholder">{ko ? '출처를 불러오는 중입니다…' : 'Loading sources…'}</p> :
+        {!sources ? <p className="source-placeholder">{t('selectSourceHint')}</p> :
+          evidence.isPending ? <p className="source-placeholder">{t('loadingSources')}</p> :
           evidence.isError ? <p className="source-placeholder error" role="alert">{String(evidence.error)}</p> :
             evidence.data.map(row => {
               const key = row.scene_id ?? String(row.cue_id)
               return <div className="source" key={row.kind + key}>
                 <strong>{row.kind === 'scene' ? <ImageIcon size={15} /> : <MessageSquare size={15} />}
-                  {row.kind === 'scene' ? (ko ? '화면' : 'Screen') : (ko ? '대사' : 'Speech')} <time>{clock(row.time_seconds ?? row.t ?? 0)}</time></strong>
+                  {row.kind === 'scene' ? t('screen') : t('speech')} <time>{clock(row.time_seconds ?? row.t ?? 0)}</time></strong>
                 {row.text && <p>{row.text}</p>}
-                {!!row.ocr_tokens?.length && <details><summary>{ko ? '화면에서 읽은 글자' : 'OCR text'}</summary><p>{row.ocr_tokens.map(token => token.text).join('\n')}</p></details>}
-                {row.local_meaning && <details><summary>{ko ? '화면 분석' : 'Visual analysis'}</summary>{Object.entries(row.local_meaning).filter(([, values]) => values.length > 0).map(([label, values]) =>
-                  <div key={label}><b>{meaningLabels[label] ?? label}</b><ul>{values.map((value, i) => <li key={i}>{value}</li>)}</ul></div>)}</details>}
+                {!!row.ocr_tokens?.length && <details><summary>{t('ocrText')}</summary><p>{row.ocr_tokens.map(token => token.text).join('\n')}</p></details>}
+                {row.local_meaning && <details><summary>{t('visualAnalysis')}</summary>{Object.entries(row.local_meaning).filter(([, values]) => values.length > 0).map(([label, values]) =>
+                  <div key={label}><b>{translateMeaningLabel(label, lang)}</b><ul>{values.map((value, i) => <li key={i}>{value}</li>)}</ul></div>)}</details>}
                 {row.image && <button className="source-button" onClick={() => setImage(image === key ? undefined : key)} aria-expanded={image === key}>
-                  {image === key ? (ko ? '이미지 닫기' : 'Hide frame') : (ko ? '이미지 보기' : 'View frame')}</button>}
-                {image === key && row.image && <img src={'/api' + base + '/image/' + key} alt={clock(row.time_seconds ?? 0) + (ko ? ' 화면 근거' : ' frame evidence')} />}
+                  {image === key ? t('hideFrame') : t('viewFrame')}</button>}
+                {image === key && row.image && <img src={'/api' + base + '/image/' + key} alt={t('frameAlt', { time: clock(row.time_seconds ?? 0) })} />}
               </div>
             })}
       </aside>

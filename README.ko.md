@@ -54,7 +54,7 @@
 | 🧩 **4 GiB+ VRAM 격리 GPU 실행** | RapidOCR CUDA 워커를 별도 프로세스로 격리(2 GiB 상한)해 OCR 완료 즉시 VRAM을 100% 해제한 뒤 로컬 VLM을 순차 로드합니다. |
 | ⚡ **무손실 압축 & 프롬프트 캐싱** | OCR 사전·델타 압축 인코딩으로 토큰을 줄이고, 30분 이상 영상은 ≤25분 단위로 자동 분할(3~5분 겹침)하며 구간별 공유 근거를 프롬프트 캐싱으로 재사용합니다. |
 | ✅ **출처 ID 연결 & 자동 수치 검증** | 3-Pass(`Ledger → Draft → Audit`) 합성 후 `verify.py`가 문서 본문·표·그래프의 수치·단위·기간을 원본 발화·OCR과 자동 교차 대조합니다. |
-| 🖥️ **다국어 로컬 웹 GUI (`EN / KO`) & 자동 내보내기** | React 기반 로컬 웹 GUI(영어 기본 · 상단 `EN / KO` 즉시 전환)에서 작업 큐·실시간 8단계 진행률·문서 리더·출처 확인을 지원하며, 완료 결과만 Windows 폴더로 자동 내보내기합니다. |
+| 🖥️ **12개 언어 웹 GUI & 시작 CLI 점검** | React 기반 로컬 웹 GUI에서 12개 언어(한국어·영어·일본어·중국어 간체/번체·스페인어·프랑스어·독일어·포르투갈어·인도네시아어·튀르키예어·아랍어 RTL)와 서버 시작 시 병렬 AI CLI 연결 점검·모델 설정 모달, 실시간 8단계 진행률, Windows 폴더 자동 내보내기를 지원합니다. |
 
 ---
 
@@ -83,10 +83,10 @@
 | 계층 | 언어 · 프레임워크 · 모델 | 역할 및 설계 특징 |
 |---|---|---|
 | **백엔드 & 파이프라인** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | 미디어 분석·WebP 프레임 추출·작업 큐·상태 영속화·해시 검증 재개 |
-| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | 다중 영상 업로드, 실시간 8단계 진행률, 목차·출처 통합 리더, 상단 `EN / KO` 전환 |
-| **로컬 음성 전사 (STT)** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | 내장 텍스트 자막 공백 검증 우선 활용, 미보유 시 32초 청크 + VAD + 발화 누락 재인식 (`ko`/`en`/`ja` 자동 감지) |
+| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | 다중 영상 업로드, 실시간 8단계 진행률, 목차·출처 통합 리더, 12개 언어 UI(아랍어 RTL 포함), 시작 AI CLI 점검·설정 모달 |
+| **로컬 음성 전사 (STT)** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | 로컬 STT 기본(11개 언어 지원 · 32초 청크 + VAD + 발화 누락 재인식), 선택 외부 `.srt` 첨부 및 영상 내장 자막 허용 모드 지원 |
 | **영상 변화 탐지 & 게이팅** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120초 블록 회색조 변화 탐지 + 30초 보강, 코너 PIP 움직임 마스킹, 다중 앵글 카메라 컷·광고판 병합 |
-| **로컬 GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5 rec`), `onnxruntime-gpu` | 격리 `spawn` CUDA 워커(2 GiB VRAM 제한)로 좌표·신뢰도 추출 후 프로세스 종료·VRAM 100% 해제 (CUDA 미지원 시 CPU 자동 폴백) |
+| **로컬 GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | 영상 언어에 따라 한국어 전용 모델과 50개 언어 통합 모델을 자동 전환하며, 격리 `spawn` CUDA 워커(2 GiB VRAM 제한)로 실행 후 VRAM 100% 해제 (CPU 자동 폴백) |
 | **로컬 2단계 VLM** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | 1단계 `MiniCPM-V`가 `camera` vs `material` 분류 → 2단계 `LFM3-VL`이 선별 자료 화면만 JSON(`관찰·조건·결과·대사 관계`)으로 해석 |
 | **원격 텍스트 합성** | **Codex CLI** (`gpt-6.2-sol`, `gpt-6.1-terra`), **Claude Code** (`sonnet-5.5`, `opus-5.5`), **Antigravity CLI** (`gemini-4-hydrogen`, `gemini-4-neon`) | 무손실 OCR 압축 인코딩, 자동 윈도우 분할, 3-Pass(`Ledger → Draft → Audit`), Claude 1h 캐시 / Codex `seed + fork` 프롬프트 캐싱 |
 | **자동 검증 & 내보내기** | `verify.py`, Node.js 20+ (`micromark` GFM 링크 변환기) | 본문·표·그래프 수치와 원본 발화·OCR 교차 대조, SHA-256 무결성 매니페스트 및 자동 내보내기 |
@@ -132,7 +132,7 @@ flowchart TD
 
 ### 로컬 웹 워크스페이스 & 문서 리더 미리보기
 
-> 아래 화면은 실제 VideoReDoc 웹 애플리케이션을 **100% 합성 샘플 데이터**로 실행해 캡처한 미리보기입니다. (상단 `EN / KO` 버튼으로 영문/한국어 즉시 전환 가능)
+> 아래 화면은 실제 VideoReDoc 웹 애플리케이션을 **100% 합성 샘플 데이터**로 실행해 캡처한 미리보기입니다. (상단 언어 선택기에서 12개 언어로 즉시 전환 가능)
 
 <table>
   <tr>
@@ -210,7 +210,7 @@ npm ci --prefix web && npm run build --prefix web
   ```bash
   vrd gui
   ```
-  브라우저에서 `http://localhost:8766` 접속 (기본 언어는 영어이며 상단 `EN / KO` 버튼으로 한국어 전환 가능)
+  브라우저에서 `http://localhost:8766` 접속 (서버 시작 시 Codex / Antigravity / Claude CLI 연결을 병렬로 점검하며, 상단 언어 드롭다운에서 12개 언어 전환 및 최종 문서 기본 언어 자동 연동 지원)
 
 ### 2. CLI 빠른 실행
 
@@ -245,7 +245,9 @@ vrd search library/seminar "타임아웃"
 |---|---|---|
 | `--out PATH` | *(필수)* | 작업 중간물 및 문서 산출물을 저장할 폴더 경로 |
 | `--srt PATH` | 없음 | 외부 자막 파일 지정 (제공 시 로컬 STT 생략) |
-| `--language {auto,ko,en,ja}` | `auto` | 음성 인식 언어 지정 (`auto`는 구간별 자동 감지) |
+| `--language` | `auto` | 영상 음성 인식 언어 지정 (`auto`, `en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
+| `--output-language` | `ko` (웹 GUI는 UI 언어 연동) | 최종 결과 문서 언어 (`en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
+| `--ocr-language` | `auto` | OCR 모델 선택 (`auto`, `ko`, `multilingual`) |
 | `--synthesis-profile` | `codex` | 원격 정리 모델 선택 (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-hydrogen-medium`, `gemini-neon-low`) |
 | `--sample-seconds {60,120}` | 없음 | 장시간 영상에서 전편 대사는 유지하고 화면만 지정 간격·분할 경계로 표본 추출 |
 | `--prepare-only` | `false` | 로컬 추출(STT·OCR·VLM)과 문서 구성 계획까지만 실행 (이후 옵션 제거 시 이어서 재개) |

@@ -4,8 +4,10 @@ import html
 import json
 
 
-def graph_html(result):
+def graph_html(result, *, output_language="ko"):
     """Deterministic HTML with visible data tables and inline editable definitions."""
+    ko = output_language == "ko"
+    en = not ko
     payload = json.dumps(result.get("graphs", []), ensure_ascii=False).replace(
         "<", "\\u003c"
     )
@@ -25,28 +27,48 @@ def graph_html(result):
             + "</th>"
             + "".join("<th>" + html.escape(s["name"]) + "</th>" for s in g["series"])
         )
+        axis_desc = (
+            "The x-axis is "
+            + html.escape(g["x_label"])
+            + " and the y-axis is "
+            + html.escape(g["y_label"])
+            + "."
+            if en
+            else "가로축은 "
+            + html.escape(g["x_label"])
+            + "이고 세로축은 "
+            + html.escape(g["y_label"])
+            + "입니다."
+        )
         sections.append(
             "<section><h2>"
             + html.escape(g["title"])
             + "</h2><p>"
             + html.escape(g["limitation"])
-            + "</p><p>가로축은 "
-            + html.escape(g["x_label"])
-            + "이고 세로축은 "
-            + html.escape(g["y_label"])
-            + '입니다.</p><div class="plot"></div><table><thead><tr>'
+            + "</p><p>"
+            + axis_desc
+            + '</p><div class="plot"></div><table><thead><tr>'
             + heads
             + "</tr></thead><tbody>"
             + rows
             + "</tbody></table></section>"
         )
-    return (
-        """<!doctype html><html lang="ko"><meta charset="utf-8"><title>재현 그래프</title>
+    lang_attr = html.escape(output_language, quote=True)
+    dir_attr = ' dir="rtl"' if output_language == "ar" else ""
+    header = (
+        f"""<!doctype html><html lang="{lang_attr}"{dir_attr}><meta charset="utf-8"><title>Reproduced Graphs</title>
+<style>body{{font:16px sans-serif;max-width:1100px;margin:2em auto;padding:1em}}table{{border-collapse:collapse}}td,th{{border:1px solid #aaa;padding:.5em}}svg{{width:100%;max-width:900px}}text{{font:14px sans-serif}}</style>
+<h1>Reproduced Graphs from Verified Source Data</h1><p><a href="knowledge.md">Document</a> · <a href="data.json">Structured Data</a></p>"""
+        if en
+        else """<!doctype html><html lang="ko"><meta charset="utf-8"><title>재현 그래프</title>
 <style>body{font:16px sans-serif;max-width:1100px;margin:2em auto;padding:1em}table{border-collapse:collapse}td,th{border:1px solid #aaa;padding:.5em}svg{width:100%;max-width:900px}text{font:14px sans-serif}</style>
 <h1>원본에서 확인한 데이터의 재현 그래프</h1><p><a href="knowledge.md">해설 문서</a> · <a href="data.json">구조화 데이터</a></p>"""
+    )
+    def_heading = "Graph Definitions" if en else "재현 정의"
+    return (
+        header
         + "".join(sections)
-        + """
-<h2>재현 정의</h2><pre id="definitions"></pre><script id="graph-data" type="application/json">"""
+        + f'\n<h2>{def_heading}</h2><pre id="definitions"></pre><script id="graph-data" type="application/json">'
         + payload
         + """</script>
 <script>

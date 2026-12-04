@@ -6,11 +6,26 @@ export type PreflightResult = {
   warnings: string[]
   items: Record<string, { ok: boolean; registered?: boolean; errors: string[]; warnings: string[] }>
 }
+export type CliProvider = {
+  backend: 'codex' | 'agy' | 'claude'
+  label: string
+  model: string
+  installed: boolean
+  ok: boolean
+  status: 'ok' | 'error' | 'not_installed' | 'unchecked'
+  elapsed_ms: number | null
+  error: string | null
+}
 export type Settings = {
   destination: string; destination_free: number | null; work_directory: string; work_free: number
   codex_available: boolean; synthesis_profile: string
-  synthesis_models: { id: string; label: string; available: boolean }[]
+  cli_checked?: boolean; cli_ready?: boolean; cli_providers?: CliProvider[]
+  synthesis_models: { id: string; label: string; backend?: string; available: boolean }[]
   document_tags?: DocumentTagCatalog
+}
+export type CliTestResponse = {
+  result: CliProvider
+  settings: Settings
 }
 
 export async function api<T>(path: string, body?: object): Promise<T> {

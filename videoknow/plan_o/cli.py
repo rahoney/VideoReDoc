@@ -9,7 +9,11 @@ from pathlib import Path
 
 from .. import document_notes
 from ..config import (
+    DEFAULT_OCR_LANGUAGE,
+    DEFAULT_OUTPUT_LANGUAGE,
     DOCUMENT_MODEL,
+    OCR_LANGUAGES,
+    OUTPUT_LANGUAGES,
     document_tag_prompt_hint,
     has_document_tags,
     normalize_document_tags,
@@ -48,6 +52,18 @@ def configure(commands):
     parser.add_argument("--output-tokens", type=int, default=32_000)
     parser.add_argument("--model", default=DOCUMENT_MODEL)
     parser.add_argument("--effort", choices=("low", "medium", "high"), default="low")
+    parser.add_argument(
+        "--output-language",
+        choices=OUTPUT_LANGUAGES,
+        default=DEFAULT_OUTPUT_LANGUAGE,
+        help="최종 문서 출력 언어",
+    )
+    parser.add_argument(
+        "--ocr-language",
+        choices=OCR_LANGUAGES,
+        default=DEFAULT_OCR_LANGUAGE,
+        help="로컬 OCR 문자셋 모델 (auto, ko, multi)",
+    )
 
 
 def run(
@@ -74,7 +90,13 @@ def run(
     tag_hint=None,
     video_name=None,
     resume_prepared=False,
+    output_language=DEFAULT_OUTPUT_LANGUAGE,
+    ocr_language=DEFAULT_OCR_LANGUAGE,
 ):
+    if output_language not in OUTPUT_LANGUAGES:
+        raise ValueError("지원하지 않는 출력 언어입니다")
+    if ocr_language not in OCR_LANGUAGES:
+        raise ValueError("지원하지 않는 OCR 언어입니다")
     if (video is None) == (source is None) or out is None:
         raise ValueError("영상 또는 추출 JSON 하나와 출력 경로가 필요합니다")
     if source and srt or video and not srt:
@@ -100,6 +122,12 @@ def run(
     with output_lock(out):
         if video:
             length = probe(video)
+            speech_meta = (speech or {}).get("metadata") if isinstance(speech, dict) else None
+            speech_language = None
+            if isinstance(speech_meta, dict):
+                speech_language = speech_meta.get("language") or (
+                    speech_meta.get("embedded_subtitle") or {}
+                ).get("language")
             raw = extract(
                 video.resolve(),
                 srt.resolve(),
@@ -109,6 +137,8 @@ def run(
                 sample_seconds,
                 stage=stage,
                 captured=captured,
+                ocr_language=ocr_language,
+                speech_language=speech_language,
             )
         else:
             raw = read_json(source)
@@ -143,15 +173,22 @@ def run(
                 isinstance(existing_contract, dict)
                 and effective_tags is not None
                 and existing_contract.get("document_tags") == effective_tags
+                and existing_contract.get("output_language", DEFAULT_OUTPUT_LANGUAGE) == output_language
                 and isinstance(existing_contract.get("tag_hint"), str)
             ):
                 tag_hint = existing_contract["tag_hint"]
             else:
-                tag_hint = document_tag_prompt_hint(normalized_tags) if effective_tags else ""
+                tag_hint = (
+                    document_tag_prompt_hint(normalized_tags, output_language=output_language)
+                    if effective_tags
+                    else ""
+                )
         elif not isinstance(tag_hint, str):
             raise ValueError("문서화 태그 힌트 형식 오류")
         if backend != "codex":
             settings["backend"] = backend
+        if output_language != DEFAULT_OUTPUT_LANGUAGE:
+            settings["output_language"] = output_language
         if speech:
             settings["speech"] = speech["metadata"]
         if effective_tags:
@@ -178,9 +215,24 @@ def run(
             if retry_contract.exists() and read_json(retry_contract) != settings:
                 raise ValueError("합성 재시도 입력 명세가 일치하지 않습니다")
         windows = (
-            split(data, 0, length, overlap, budget, tag_hint=tag_hint)
+            split(
+                data,
+                0,
+                length,
+                overlap,
+                budget,
+                tag_hint=tag_hint,
+                output_language=output_language,
+            )
             if force_split
-            else plan(data, length, overlap, budget, tag_hint=tag_hint)
+            else plan(
+                data,
+                length,
+                overlap,
+                budget,
+                tag_hint=tag_hint,
+                output_language=output_language,
+            )
         )
         execution = {
             "plan": "document",
@@ -216,14 +268,55 @@ def run(
                         backend=backend, previous=prior_dirs,
                     )
 
-                result = execute(data, windows, execution_out, overlap, budget, model, effort,
-                                 caller=caller, progress=report, tag_hint=tag_hint)
+                result = execute(
+                    data,
+                    windows,
+                    execution_out,
+                    overlap,
+                    budget,
+                    model,
+                    effort,
+                    caller=caller,
+                    progress=report,
+                    tag_hint=tag_hint,
+                    output_language=output_language,
+                )
             elif backend == "codex":
-                result = execute(data, windows, out, overlap, budget, model, effort, progress=report, tag_hint=tag_hint)
+                result = execute(
+                    data,
+                    windows,
+                    out,
+                    overlap,
+                    budget,
+                    model,
+                    effort,
+                    progress=report,
+                    tag_hint=tag_hint,
+                    output_language=output_language,
+                )
             else:
-                result = execute(data, windows, out, overlap, budget, model, effort,
-                                 caller=partial(call_cli, backend=backend), progress=report, tag_hint=tag_hint)
-        write_bundle(out / "document", result, data, speech, document_tags=effective_tags, stage=stage)
+                result = execute(
+                    data,
+                    windows,
+                    out,
+                    overlap,
+                    budget,
+                    model,
+                    effort,
+                    caller=partial(call_cli, backend=backend),
+                    progress=report,
+                    tag_hint=tag_hint,
+                    output_language=output_language,
+                )
+        write_bundle(
+            out / "document",
+            result,
+            data,
+            speech,
+            document_tags=effective_tags,
+            stage=stage,
+            output_language=output_language,
+        )
         result_files = [
             str(f.relative_to(out))
             for f in sorted((out / "document").iterdir())

@@ -1,5 +1,6 @@
 """Serve the compiled workspace and the local jobs API on loopback."""
 
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
-from threading import Thread
+from threading import Lock, Thread
 import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
@@ -23,6 +24,7 @@ from ..delivery import MarkdownExportUnavailable, _document_files, check_markdow
 from ..document_notes import reader_note
 from ..media import executable
 from ..plan_o.local import ocr_files, runtime_files
+from ..plan_o.synthesis import CLI_HEALTH_PROBES, ping_cli
 from .jobs import Jobs, checked_file, progress_bars, read, stage_records, submission_options
 
 
@@ -125,6 +127,46 @@ class Workspace:
     def __init__(self, queue):
         self.queue = queue
         self.worker = None
+        self._cli_lock = Lock()
+        self._cli_checked = False
+        self._cli_status: dict[str, dict] = {}
+
+    def _sync_active_profile(self):
+        """Switch stored synthesis profile to a verified provider when the current one is unavailable."""
+        with self._cli_lock:
+            ok_backends = {
+                backend for backend, info in self._cli_status.items() if info.get("ok")
+            }
+        if not ok_backends:
+            return
+        current = self.queue.synthesis_profile()
+        _, current_backend, _, _ = synthesis_model(current)
+        if current_backend in ok_backends:
+            return
+        for key, (_, backend, _, _) in SYNTHESIS_MODELS.items():
+            if key not in SYNTHESIS_PROFILE_UPDATES and backend in ok_backends:
+                self.queue.set_synthesis_profile(key)
+                return
+
+    def check_all_clis(self, *, probe=ping_cli):
+        backends = tuple(CLI_HEALTH_PROBES)
+        with ThreadPoolExecutor(max_workers=len(backends)) as pool:
+            results = dict(zip(backends, pool.map(probe, backends)))
+        with self._cli_lock:
+            self._cli_status.update(results)
+            self._cli_checked = True
+        self._sync_active_profile()
+        return results
+
+    def check_cli(self, backend, *, probe=ping_cli):
+        if backend not in CLI_HEALTH_PROBES:
+            raise ValueError("지원하지 않는 AI CLI입니다")
+        result = probe(backend)
+        with self._cli_lock:
+            self._cli_status[backend] = result
+            self._cli_checked = True
+        self._sync_active_profile()
+        return {"result": result, "settings": self.settings()}
 
     def kick(self):
         self.worker = subprocess.Popen(
@@ -182,6 +224,13 @@ class Workspace:
             except ValueError as exc:
                 options = None
                 item_errors.append(str(exc))
+            if options is not None and options.get("ocr_language") == "multi":
+                try:
+                    ocr_files("multi")
+                except ValueError as exc:
+                    item_errors.append(
+                        f"다국어 OCR 모델이 없습니다 ({exc}). python3 scripts/setup_assets.py를 실행하세요."
+                    )
             if options is not None and not options["prepare_only"]:
                 if not runtime_checked:
                     try:
@@ -211,17 +260,48 @@ class Workspace:
     def settings(self):
         destination = export_directory(self.queue.config)
         disk = next((p for p in (destination, *destination.parents) if p.is_dir()), None)
-        available = {cli: bool(shutil.which(cli)) for cli in ("codex", "agy", "claude")}
+        installed = {cli: bool(shutil.which(cli)) for cli in CLI_HEALTH_PROBES}
+        with self._cli_lock:
+            checked = self._cli_checked
+            snapshot = {k: dict(v) for k, v in self._cli_status.items()}
+        providers = []
+        for backend, (label, model, _) in CLI_HEALTH_PROBES.items():
+            entry = snapshot.get(backend)
+            if entry is None:
+                entry = {
+                    "backend": backend,
+                    "label": label,
+                    "model": model,
+                    "installed": installed[backend],
+                    "ok": False,
+                    "status": "unchecked" if installed[backend] else "not_installed",
+                    "elapsed_ms": None,
+                    "error": None if installed[backend] else "CLI가 설치되지 않았습니다.",
+                }
+            providers.append(entry)
+        provider_ok = {
+            p["backend"]: (p["ok"] if checked else p["installed"]) for p in providers
+        }
         return {
             "destination": str(destination),
             "destination_free": shutil.disk_usage(disk).free if disk else None,
             "work_directory": str(self.queue.root),
             "work_free": shutil.disk_usage(self.queue.root).free,
-            "codex_available": available["codex"],
+            "codex_available": provider_ok["codex"],
+            "cli_checked": checked,
+            "cli_ready": any(provider_ok.values()),
+            "cli_providers": providers,
             "synthesis_profile": self.queue.synthesis_profile(),
-            "synthesis_models": [{"id": key, "label": label, "available": available[backend]}
-                                 for key, (label, backend, _, _) in SYNTHESIS_MODELS.items()
-                                 if key not in SYNTHESIS_PROFILE_UPDATES],
+            "synthesis_models": [
+                {
+                    "id": key,
+                    "label": label,
+                    "backend": backend,
+                    "available": provider_ok[backend],
+                }
+                for key, (label, backend, _, _) in SYNTHESIS_MODELS.items()
+                if key not in SYNTHESIS_PROFILE_UPDATES
+            ],
             "document_tags": document_tag_catalog(),
         }
 
@@ -245,6 +325,8 @@ class Workspace:
                 profile = options.get("synthesis_profile")
                 row["synthesis_label"] = synthesis_model(profile)[0] if profile else "Codex"
                 row["prepare_only"] = options.get("prepare_only", False)
+                row["output_language"] = options.get("output_language", "ko")
+                row["ocr_language"] = options.get("ocr_language", "auto")
             if row["state"] in {"running", "cloud_queued", "export_queued"}:
                 row["bars"] = progress_bars(row["progress"], options, row["state"])
             if heartbeat and row["state"] == "running":
@@ -359,6 +441,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("저장 위치 또는 최종 정리 모델을 지정하세요")
             self.send_json(ws.settings())
+        elif method == "POST" and parts == ["cli", "test"]:
+            self.send_json(ws.check_cli(self.read_json().get("backend")))
         elif method == "POST" and parts == ["preflight"]:
             self.send_json(ws.preflight(self.read_json().get("items")))
         elif method == "GET" and parts == ["jobs"]:
@@ -524,6 +608,15 @@ def serve(port, state, config):
         raise ValueError("먼저 npm ci --prefix web 및 npm run build --prefix web을 실행하세요")
     export_directory(config, create_default=True)
     workspace = Workspace(Jobs(state, config))
+    print("AI CLI 연결 확인 중 (codex / agy / claude)...", file=sys.stderr, flush=True)
+    results = workspace.check_all_clis()
+    for backend, info in results.items():
+        summary = (
+            f"OK ({info['elapsed_ms']}ms)"
+            if info["ok"]
+            else (info.get("error") or info["status"])
+        )
+        print(f"  - {info['label']} ({backend}): {summary}", file=sys.stderr, flush=True)
     with Server(("127.0.0.1", port), workspace, assets) as server:
         Thread(target=workspace.watch, daemon=True).start()
         print(f"http://localhost:{server.server_port}", flush=True)

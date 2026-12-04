@@ -13,7 +13,12 @@ _METHOD = re.compile(
     r"|독립 초안의 .*OCR과 맞지 않는다"
     r"|이를 완료된 실습 단계로 기록하지 않았다"
     r"|구간 밖에서 요청한 일부 근거가 미확인입니다"
-    r"|해당 정의나 변경 범위는 확정하지 않았습니다)"
+    r"|해당 정의나 변경 범위는 확정하지 않았습니다"
+    r"|(?:Original )?(?:video and )?images?(?: themselves)? (?:were|are) not (?:attached|provided)"
+    r"|Only the provided transcript and local OCR were"
+    r"|(?:Local |Auxiliary )?(?:classification|meaning analysis|local_meaning).*not (?:used|adopted) as evidence"
+    r"|Some requested out-of-window evidence could not be verified)",
+    re.IGNORECASE,
 )
 _MIXED = re.compile(r"^화면 (?:사실|관측|서술)은 제공된 .*?한정되며,?\s+(.+)$")
 

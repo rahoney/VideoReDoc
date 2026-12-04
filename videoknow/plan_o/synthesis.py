@@ -7,9 +7,11 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
@@ -23,6 +25,7 @@ from ..vlm import parse_json
 from .encoding import CACHE_BREAK, representation
 from .render import graph_html
 from .route import (
+    Budget,
     InputLimit,
     Window,
     bounds_data,
@@ -38,7 +41,7 @@ from .verify import verify_document
 _LOGGER = logging.getLogger(__name__)
 _SCENE_RANGE = re.compile(r"(S[0-9]+)\s*[-–]\s*(S[0-9]+)")
 _UNCERTAINTY_REF_RE = re.compile(
-    r"(?:장면\s*)?S\d{3,4}(?:\s*[~–-]\s*S?\d{3,4})*"
+    r"(?:(?:장면|scene)\s*)?S\d{3,4}(?:\s*[~–-]\s*S?\d{3,4})*"
     r"|(?:대사|cue|C)\s*\d+(?:\s*[,·~–-]\s*\d+)*",
     re.IGNORECASE,
 )
@@ -131,6 +134,10 @@ _CODEX_SEED_SUFFIX = (
     '\n\n위 로컬 추출 자료를 모두 받았습니다. 도구·파일·웹·명령을 사용하지 말고 '
     '{"ready":true}만 반환하세요.'
 )
+_CODEX_SEED_SUFFIX_EN = (
+    '\n\nYou have received all local extracted material above. Do not use tools, files, web, or commands; '
+    'reply with only {"ready":true}.'
+)
 _INPUT_LIMIT_RE = re.compile(
     r"context_length_exceeded|exceeds? (?:the )?(?:model.s |maximum )?context window|"
     r"maximum context length|prompt is too long|input_too_large|prompt too long|"
@@ -142,6 +149,134 @@ _USAGE_LIMIT_RE = re.compile(
     r"quota exceeded|resource_exhausted|you.ve hit your limit|\b429\b",
     re.I,
 )
+_AUTH_ERROR_RE = re.compile(
+    r"unauthoriz|not logged in|please log in|sign in|authentication|invalid.?api.?key|\b401\b|credential",
+    re.I,
+)
+CLI_HEALTH_PROBES: dict[str, tuple[str, str, str]] = {
+    "codex": ("Codex", "gpt-6-luna", "low"),
+    "agy": ("Antigravity", "gemini-4-hydrogen-low", "low"),
+    "claude": ("Claude", "claude-haiku-5-5", "low"),
+}
+_PING_PROMPT = 'Reply with only {"ok":true}. Do not use any tools or commands.'
+
+
+def _summarize_cli_error(description: str) -> str:
+    if _USAGE_LIMIT_RE.search(description):
+        return "사용량 한도를 초과했습니다."
+    if _AUTH_ERROR_RE.search(description):
+        return "로그인이 필요합니다."
+    lines = [line.strip() for line in description.splitlines() if line.strip()]
+    summary = lines[-1] if lines else "CLI 응답을 확인하지 못했습니다."
+    return summary[:160]
+
+
+def ping_cli(backend: str, *, timeout: int = 45) -> dict:
+    """Run a minimal read-only hello probe against one AI CLI backend."""
+    if backend not in CLI_HEALTH_PROBES:
+        raise ValueError("지원하지 않는 AI CLI입니다")
+    label, model, effort = CLI_HEALTH_PROBES[backend]
+    if not shutil.which(backend):
+        return {
+            "backend": backend,
+            "label": label,
+            "model": model,
+            "installed": False,
+            "ok": False,
+            "status": "not_installed",
+            "elapsed_ms": 0,
+            "error": "CLI가 설치되지 않았습니다.",
+            "checked_at": time.time(),
+        }
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="videoredoc-ping-") as isolated:
+        answer = Path(isolated) / "ping-answer.txt"
+        cmd, stdin_text = cli_command(
+            backend, isolated, answer, Budget(), model, effort, _PING_PROMPT
+        )
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=stdin_text,
+                text=True,
+                cwd=isolated,
+                capture_output=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "backend": backend,
+                "label": label,
+                "model": model,
+                "installed": True,
+                "ok": False,
+                "status": "error",
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+                "error": "응답 시간이 초과되었습니다.",
+                "checked_at": time.time(),
+            }
+        except OSError as exc:
+            return {
+                "backend": backend,
+                "label": label,
+                "model": model,
+                "installed": False,
+                "ok": False,
+                "status": "error",
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+                "error": str(exc)[:160],
+                "checked_at": time.time(),
+            }
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        stdout_text = proc.stdout or ""
+        stderr_text = proc.stderr or ""
+        try:
+            text, usage, errors, unexpected = cli_result(backend, stdout_text, proc.returncode)
+        except (ValueError, KeyError, TypeError):
+            text, usage, errors, unexpected = None, [], [], False
+        if backend == "codex":
+            ok = (
+                proc.returncode == 0
+                and not errors
+                and not unexpected
+                and bool(usage)
+                and answer.is_file()
+                and bool(answer.read_text(encoding="utf-8", errors="replace").strip())
+            )
+        else:
+            ok = proc.returncode == 0 and text is not None and not errors and not unexpected
+        if ok:
+            return {
+                "backend": backend,
+                "label": label,
+                "model": model,
+                "installed": True,
+                "ok": True,
+                "status": "ok",
+                "elapsed_ms": elapsed_ms,
+                "error": None,
+                "checked_at": time.time(),
+            }
+        detail = "\n".join(
+            part
+            for part in (
+                json.dumps(errors, ensure_ascii=False) if errors else "",
+                stderr_text,
+                stdout_text if not errors and not stderr_text else "",
+            )
+            if part
+        )
+        return {
+            "backend": backend,
+            "label": label,
+            "model": model,
+            "installed": True,
+            "ok": False,
+            "status": "error",
+            "elapsed_ms": elapsed_ms,
+            "error": _summarize_cli_error(detail),
+            "checked_at": time.time(),
+        }
 
 
 def _cleanup_codex_session(thread_id: str):
@@ -157,9 +292,15 @@ def _cleanup_codex_session(thread_id: str):
 
 
 @contextmanager
-def _codex_seed_scope(work: Path):
+def _codex_seed_scope(work: Path, *, output_language: str = "ko"):
     """Hold one shared Codex evidence thread per window so roles fork from cache."""
-    scope: dict = {"work": work, "seeds": {}, "temp_dirs": [], "thread_ids": []}
+    scope: dict = {
+        "work": work,
+        "seeds": {},
+        "temp_dirs": [],
+        "thread_ids": [],
+        "output_language": output_language,
+    }
     token = _CODEX_SEED_SCOPE.set(scope)
     try:
         yield scope
@@ -291,7 +432,10 @@ def _codex_seed(scope: dict, shared: str, budget, model: str, effort: str) -> di
     tmp = tempfile.TemporaryDirectory(prefix="videoredoc-codex-")
     scope["temp_dirs"].append(tmp)
     answer = (seed_dir / "raw-answer.txt").resolve()
-    seed_prompt = shared + _CODEX_SEED_SUFFIX
+    seed_suffix = (
+        _CODEX_SEED_SUFFIX_EN if scope.get("output_language", "ko") != "ko" else _CODEX_SEED_SUFFIX
+    )
+    seed_prompt = shared + seed_suffix
     cmd = [
         "codex", "exec", "--ignore-user-config", "--skip-git-repo-check",
         "--sandbox", "read-only", "-C", tmp.name, "-m", model,
@@ -593,7 +737,7 @@ def ledger_result(value, allowed, *, dropped=None):
         # the model appends 1-2 general "미확인" disclaimer notes without IDs.
         total = len(value["evidence"])
         if (
-            all(r.get("kind") == "미확인" for r in unreferenced)
+            all(r.get("kind") in ("미확인", "uncertain") for r in unreferenced)
             and len(unreferenced) <= 2
             and len(valid) >= 10
             and len(unreferenced) * 20 <= total
@@ -759,7 +903,9 @@ def owned_scene_times(source, window):
                    if window.start <= scene["time_seconds"] < window.stop})
 
 
-def produce(source, window, work, budget, model, effort, caller, *, tag_hint=""):
+def produce(
+    source, window, work, budget, model, effort, caller, *, tag_hint="", output_language="ko"
+):
     data = bounds_data(source, window.read_start, window.stop)
     if not any(owners(data, window).values()):
         return {
@@ -771,10 +917,21 @@ def produce(source, window, work, budget, model, effort, caller, *, tag_hint="")
         }
     core = owners(data, window)
     allowed = scope_ids(data)
-    rendered = representation(data, window.route)
+    rendered = representation(data, window.route, output_language=output_language)
+    en = output_language != "ko"
 
     def invoke(role, validate, ledger=None, draft=None, related=None):
-        prompt = make_prompt(role, rendered, window, core, ledger, draft, related, tag_hint=tag_hint)
+        prompt = make_prompt(
+            role,
+            rendered,
+            window,
+            core,
+            ledger,
+            draft,
+            related,
+            tag_hint=tag_hint,
+            output_language=output_language,
+        )
         budget.check(prompt)
         try:
             return validate(caller(work / role, prompt, budget, model, effort))
@@ -784,12 +941,20 @@ def produce(source, window, work, budget, model, effort, caller, *, tag_hint="")
             write_json(work / role / "validation-error.json", {"error": str(exc)})
             if isinstance(exc, IncompleteSceneCoverage) and len(owned_scene_times(data, window)) > 1:
                 raise
-            prompt += f"\n기존 응답의 형식 검증 오류를 바로잡아 전체 JSON을 반환하세요. 오류: {exc}"
-            if isinstance(exc, json.JSONDecodeError):
-                prompt += (
-                    "\nJSON 문자열 값 안의 큰따옴표(\")는 반드시 \\\"로 이스케이프하거나 "
-                    "작은따옴표(')를 사용하세요. 줄바꿈은 \\n으로 표기하고 유효한 JSON 객체 하나만 반환하세요."
-                )
+            if en:
+                prompt += f"\nFix the schema validation error in the previous response and return the full JSON object. Error: {exc}"
+                if isinstance(exc, json.JSONDecodeError):
+                    prompt += (
+                        '\nEscape double quotes (") inside JSON string values as \\" or use single quotes (\'). '
+                        "Use \\n for newlines and return only one valid JSON object."
+                    )
+            else:
+                prompt += f"\n기존 응답의 형식 검증 오류를 바로잡아 전체 JSON을 반환하세요. 오류: {exc}"
+                if isinstance(exc, json.JSONDecodeError):
+                    prompt += (
+                        "\nJSON 문자열 값 안의 큰따옴표(\")는 반드시 \\\"로 이스케이프하거나 "
+                        "작은따옴표(')를 사용하세요. 줄바꿈은 \\n으로 표기하고 유효한 JSON 객체 하나만 반환하세요."
+                    )
             budget.check(prompt)
             repair = work / (role + "-repair")
             attempt = 1
@@ -810,7 +975,7 @@ def produce(source, window, work, budget, model, effort, caller, *, tag_hint="")
         dropped_ledger.clear()
         return ledger_result(value, allowed, dropped=dropped_ledger)
 
-    with _codex_seed_scope(work):
+    with _codex_seed_scope(work, output_language=output_language):
         ledger = invoke("ledger", validate_ledger)
         if dropped_ledger:
             write_json(work / "ledger" / "dropped-items.json", dropped_ledger)
@@ -854,7 +1019,16 @@ def produce(source, window, work, budget, model, effort, caller, *, tag_hint="")
     return audit
 
 
-def shorter(source, window, overlap, budget, *, tag_hint="", scene_accounting=False):
+def shorter(
+    source,
+    window,
+    overlap,
+    budget,
+    *,
+    tag_hint="",
+    scene_accounting=False,
+    output_language="ko",
+):
     if scene_accounting:
         times = owned_scene_times(source, window)
         if len(times) < 2:
@@ -868,12 +1042,27 @@ def shorter(source, window, overlap, budget, *, tag_hint="", scene_accounting=Fa
         middle = (window.start + window.stop) / 2
         cut = min(times[1:], key=lambda t: abs(t - middle))
         lookback = 0 if window.part else overlap
-    return split(source, window.start, cut, lookback, budget, tag_hint=tag_hint) + split(
-        source, cut, window.stop, lookback, budget, tag_hint=tag_hint
+    return split(
+        source, window.start, cut, lookback, budget, tag_hint=tag_hint, output_language=output_language
+    ) + split(
+        source, cut, window.stop, lookback, budget, tag_hint=tag_hint, output_language=output_language
     )
 
 
-def execute(source, windows, out, overlap, budget, model, effort, caller=codex, *, progress=None, tag_hint=""):
+def execute(
+    source,
+    windows,
+    out,
+    overlap,
+    budget,
+    model,
+    effort,
+    caller=codex,
+    *,
+    progress=None,
+    tag_hint="",
+    output_language="ko",
+):
     final = []
     pending = list(windows)
     transitions = []
@@ -884,10 +1073,28 @@ def execute(source, windows, out, overlap, budget, model, effort, caller=codex, 
         label = digest(asdict(window))[:20]
         work = out / "work" / label
         try:
-            result = produce(source, window, work, budget, model, effort, caller, tag_hint=tag_hint)
+            result = produce(
+                source,
+                window,
+                work,
+                budget,
+                model,
+                effort,
+                caller,
+                tag_hint=tag_hint,
+                output_language=output_language,
+            )
         except (InputLimit, SceneAccountingError) as error:
             if isinstance(error, SceneAccountingError):
-                replacements = shorter(source, window, overlap, budget, tag_hint=tag_hint, scene_accounting=True)
+                replacements = shorter(
+                    source,
+                    window,
+                    overlap,
+                    budget,
+                    tag_hint=tag_hint,
+                    scene_accounting=True,
+                    output_language=output_language,
+                )
             elif window.route == "g2":
                 replacements = [
                     Window(
@@ -896,13 +1103,27 @@ def execute(source, windows, out, overlap, budget, model, effort, caller=codex, 
                 ]
             elif window.read_start < window.start:
                 lean = choose(
-                    source, window.start, window.stop, 0, budget, window.part, tag_hint=tag_hint,
+                    source,
+                    window.start,
+                    window.stop,
+                    0,
+                    budget,
+                    window.part,
+                    tag_hint=tag_hint,
+                    output_language=output_language,
                 )
                 replacements = [
                     lean or Window(window.start, window.stop, window.start, window.route, window.part)
                 ]
             else:
-                replacements = shorter(source, window, overlap, budget, tag_hint=tag_hint)
+                replacements = shorter(
+                    source,
+                    window,
+                    overlap,
+                    budget,
+                    tag_hint=tag_hint,
+                    output_language=output_language,
+                )
             transitions.append(
                 {
                     "window": asdict(window),
@@ -925,11 +1146,23 @@ def label_time(t):
     return f"{h:02d}:{m:02d}:{s:02d}"
 
 
-def write_bundle(out, sections, source=None, speech=None, *, document_tags=None, stage=None):
+def write_bundle(
+    out,
+    sections,
+    source=None,
+    speech=None,
+    *,
+    document_tags=None,
+    stage=None,
+    output_language="ko",
+):
     """Publish the reading order, structured content and directly addressable evidence."""
-    main = ["# 영상 지식 문서"]
+    en = output_language != "ko"
+    main = ["# Video Knowledge Document" if en else "# 영상 지식 문서"]
     contents = []
     structured = {"tables": [], "graphs": [], "uncertainties": [], "sections": []}
+    if output_language != "ko":
+        structured["output_language"] = output_language
     if has_document_tags(document_tags):
         structured["document_tags"] = document_tags
     for index, (window, result) in enumerate(sections, 1):
@@ -957,13 +1190,14 @@ def write_bundle(out, sections, source=None, speech=None, *, document_tags=None,
             "blocks": indexed,
             "scene_use": result["scene_use"],
         }
+        default_table_title = "Table" if en else "표"
         for key in ("tables", "graphs"):
             first = len(structured[key])
             items = result[key]
             if key == "tables":
                 for table in items:
                     validate_table(table)
-                items = [dict(table, title=table.get("title") or "표") for table in items]
+                items = [dict(table, title=table.get("title") or default_table_title) for table in items]
             else:
                 for graph in items:
                     validate_graph(graph)
@@ -982,8 +1216,12 @@ def write_bundle(out, sections, source=None, speech=None, *, document_tags=None,
         section["uncertainties"] = note_indices
         structured["sections"].append(section)
     if len(contents) > 1 or sections[0][0].part:
-        main[1:1] = ["## 목차", "\n".join(contents)]
-    links = ["[문단 출처·표·미확인 사항](data.json)"]
+        main[1:1] = ["## Contents" if en else "## 목차", "\n".join(contents)]
+    links = [
+        "[Section Sources, Tables & Caveats](data.json)"
+        if en
+        else "[문단 출처·표·미확인 사항](data.json)"
+    ]
     if source is not None:
         rows = [
             dict(row, kind=kind)
@@ -1020,22 +1258,36 @@ def write_bundle(out, sections, source=None, speech=None, *, document_tags=None,
                 for row in rows
             ),
         )
-        links.append("[시각별 발화·화면 관측](evidence.jsonl)")
+        links.append(
+            "[Timestamped Speech & Visual Observations](evidence.jsonl)"
+            if en
+            else "[시각별 발화·화면 관측](evidence.jsonl)"
+        )
         with (stage("근거 확인", "verify") if stage else nullcontext()):
             try:
-                structured["evidence_checks"] = verify_document(structured, source)
+                structured["evidence_checks"] = verify_document(
+                    structured, source, output_language=output_language
+                )
             except (ValueError, KeyError, TypeError, AttributeError, IndexError, ArithmeticError):
                 _LOGGER.exception("문서의 근거 검증을 완료하지 못했습니다")
                 structured["evidence_checks"] = []
-                note = "자동 근거 검증을 완료하지 못했습니다. 연결된 근거를 직접 확인하세요."
+                note = (
+                    "Automated evidence verification could not be completed. Please review the linked sources directly."
+                    if en
+                    else "자동 근거 검증을 완료하지 못했습니다. 연결된 근거를 직접 확인하세요."
+                )
                 note_index = len(structured["uncertainties"])
                 structured["uncertainties"].append(note)
                 for section in structured["sections"]:
                     section["evidence_checks"] = []
                     section["uncertainties"].append(note_index)
     if structured["graphs"]:
-        links.append("[그래프와 축·범례](graphs.html)")
-        atomic_text(out / "graphs.html", graph_html(structured))
+        links.append(
+            "[Graphs, Axes & Legends](graphs.html)"
+            if en
+            else "[그래프와 축·범례](graphs.html)"
+        )
+        atomic_text(out / "graphs.html", graph_html(structured, output_language=output_language))
     write_json(out / "data.json", structured)
     main.insert(1, " · ".join(links))
     atomic_text(out / "knowledge.md", "\n\n".join(main) + "\n")

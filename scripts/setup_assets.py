@@ -92,6 +92,11 @@ OCR_ASSETS: tuple[UrlAsset, ...] = (
         sha256="cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b",
         also_copy_to_models=True,
     ),
+    UrlAsset(
+        filename="PP-OCRv6_rec_small.onnx",
+        url="https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx",
+        sha256="6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+    ),
 )
 
 

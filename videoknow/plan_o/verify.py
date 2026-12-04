@@ -978,11 +978,12 @@ def _parse_clauses(label, lines, *, is_speech=False):
 class _EvidenceCache:
     """Lazily parse and cache only cited cues and scenes once per document."""
 
-    def __init__(self, source):
+    def __init__(self, source, *, output_language="ko"):
         self._raw_cues = {c["cue_id"]: c for c in source.get("cues", [])}
         self._raw_scenes = {s["scene_id"]: s for s in source.get("scenes", [])}
         self._cues = {}
         self._scenes = {}
+        self._en = output_language != "ko"
 
     def cue(self, cid):
         if cid in self._cues:
@@ -992,9 +993,10 @@ class _EvidenceCache:
             self._cues[cid] = None
             return None
         text = raw.get("text") or ""
+        label = f"Speech #{cid}" if self._en else f"대사 #{cid}"
         entry = {
             "text": text,
-            "clauses": _parse_clauses(f"대사 #{cid}", [text], is_speech=True) if text else [],
+            "clauses": _parse_clauses(label, [text], is_speech=True) if text else [],
         }
         self._cues[cid] = entry
         return entry
@@ -1006,7 +1008,7 @@ class _EvidenceCache:
         if not raw:
             self._scenes[sid] = None
             return None
-        label = f"화면 {sid}"
+        label = f"Screen {sid}" if self._en else f"화면 {sid}"
         tokens = [t.get("text", "") for t in raw.get("ocr_tokens") or [] if t.get("text")]
         ocr_joined = " ".join(tokens)
         lm = raw.get("local_meaning") or {}
@@ -1728,25 +1730,83 @@ def _suspicious_terms(doc_text, speech_texts, ocr_texts):
     return findings
 
 
-def verify_document(structured, source):
+_EN_EXACT_REASONS = {
+    "문서와 근거의 상대 시점이 다르거나 확인되지 않습니다": "Relative time in the document differs from or cannot be confirmed in the evidence",
+    "문서의 단위를 확인할 수 없습니다": "The unit in the document cannot be confirmed",
+    "문서의 범위는 단일 관측값과 확정 대조할 수 없습니다": "A range in the document cannot be definitively checked against a single observed value",
+    "근거의 상대 시점을 문서에 명시된 기간과 연결할 수 없습니다": "Relative time in the evidence cannot be linked to the period stated in the document",
+    "근거의 단위를 확인할 수 없습니다": "The unit in the evidence cannot be confirmed",
+    "연결된 근거로 확정 관측값을 확인할 수 없습니다 (부정·예상·질문 또는 범위 표현)": "Linked evidence does not confirm a definite observed value (negated, projected, question, or range)",
+    "연결된 근거에서 같은 항목에 서로 다른 주장이나 부정 진술이 확인됩니다": "Linked evidence contains conflicting claims or negations for the same item",
+    "근거와 문서의 단위를 모두 확인할 수 없습니다": "Units cannot be confirmed in both the document and the evidence",
+    "문서와 근거의 비교 조건이 다르거나 한쪽의 조건을 확인할 수 없습니다": "Comparison conditions differ or cannot be confirmed on one side",
+    "값은 일치하나 문서와 근거가 같은 시점인지 확인할 수 없습니다": "The value matches, but it cannot be confirmed whether the document and evidence refer to the same period",
+    "표기 단위의 배율이 달라 실제 금액이 다릅니다": "The unit scale differs, resulting in a different actual amount",
+    "연결된 같은 대상의 근거 값과 다릅니다": "Differs from the linked evidence value for the same subject",
+    "단위가 달라 수치를 직접 비교할 수 없습니다": "Units differ, so values cannot be compared directly",
+    "근거의 시점을 확정할 수 없어 확인이 필요합니다": "Needs review because the time period of the evidence cannot be confirmed",
+    "연결된 근거에서 같은 대상·항목의 일치 값을 확정할 수 없어 확인이 필요합니다": "Needs review because a matching value for the same subject/item cannot be confirmed in linked evidence",
+    "같은 대상의 근거가 직접 확인되지 않고 다른 대상의 수치만 존재합니다": "No direct evidence for the same subject; only values for other subjects exist",
+    "직접 연결된 대사와 화면 OCR의 용어 표기가 다릅니다": "Terminology spelling differs between directly linked speech and screen OCR",
+}
+_EN_EVIDENCE_EXACT = {
+    "같은 대상·항목의 시점 근거 미확인": "No matching period evidence for the same subject/item",
+    "비교 가능한 단일 수치 근거 미확인": "No comparable single numeric evidence found",
+}
+_EN_PERIOD_REASON_RE = re.compile(r"^같은 대상·항목의 다른 시점 근거만 확인됩니다 \(문서 (.+)\)$")
+_EN_UNIT_REASON_RE = re.compile(r"^숫자는 같으나 단위가 다릅니다 \(문서 '(.+)' vs 근거 '(.+)'\)$")
+_EN_SIGN_REASON_RE = re.compile(r"^절댓값은 같으나 부호가 다릅니다 \(문서 '(.+)' vs 근거 '(.+)'\)$")
+_EN_TERM_PAIR_RE = re.compile(r"^대사 '(.+)' / 화면 OCR '(.+)'$")
+
+
+def _translate_reason_en(reason):
+    if reason in _EN_EXACT_REASONS:
+        return _EN_EXACT_REASONS[reason]
+    if m := _EN_PERIOD_REASON_RE.match(reason):
+        return f"Only evidence from a different period was found for the same subject/item (document: {m[1]})"
+    if m := _EN_UNIT_REASON_RE.match(reason):
+        return f"Same number but different units (document '{m[1]}' vs evidence '{m[2]}')"
+    if m := _EN_SIGN_REASON_RE.match(reason):
+        return f"Same magnitude but opposite sign (document '{m[1]}' vs evidence '{m[2]}')"
+    return reason
+
+
+def _translate_evidence_en(ev_value):
+    if ev_value in _EN_EVIDENCE_EXACT:
+        return _EN_EVIDENCE_EXACT[ev_value]
+    if m := _EN_TERM_PAIR_RE.match(ev_value):
+        return f"Speech '{m[1]}' / Screen OCR '{m[2]}'"
+    return ev_value
+
+
+def verify_document(structured, source, *, output_language="ko"):
     """Run local post-synthesis verification and return deduplicated check items."""
     if not source or not structured:
         return []
-    cache = _EvidenceCache(source)
+    en = output_language != "ko"
+    cache = _EvidenceCache(source, output_language=output_language)
     checks = []
     seen = set()
 
     def add_check(section, status, kind, target, doc_value, ev_value, reason, cue_ids, scene_ids):
         c_ids = sorted(set(cue_ids))
         s_ids = sorted(set(scene_ids))
+        if en:
+            ev_value = _translate_evidence_en(ev_value)
+            reason = _translate_reason_en(reason)
         sig = (kind, target, doc_value, ev_value, tuple(c_ids), tuple(s_ids))
         if sig in seen:
             return
         seen.add(sig)
+        status_label = (
+            ("Mismatch" if status == "mismatch" else "Needs Check")
+            if en
+            else ("불일치" if status == "mismatch" else "확인 필요")
+        )
         item = {
             "id": "chk-" + digest(sig)[:16],
             "status": status,
-            "status_label": "불일치" if status == "mismatch" else "확인 필요",
+            "status_label": status_label,
             "kind": kind,
             "section_id": section["id"],
             "target": target,
@@ -1760,6 +1820,11 @@ def verify_document(structured, source):
         checks.append(item)
         section.setdefault("evidence_checks", []).append(idx)
 
+    table_prefix = "Table" if en else "표"
+    graph_prefix = "Graph" if en else "그래프"
+    body_prefix = "Body" if en else "본문"
+    col_prefix = "Column" if en else "열"
+
     for section in structured.get("sections", []):
         section.setdefault("evidence_checks", [])
 
@@ -1771,7 +1836,7 @@ def verify_document(structured, source):
             if not cue_ids and not scene_ids:
                 continue
             speech_texts, ocr_texts, clauses = _gather_evidence(cue_ids, scene_ids, cache)
-            title = facts_text(table.get("title")) or "표"
+            title = facts_text(table.get("title")) or table_prefix
             columns = [facts_text(col) for col in (table.get("columns") or [])]
             col_units = [extract_header_unit(col) for col in columns]
             table_periods = extract_periods(title)
@@ -1793,7 +1858,7 @@ def verify_document(structured, source):
                         row_cell_periods.append(set())
                         continue
                     cell_str = str(cell)
-                    col_name = columns[col_idx] if col_idx < len(columns) and columns[col_idx] else f"열 {col_idx + 1}"
+                    col_name = columns[col_idx] if col_idx < len(columns) and columns[col_idx] else f"{col_prefix} {col_idx + 1}"
                     cell_periods = _axis_periods(cell_str, col_name)
                     row_cell_periods.append(cell_periods)
                     is_date_coordinate = bool(cell_periods) and (
@@ -1820,7 +1885,7 @@ def verify_document(structured, source):
                 for col_idx, qtys in enumerate(row_cell_qtys):
                     if not qtys:
                         continue
-                    col_name = columns[col_idx] if col_idx < len(columns) and columns[col_idx] else f"열 {col_idx + 1}"
+                    col_name = columns[col_idx] if col_idx < len(columns) and columns[col_idx] else f"{col_prefix} {col_idx + 1}"
                     col_metric = _extract_terms(col_name, exclude_generic=True)
                     metric_groups = [col_metric] if col_metric else []
                     cell_subject = subject_terms or _title_subject(title, col_metric, time_coordinate=time_coordinate)
@@ -1856,7 +1921,7 @@ def verify_document(structured, source):
                             status, kind, ev_val, reason = finding
                             add_check(
                                 section, status, kind,
-                                f"표 · {title} ({row_label} / {col_name})",
+                                f"{table_prefix} · {title} ({row_label} / {col_name})",
                                 qty["raw"], ev_val, reason, cue_ids, scene_ids,
                             )
             table_text = " ".join([
@@ -1865,7 +1930,7 @@ def verify_document(structured, source):
             for tok, pair in _suspicious_terms(table_text, speech_texts, ocr_texts):
                 add_check(
                     section, "needs_check", "term",
-                    f"표 · {title}", tok, pair,
+                    f"{table_prefix} · {title}", tok, pair,
                     "직접 연결된 대사와 화면 OCR의 용어 표기가 다릅니다",
                     cue_ids, scene_ids,
                 )
@@ -1878,7 +1943,7 @@ def verify_document(structured, source):
             if not cue_ids and not scene_ids:
                 continue
             speech_texts, ocr_texts, clauses = _gather_evidence(cue_ids, scene_ids, cache)
-            title = facts_text(graph.get("title")) or "그래프"
+            title = facts_text(graph.get("title")) or graph_prefix
             x_label = facts_text(graph.get("x_label"))
             y_label = facts_text(graph.get("y_label"))
             axis_label = y_label
@@ -1946,7 +2011,7 @@ def verify_document(structured, source):
                         status, kind, ev_val, reason = finding
                         add_check(
                             section, status, kind,
-                            f"그래프 · {title} ({s_name} / {lbl_text})",
+                            f"{graph_prefix} · {title} ({s_name} / {lbl_text})",
                             qtys[0]["raw"], ev_val, reason, cue_ids, scene_ids,
                         )
             graph_text = " ".join([
@@ -1956,7 +2021,7 @@ def verify_document(structured, source):
             for tok, pair in _suspicious_terms(graph_text, speech_texts, ocr_texts):
                 add_check(
                     section, "needs_check", "term",
-                    f"그래프 · {title}", tok, pair,
+                    f"{graph_prefix} · {title}", tok, pair,
                     "직접 연결된 대사와 화면 OCR의 용어 표기가 다릅니다",
                     cue_ids, scene_ids,
                 )
@@ -1971,7 +2036,7 @@ def verify_document(structured, source):
             for tok, pair in _suspicious_terms(block.get("text", ""), speech_texts, ocr_texts):
                 add_check(
                     section, "needs_check", "term",
-                    f"본문 · {block.get('id', section['id'])}", tok, pair,
+                    f"{body_prefix} · {block.get('id', section['id'])}", tok, pair,
                     "직접 연결된 대사와 화면 OCR의 용어 표기가 다릅니다",
                     cue_ids, scene_ids,
                 )

@@ -14,6 +14,47 @@ from .storage import atomic_text
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENT_MODEL = "gpt-6.2-sol"
 DEFAULT_SYNTHESIS = "codex"
+# code: (english_name, japanese_name_for_format, native_label)
+OUTPUT_LANGUAGE_META: dict[str, tuple[str, str, str]] = {
+    "en": ("English", "英語", "English"),
+    "ko": ("Korean", "韓国語", "한국어"),
+    "ja": ("Japanese", "日本語", "日本語"),
+    "zh-Hans": ("Simplified Chinese", "簡体字中国語", "简体中文"),
+    "zh-Hant": ("Traditional Chinese", "繁体字中国語", "繁體中文"),
+    "es": ("Spanish", "スペイン語", "Español"),
+    "fr": ("French", "フランス語", "Français"),
+    "de": ("German", "ドイツ語", "Deutsch"),
+    "pt": ("Portuguese", "ポルトガル語", "Português"),
+    "id": ("Indonesian", "インドネシア語", "Bahasa Indonesia"),
+    "tr": ("Turkish", "トルコ語", "Türkçe"),
+    "ar": ("Arabic", "アラビア語", "العربية"),
+}
+# Keep "ko" first as the backend CLI/legacy-job fallback; the web GUI follows UI language.
+OUTPUT_LANGUAGES = (
+    "ko",
+    "en",
+    "ja",
+    "zh-Hans",
+    "zh-Hant",
+    "es",
+    "fr",
+    "de",
+    "pt",
+    "id",
+    "tr",
+    "ar",
+)
+DEFAULT_OUTPUT_LANGUAGE = "ko"
+SPEECH_LANGUAGES = ("auto", "en", "ko", "ja", "zh", "es", "fr", "de", "pt", "id", "tr", "ar")
+OCR_LANGUAGES = ("auto", "ko", "multi")
+DEFAULT_OCR_LANGUAGE = "auto"
+
+
+def output_language_names(code: str) -> tuple[str, str, str]:
+    try:
+        return OUTPUT_LANGUAGE_META[code]
+    except KeyError as exc:
+        raise ValueError("지원하지 않는 출력 언어입니다") from exc
 SYNTHESIS_MODELS = {
     "codex": ("Codex · GPT-6.2 Sol · Low", "codex", DOCUMENT_MODEL, "low"),
     "codex-terra-medium": ("Codex · GPT-6.1 Terra · Medium", "codex", "gpt-6.1-terra", "medium"),
@@ -40,24 +81,37 @@ SYNTHESIS_PROFILE_UPDATES = {
 
 DOCUMENT_TAGS = {
     "topics": (
+        ("general", "일반"),
         ("stock", "주식"),
-        ("it_dev", "IT 개발"),
-        ("ai_tech", "AI 기술"),
-        ("humanities", "인문"),
         ("economy", "경제"),
         ("business", "경영·비즈니스"),
         ("real_estate", "부동산"),
-        ("automation", "자동화"),
+        ("tax", "세금"),
         ("blockchain", "블록체인"),
         ("crypto", "가상화폐"),
-        ("tax", "세금"),
+        ("it_dev", "IT 개발"),
+        ("ai_tech", "AI 기술"),
+        ("automation", "자동화"),
+        ("engineering", "공학·기계"),
+        ("physics_astro", "물리·천문·양자"),
+        ("chemistry_materials", "화학·소재"),
+        ("bio_medicine", "생명·의학"),
+        ("humanities", "인문"),
+        ("politics_news", "시사·정치"),
+        ("law", "법률"),
+        ("religion", "종교"),
+        ("gaming", "게임"),
+        ("entertainment", "연예·문화"),
+        ("cooking_life", "요리·생활"),
     ),
     "formats": (
+        ("general", "일반"),
         ("lecture", "강의"),
         ("hands_on", "실습"),
         ("interview", "인터뷰"),
     ),
     "screens": (
+        ("general", "일반"),
         ("dev_screen", "개발 화면"),
         ("software_ui", "소프트웨어 UI"),
         ("whiteboard", "칠판"),
@@ -68,6 +122,9 @@ DOCUMENT_TAGS = {
         ("screen_3d", "3D 화면"),
     ),
 }
+
+MAX_DOCUMENT_TOPICS = 4
+MAX_DOCUMENT_SCREENS = 3
 
 _FORMAT_HINTS = {
     "lecture": "강의 형식: 근거가 있는 범위에서 개념 → 설명 → 예시를 연결하세요.",
@@ -84,6 +141,48 @@ _SCREEN_HINTS = {
     "diagram": "다이어그램(구성 요소·흐름·관계)",
     "image": "이미지(시각 자료의 핵심 대상·설명)",
     "screen_3d": "3D 화면(공간 구조·시점 변화·핵심 대상)",
+}
+
+_TOPIC_LABELS_EN = {
+    "general": "General",
+    "stock": "Stocks",
+    "economy": "Economy",
+    "business": "Business",
+    "real_estate": "Real Estate",
+    "tax": "Tax",
+    "blockchain": "Blockchain",
+    "crypto": "Crypto",
+    "it_dev": "Software Dev",
+    "ai_tech": "AI / Tech",
+    "automation": "Automation",
+    "engineering": "Engineering",
+    "physics_astro": "Physics & Astronomy",
+    "chemistry_materials": "Chemistry & Materials",
+    "bio_medicine": "Biology & Medicine",
+    "humanities": "Humanities",
+    "politics_news": "Politics & Current Affairs",
+    "law": "Law",
+    "religion": "Religion",
+    "gaming": "Gaming",
+    "entertainment": "Entertainment & Culture",
+    "cooking_life": "Cooking & Lifestyle",
+}
+
+_FORMAT_HINTS_EN = {
+    "lecture": "Lecture format: connect concept -> explanation -> examples within the supported evidence.",
+    "hands_on": "Hands-on format: connect prerequisites -> actions -> observed results within the supported evidence.",
+    "interview": "Interview format: connect questions -> answers -> caveats within the supported evidence.",
+}
+
+_SCREEN_HINTS_EN = {
+    "dev_screen": "dev screen (commands, inputs, execution output)",
+    "software_ui": "software UI (menus, setting values, applied results)",
+    "whiteboard": "whiteboard (written formulas, diagrams, core relationships)",
+    "dynamic_screen": "dynamic screen (before/after state transitions and conditions)",
+    "chart": "charts (axes, units, periods, values)",
+    "diagram": "diagrams (components, flows, relationships)",
+    "image": "images (key subjects and explanations of visual material)",
+    "screen_3d": "3D view (spatial structure, viewpoint changes, key subjects)",
 }
 
 EMPTY_DOCUMENT_TAGS: dict[str, Any] = {"topics": [], "format": None, "screens": []}
@@ -126,10 +225,20 @@ def normalize_document_tags(raw, *, allow_unknown=False):
         raise ValueError("지원하지 않는 주요 화면 태그입니다")
     if fmt is not None and fmt not in allowed["formats"]:
         raise ValueError("지원하지 않는 형식 태그입니다")
+    unique_topics = [x for x in allowed["topics"] if x in topics]
+    unique_screens = [x for x in allowed["screens"] if x in screens]
+    if "general" in unique_topics and len(unique_topics) > 1:
+        raise ValueError("일반 주제는 다른 세부 주제와 함께 선택할 수 없습니다")
+    if "general" in unique_screens and len(unique_screens) > 1:
+        raise ValueError("일반 화면은 다른 주요 화면과 함께 선택할 수 없습니다")
+    if len(unique_topics) > MAX_DOCUMENT_TOPICS:
+        raise ValueError(f"주제는 최대 {MAX_DOCUMENT_TOPICS}개까지 선택할 수 있습니다")
+    if len(unique_screens) > MAX_DOCUMENT_SCREENS:
+        raise ValueError(f"주요 화면은 최대 {MAX_DOCUMENT_SCREENS}개까지 선택할 수 있습니다")
     return {
-        "topics": [x for x in allowed["topics"] if x in topics],
+        "topics": unique_topics,
         "format": fmt,
-        "screens": [x for x in allowed["screens"] if x in screens],
+        "screens": unique_screens,
     }
 
 
@@ -139,19 +248,37 @@ def has_document_tags(tags):
     return bool(tags.get("topics") or tags.get("format") or tags.get("screens"))
 
 
-def document_tag_prompt_hint(tags):
+def document_tag_prompt_hint(tags, *, output_language=DEFAULT_OUTPUT_LANGUAGE):
     normalized = normalize_document_tags(tags)
     if not has_document_tags(normalized):
         return ""
+    fmt = normalized["format"] if normalized["format"] != "general" else None
+    topics = [x for x in normalized["topics"] if x != "general"]
+    screens = [x for x in normalized["screens"] if x != "general"]
+    if not (fmt or topics or screens):
+        return ""
+    if output_language != "ko":
+        lines = ["Document tag guidance (do not speculate beyond the evidence; apply only where supported):"]
+        if fmt:
+            lines.append("- " + _FORMAT_HINTS_EN[fmt])
+        if topics:
+            names = ", ".join(_TOPIC_LABELS_EN[x] for x in topics)
+            lines.append(
+                f"- Topics ({names}): accurately preserve domain terminology, numbers, conditions, and exceptions supported by the evidence."
+            )
+        if screens:
+            details = ", ".join(_SCREEN_HINTS_EN[x] for x in screens)
+            lines.append(f"- Key visual evidence to watch: {details}.")
+        return "\n".join(lines)
     topic_labels = dict(DOCUMENT_TAGS["topics"])
     lines = ["문서화 태그 안내(없는 내용을 추측해 채우지 말고 근거 범위에서만 반영):"]
-    if normalized["format"]:
-        lines.append("- " + _FORMAT_HINTS[normalized["format"]])
-    if normalized["topics"]:
-        names = ", ".join(topic_labels[x] for x in normalized["topics"])
+    if fmt:
+        lines.append("- " + _FORMAT_HINTS[fmt])
+    if topics:
+        names = ", ".join(topic_labels[x] for x in topics)
         lines.append(f"- 주제({names}): 해당 분야의 핵심 용어·수치·조건·예외를 근거 범위에서 정확히 보존하세요.")
-    if normalized["screens"]:
-        details = ", ".join(_SCREEN_HINTS[x] for x in normalized["screens"])
+    if screens:
+        details = ", ".join(_SCREEN_HINTS[x] for x in screens)
         lines.append(f"- 주요 화면 주목 근거: {details}.")
     return "\n".join(lines)
 

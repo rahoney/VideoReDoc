@@ -275,10 +275,14 @@ _WORKER_OCR_ENGINE = None
 _WORKER_OCR_STATUS = None
 
 
-def _ocr_worker_init(threads: int, use_cuda: bool = False):
+def _ocr_worker_init(threads: int, use_cuda: bool = False, ocr_language: str = "ko"):
     global _WORKER_OCR_ENGINE, _WORKER_OCR_STATUS
     if not use_cuda:
-        _WORKER_OCR_ENGINE = ocr_engine(threads=threads)
+        _WORKER_OCR_ENGINE = (
+            ocr_engine(threads=threads)
+            if ocr_language == "ko"
+            else ocr_engine(threads=threads, ocr_language=ocr_language)
+        )
         return
     import io
     from contextlib import redirect_stdout
@@ -292,7 +296,11 @@ def _ocr_worker_init(threads: int, use_cuda: bool = False):
         status = library_status()
         if status.device == "cuda":
             with redirect_stdout(log):
-                engine = ocr_engine(threads=threads, use_cuda=True)
+                engine = (
+                    ocr_engine(threads=threads, use_cuda=True)
+                    if ocr_language == "ko"
+                    else ocr_engine(threads=threads, use_cuda=True, ocr_language=ocr_language)
+                )
                 status = session_status(engine)
             if status.device == "cuda":
                 _WORKER_OCR_ENGINE = engine
@@ -546,7 +554,7 @@ def _mark_incremental_material_edits(scenes):
             last_detailed = None
 
 
-def _pool_ocr(paths, total, done, report, *, workers, use_cuda):
+def _pool_ocr(paths, total, done, report, *, workers, use_cuda, ocr_language="ko"):
     """OCR in spawned workers; returns None when a CUDA worker cannot prove CUDA."""
     results: dict[Path, list] = {}
     # A spawned worker isolates CUDA VRAM and releases 100% of GPU memory on exit
@@ -556,7 +564,7 @@ def _pool_ocr(paths, total, done, report, *, workers, use_cuda):
         max_workers=workers,
         mp_context=ctx,
         initializer=_ocr_worker_init,
-        initargs=(2, use_cuda),
+        initargs=(2, use_cuda, ocr_language),
     ) as executor:
         if use_cuda:
             status = executor.submit(_ocr_worker_status).result()
@@ -571,7 +579,9 @@ def _pool_ocr(paths, total, done, report, *, workers, use_cuda):
     return results, {"device": "cuda" if use_cuda else "cpu", "reason": None, "fix": []}
 
 
-def frame_observations(frame_dir, times, cues, report, *, use_cuda=None, device=None):
+def frame_observations(
+    frame_dir, times, cues, report, *, use_cuda=None, device=None, ocr_language="ko"
+):
     import numpy as np
     from PIL import Image
 
@@ -597,23 +607,39 @@ def frame_observations(frame_dir, times, cues, report, *, use_cuda=None, device=
         if report and skipped:
             report(skipped, len(times))
         fallback = None
+        pool_kwargs = {} if ocr_language == "ko" else {"ocr_language": ocr_language}
         if gpu_ocr:
             precomputed, used = _pool_ocr(
-                unique_paths, len(times), skipped, report, workers=1, use_cuda=True
+                unique_paths,
+                len(times),
+                skipped,
+                report,
+                workers=1,
+                use_cuda=True,
+                **pool_kwargs,
             )
             if precomputed is None:
                 fallback = dict(used, device="cpu")
                 warn_gpu_ocr(used["reason"], used["fix"])
         if precomputed is None and workers > 1 and len(paths) >= 16:
             precomputed, used = _pool_ocr(
-                unique_paths, len(times), skipped, report, workers=workers, use_cuda=False
+                unique_paths,
+                len(times),
+                skipped,
+                report,
+                workers=workers,
+                use_cuda=False,
+                **pool_kwargs,
             )
         if fallback is not None:
             used = fallback
     if device is not None:
         device.update(used)
 
-    engine = None if precomputed is not None else ocr_engine()
+    def _new_engine():
+        return ocr_engine() if ocr_language == "ko" else ocr_engine(ocr_language=ocr_language)
+
+    engine = None if precomputed is not None else _new_engine()
     spoken = [(c["t"], c["end"], speech_text(c["text"], transcript=True)) for c in cues]
     observations = []
     previous_pixels, anchor_pixels, tokens = None, None, []
@@ -627,7 +653,7 @@ def frame_observations(frame_dir, times, cues, report, *, use_cuda=None, device=
                 tokens = precomputed[path]
             else:
                 if engine is None:
-                    engine = ocr_engine()
+                    engine = _new_engine()
                 tokens = read_frame_tokens(engine, path)
         speech = "".join(line for start, end, line in spoken if start <= at + 4 and end >= at - 4)
         captions = caption_tokens(tokens, size, speech)
@@ -660,7 +686,7 @@ def frame_observations(frame_dir, times, cues, report, *, use_cuda=None, device=
 
 def selected_scenes(
     video, duration, cues, folder, assets, period=None, *, stage=None, captured=None, gpu_ocr=None,
-    ocr_device=None,
+    ocr_device=None, ocr_language="ko",
 ):
     times = captured
     if times is None:
@@ -673,7 +699,13 @@ def selected_scenes(
     use_gpu_ocr = gpu_ocr_enabled() if gpu_ocr is None else bool(gpu_ocr)
     with (stage("OCR", "gpu" if use_gpu_ocr else "cpu") if stage else nullcontext()) as report:
         observations = frame_observations(
-            folder / "frames", times, cues, report, use_cuda=use_gpu_ocr, device=ocr_device
+            folder / "frames",
+            times,
+            cues,
+            report,
+            use_cuda=use_gpu_ocr,
+            device=ocr_device,
+            ocr_language=ocr_language,
         )
     scenes = []
     previous_camera = None
@@ -753,14 +785,50 @@ def selected_scenes(
     return scenes
 
 
-def ocr_files():
+def resolve_ocr_language(ocr_language: str = "auto", *, speech_language: str | None = None, cues=None) -> str:
+    """Resolve 'auto' to 'ko' (Korean+English PP-OCRv5) or 'multi' (50-lang CJK/Latin PP-OCRv6)."""
+    if ocr_language in ("ko", "multi"):
+        return ocr_language
+    if ocr_language != "auto":
+        raise ValueError("지원하지 않는 OCR 언어입니다")
+    if speech_language and speech_language != "auto":
+        return "ko" if speech_language == "ko" else "multi"
+    if cues:
+        hangul = 0
+        other_cjk = 0
+        non_ws = 0
+        for cue in cues:
+            for ch in cue.get("text", ""):
+                if ch.isspace():
+                    continue
+                non_ws += 1
+                code = ord(ch)
+                if 0xAC00 <= code <= 0xD7A3 or 0x1100 <= code <= 0x11FF or 0x3130 <= code <= 0x318F:
+                    hangul += 1
+                elif 0x3040 <= code <= 0x30FF or 0x4E00 <= code <= 0x9FFF:
+                    other_cjk += 1
+        if non_ws > 0:
+            if hangul > 0 and hangul >= other_cjk:
+                return "ko"
+            return "multi"
+    return "ko"
+
+
+def ocr_files(ocr_language: str = "ko"):
     import rapidocr
 
+    if ocr_language not in ("ko", "multi"):
+        raise ValueError("지원하지 않는 OCR 언어입니다")
     root = Path(rapidocr.__file__).parent / "models"
+    rec_model = (
+        "PP-OCRv6_rec_small.onnx"
+        if ocr_language == "multi"
+        else "korean_PP-OCRv5_rec_mobile.onnx"
+    )
     files = {
         "Det": "PP-OCRv6_det_small.onnx",
         "Cls": "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
-        "Rec": "korean_PP-OCRv5_rec_mobile.onnx",
+        "Rec": rec_model,
     }
     missing = [root / p for p in files.values() if not (root / p).is_file()]
     if missing:
@@ -768,19 +836,32 @@ def ocr_files():
     return {role: root / name for role, name in files.items()}
 
 
-def ocr_engine(threads: int = 2, *, use_cuda: bool = False):
+def ocr_engine(threads: int = 2, *, use_cuda: bool = False, ocr_language: str = "ko"):
     from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 
+    if ocr_language not in ("ko", "multi"):
+        raise ValueError("지원하지 않는 OCR 언어입니다")
+    resolved_files = ocr_files() if ocr_language == "ko" else ocr_files(ocr_language)
+    if ocr_language == "multi":
+        rec_params = {
+            "Rec.lang_type": LangRec.CH,
+            "Rec.ocr_version": OCRVersion.PPOCRV6,
+            "Rec.model_type": ModelType.SMALL,
+        }
+    else:
+        rec_params = {
+            "Rec.lang_type": LangRec.KOREAN,
+            "Rec.ocr_version": OCRVersion.PPOCRV5,
+            "Rec.model_type": ModelType.MOBILE,
+        }
     params = {
         "Global.text_score": 0.0,
         "Global.log_level": "warning",
         "EngineConfig.onnxruntime.use_cuda": bool(use_cuda),
         "EngineConfig.onnxruntime.intra_op_num_threads": threads,
         "EngineConfig.onnxruntime.inter_op_num_threads": 1,
-        "Rec.lang_type": LangRec.KOREAN,
-        "Rec.ocr_version": OCRVersion.PPOCRV5,
-        "Rec.model_type": ModelType.MOBILE,
-        **{f"{role}.model_path": str(path) for role, path in ocr_files().items()},
+        **rec_params,
+        **{f"{role}.model_path": str(path) for role, path in resolved_files.items()},
     }
     if use_cuda:
         import onnxruntime as ort
@@ -839,7 +920,19 @@ def meanings(client, scenes):
         row["local_meaning"] = result[row["scene_id"]]
 
 
-def extract(video, srt, duration, folder, assets, period=None, *, stage=None, captured=None):
+def extract(
+    video,
+    srt,
+    duration,
+    folder,
+    assets,
+    period=None,
+    *,
+    stage=None,
+    captured=None,
+    ocr_language="auto",
+    speech_language=None,
+):
     if not srt.is_file():
         raise ValueError("STT 자막 SRT 파일이 필요합니다")
     files = runtime_files(assets)
@@ -853,13 +946,18 @@ def extract(video, srt, duration, folder, assets, period=None, *, stage=None, ca
     if captured is None and previous is not None:
         # GUI retries omit capture once the input contract has been written.
         captured = previous.get("captured_seconds")
+    cues = [{"cue_id": i, **c} for i, c in enumerate(read_srt(srt), 1)]
+    resolved_ocr = resolve_ocr_language(
+        ocr_language, speech_language=speech_language, cues=cues
+    )
+    resolved_ocr_files = ocr_files() if resolved_ocr == "ko" else ocr_files(resolved_ocr)
     gpu_ocr = gpu_ocr_enabled()
     identity = {
         # Records the device that produced this extraction. CPU and CUDA gave the
         # same text and boxes (scores within 1e-4), so a finished extraction is
         # reused on either device and the comparison below leaves this key out.
         "ocr_device": "cuda" if gpu_ocr else "cpu",
-        "ocr_weights": {k: file_hash(p) for k, p in ocr_files().items()},
+        "ocr_weights": {k: file_hash(p) for k, p in resolved_ocr_files.items()},
         "packages": {
             p: _pkg_version(p) for p in ("rapidocr", "onnxruntime", "Pillow", "numpy")
         },
@@ -875,6 +973,8 @@ def extract(video, srt, duration, folder, assets, period=None, *, stage=None, ca
             for f in ("local.py", "scene_evidence.py", "visual.py", "local_prompts.py")
         },
     }
+    if resolved_ocr != "ko":
+        identity["ocr_language"] = resolved_ocr
     def comparable(value):
         return {k: v for k, v in value.items() if k != "ocr_device"}
 
@@ -893,11 +993,19 @@ def extract(video, srt, duration, folder, assets, period=None, *, stage=None, ca
             )
         return data
     write_json(contract, identity)
-    cues = [{"cue_id": i, **c} for i, c in enumerate(read_srt(srt), 1)]
     used = {}
     scenes = selected_scenes(
-        video, duration, cues, folder, assets, period, stage=stage, captured=captured,
-        gpu_ocr=gpu_ocr, ocr_device=used,
+        video,
+        duration,
+        cues,
+        folder,
+        assets,
+        period,
+        stage=stage,
+        captured=captured,
+        gpu_ocr=gpu_ocr,
+        ocr_device=used,
+        ocr_language=resolved_ocr,
     )
     if used.get("device", identity["ocr_device"]) != identity["ocr_device"]:
         # The worker could not prove CUDA and OCR ran on CPU instead.

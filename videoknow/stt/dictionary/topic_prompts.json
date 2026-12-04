@@ -190,6 +190,176 @@
         "解釈学", "パラダイム", "言説", "物語", "史料", "近代性",
         "民主主義", "資本主義", "啓蒙主義", "実存主義"
       ]
+    },
+    "engineering": {
+      "ko": [
+        "반도체", "회로", "전압", "전류", "주파수", "모터", "센서", "액추에이터",
+        "CAD", "PCB", "열역학", "유체역학", "제어공학", "로보틱스", "공차",
+        "응력", "배터리", "인버터"
+      ],
+      "en": [
+        "semiconductor", "circuit", "voltage", "current", "frequency", "motor",
+        "sensor", "actuator", "CAD", "PCB", "thermodynamics", "fluid mechanics",
+        "control systems", "robotics", "tolerance", "torque", "inverter"
+      ],
+      "ja": [
+        "半導体", "回路", "電圧", "電流", "周波数", "モーター", "センサー",
+        "アクチュエータ", "CAD", "PCB", "熱力学", "流体力学", "制御工学",
+        "ロボティクス", "公差", "トルク", "インバータ"
+      ]
+    },
+    "physics_astro": {
+      "ko": [
+        "양자역학", "상대성이론", "중력파", "블랙홀", "암흑물질", "암흑에너지",
+        "적색편이", "광년", "파동함수", "양자얽힘", "초전도체", "엔트로피",
+        "전자기학", "핵융합", "입자가속기", "스펙트럼"
+      ],
+      "en": [
+        "quantum mechanics", "relativity", "gravitational waves", "black hole",
+        "dark matter", "dark energy", "redshift", "light-year", "wavefunction",
+        "entanglement", "superconductor", "entropy", "electromagnetism",
+        "nuclear fusion", "particle accelerator", "spectrum"
+      ],
+      "ja": [
+        "量子力学", "相対性理論", "重力波", "ブラックホール", "暗黒物質",
+        "ダークエネルギー", "赤方偏移", "光年", "波動関数", "量子もつれ",
+        "超伝導", "エントロピー", "電磁気学", "核融合", "スペクトル"
+      ]
+    },
+    "chemistry_materials": {
+      "ko": [
+        "분자", "원자", "촉매", "산화", "환원", "중합", "고분자", "전해질",
+        "양극재", "음극재", "결정구조", "반응속도", "몰농도", "pH",
+        "열처리", "합금", "나노소재", "그래핀"
+      ],
+      "en": [
+        "molecule", "atom", "catalyst", "oxidation", "reduction", "polymerization",
+        "polymer", "electrolyte", "cathode", "anode", "crystal structure",
+        "reaction rate", "molarity", "pH", "alloy", "nanomaterial", "graphene"
+      ],
+      "ja": [
+        "分子", "原子", "触媒", "酸化", "還元", "重合", "高分子", "電解質",
+        "正極材", "負極材", "結晶構造", "反応速度", "モル濃度", "pH",
+        "合金", "ナノ材料", "グラフェン"
+      ]
+    },
+    "bio_medicine": {
+      "ko": [
+        "DNA", "RNA", "mRNA", "단백질", "효소", "세포", "면역", "항체",
+        "유전자", "크리스퍼", "임상시험", "바이오마커", "대사", "호르몬",
+        "혈당", "혈압", "MRI", "CT", "진단", "치료제"
+      ],
+      "en": [
+        "DNA", "RNA", "mRNA", "protein", "enzyme", "cell", "immune system",
+        "antibody", "gene", "CRISPR", "clinical trial", "biomarker",
+        "metabolism", "hormone", "glucose", "blood pressure", "MRI", "diagnosis"
+      ],
+      "ja": [
+        "DNA", "RNA", "mRNA", "タンパク質", "酵素", "細胞", "免疫", "抗体",
+        "遺伝子", "CRISPR", "臨床試験", "バイオマーカー", "代謝", "ホルモン",
+        "血糖値", "血圧", "MRI", "診断", "治療薬"
+      ]
+    },
+    "politics_news": {
+      "ko": [
+        "국회", "법안", "행정명령", "대법원", "헌법재판소", "외교", "관세",
+        "제재", "정상회담", "선거", "지지율", "여론조사", "예산안",
+        "지정학", "안보", "조약", "공약"
+      ],
+      "en": [
+        "parliament", "Congress", "legislation", "executive order", "Supreme Court",
+        "diplomacy", "tariff", "sanctions", "summit", "election", "approval rating",
+        "poll", "budget", "geopolitics", "security", "treaty"
+      ],
+      "ja": [
+        "国会", "法案", "大統領令", "最高裁", "外交", "関税", "制裁",
+        "首脳会談", "選挙", "支持率", "世論調査", "予算案", "地政学",
+        "安全保障", "条約"
+      ]
+    },
+    "law": {
+      "ko": [
+        "헌법", "민법", "형법", "상법", "판례", "대법원", "소송", "기소",
+        "공소시효", "손해배상", "계약", "특약", "위헌", "항소", "상고",
+        "가처분", "조항", "시행령", "법령", "변호사"
+      ],
+      "en": [
+        "constitution", "statute", "precedent", "case law", "litigation",
+        "indictment", "statute of limitations", "damages", "contract", "clause",
+        "injunction", "appeal", "plaintiff", "defendant", "jurisdiction",
+        "liability", "regulation", "compliance"
+      ],
+      "ja": [
+        "憲法", "民法", "刑法", "商法", "判例", "最高裁判所", "訴訟", "起訴",
+        "時効", "損害賠償", "契約", "条項", "違憲", "控訴", "上告", "仮処分",
+        "法令", "弁護士"
+      ]
+    },
+    "religion": {
+      "ko": [
+        "성경", "경전", "신학", "교리", "구약", "신약", "복음", "불교",
+        "반야심경", "선종", "이슬람", "꾸란", "명상", "수도원", "종교개혁",
+        "해석", "전통"
+      ],
+      "en": [
+        "scripture", "theology", "doctrine", "Bible", "Old Testament",
+        "New Testament", "Gospel", "Buddhism", "sutra", "Islam", "Quran",
+        "meditation", "monastery", "Reformation", "exegesis", "liturgy"
+      ],
+      "ja": [
+        "聖書", "経典", "神学", "教義", "旧約", "新約", "福音", "仏教",
+        "般若心経", "禅宗", "イスラム", "コーラン", "瞑想", "宗教改革"
+      ]
+    },
+    "gaming": {
+      "ko": [
+        "DPS", "프레임", "FPS", "빌드", "스킬트리", "버프", "너프", "패치노트",
+        "메타", "레이드", "보스전", "스피드런", "엔딩", "퀘스트", "인벤토리",
+        "랭크전", "컨트롤러", "히트박스"
+      ],
+      "en": [
+        "DPS", "frame rate", "FPS", "build", "skill tree", "buff", "nerf",
+        "patch notes", "meta", "raid", "boss fight", "speedrun", "quest",
+        "inventory", "ranked", "hitbox", "cooldown", "RPG"
+      ],
+      "ja": [
+        "DPS", "フレームレート", "FPS", "ビルド", "スキルツリー", "バフ",
+        "ナーフ", "パッチノート", "メタ", "レイド", "ボス戦", "RTA",
+        "クエスト", "ランク戦", "当たり判定"
+      ]
+    },
+    "entertainment": {
+      "ko": [
+        "감독", "각본", "촬영", "편집", "미장센", "사운드트랙", "OST",
+        "박스오피스", "시청률", "앨범", "컴백", "프로듀서", "편곡",
+        "장르", "캐스팅", "시리즈", "스핀오프"
+      ],
+      "en": [
+        "director", "screenplay", "cinematography", "editing", "mise-en-scene",
+        "soundtrack", "OST", "box office", "ratings", "album", "producer",
+        "arrangement", "genre", "casting", "series", "spin-off"
+      ],
+      "ja": [
+        "監督", "脚本", "撮影", "編集", "演出", "サウンドトラック", "OST",
+        "興行収入", "視聴率", "アルバム", "プロデューサー", "編曲", "ジャンル",
+        "キャスティング", "シリーズ"
+      ]
+    },
+    "cooking_life": {
+      "ko": [
+        "계량", "중불", "약불", "강불", "예열", "마이야르", "육수", "양념",
+        "숙성", "발효", "오븐", "에어프라이어", "수비드", "브레이징",
+        "칼로리", "단백질", "식단", "보관법"
+      ],
+      "en": [
+        "preheat", "simmer", "saute", "braise", "Maillard reaction", "broth",
+        "seasoning", "fermentation", "marinate", "oven", "air fryer",
+        "sous vide", "temperature", "tablespoon", "calories", "nutrition"
+      ],
+      "ja": [
+        "計量", "中火", "弱火", "強火", "予熱", "メイラード反応", "出汁",
+        "調味料", "熟成", "発酵", "オーブン", "低温調理", "カロリー", "栄養"
+      ]
     }
   }
 }

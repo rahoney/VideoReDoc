@@ -54,7 +54,7 @@ Videos pack valuable information not only into spoken narration and dialogue, bu
 | 🧩 **4 GiB+ VRAM Isolated GPU Workers** | RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before `llama-server` loads local VLMs sequentially. |
 | ⚡ **Lossless Packing & Prompt Caching** | Dictionary + bounded delta OCR compression trims token overhead, ≥30 min videos auto-split into ≤25 min overlapping windows, and shared window context is cached across 3-pass synthesis. |
 | ✅ **Source Citations & Automated Fact Checks** | 3-pass grounded synthesis (`Ledger → Draft → Audit`) attaches `cue_ids`/`scene_ids` to every block, table, and chart, followed by automated number/unit/date cross-checking (`verify.py`). |
-| 🖥️ **Bilingual Web GUI (`EN / KO`) & Auto Export** | Built-in React workspace & document reader (English default with instant `EN / KO` toggle in the header), real-time 8-stage progress, and automatic Windows export folder sync. |
+| 🖥️ **12-Language Web GUI & Startup CLI Check** | Built-in React workspace & reader in 12 languages (English, Korean, Japanese, Simplified/Traditional Chinese, Spanish, French, German, Portuguese, Indonesian, Turkish, and Arabic RTL), parallel startup AI CLI check & model setup modal, real-time 8-stage progress, and automatic Windows export folder sync. |
 
 ---
 
@@ -83,10 +83,10 @@ Videos pack valuable information not only into spoken narration and dialogue, bu
 | Layer | Languages, Frameworks & Models | Role & Design Notes |
 |---|---|---|
 | **Backend & Pipeline** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | Media probing, WebP frame extraction, persistent job queue, hash-verified resume |
-| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | Multi-video queue, live 8-stage progress bars, TOC/citation reader, instant `EN / KO` UI switch |
-| **Local Speech-to-Text** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | Validates embedded text subtitles first; otherwise runs 32s chunked VAD + gap re-ASR (`ko`/`en`/`ja`) |
+| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | Multi-video queue, live 8-stage progress bars, TOC/citation reader, 12-language UI (incl. Arabic RTL), startup AI CLI onboarding & connection modal |
+| **Local Speech-to-Text** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | Local STT by default (32s chunked VAD + gap re-ASR across 11 languages) with optional external `.srt` or embedded text subtitle fallback |
 | **Visual Change Gating** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120s grayscale change blocks + 30s sweep, corner PIP motion masking, multi-angle camera & ad merging |
-| **Local GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5 rec`), `onnxruntime-gpu` | Isolated `spawn` CUDA worker (2 GiB VRAM cap), 100% VRAM release on exit, automatic CPU fallback |
+| **Local GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | Auto-switches between Korean and 50-language multilingual recognition models inside an isolated `spawn` CUDA worker (2 GiB VRAM cap, 100% VRAM release on exit, CPU fallback) |
 | **2-Stage Local VLMs** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | Stage 1 classifies `camera` vs `material`; Stage 2 extracts structured JSON facts & speech links only for `material` |
 | **Remote Text Synthesis** | **Codex CLI** (`gpt-6.2-sol`, `gpt-6.1-terra`), **Claude Code** (`sonnet-5.5`, `opus-5.5`), **Antigravity CLI** (`gemini-4-hydrogen`, `gemini-4-neon`) | Lossless OCR packing, auto-windowing, 3-pass (`Ledger → Draft → Audit`), Claude 1h cache / Codex `seed + fork` |
 | **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
@@ -137,8 +137,8 @@ Completed jobs output a clean, reader-facing package separated from temporary lo
 <table>
   <tr>
     <td width="50%" valign="top">
-      <b>Workspace (`EN / KO` toggle in header)</b><br/>
-      Drag-and-drop batch queue, synthesis model selector, live 8-stage progress bars, and disk capacity monitor.
+      <b>Workspace (12-language switcher &amp; model check in header)</b><br/>
+      Drag-and-drop batch queue, verified synthesis model selector, live 8-stage progress bars, and disk capacity monitor.
       <br/><br/>
       <img src="assets/gui-workspace.png" alt="VideoReDoc Web Workspace Preview" />
     </td>
@@ -210,7 +210,7 @@ npm ci --prefix web && npm run build --prefix web
   ```bash
   vrd gui
   ```
-  Then open `http://localhost:8766` (defaults to **English**; click `EN / KO` in the top bar to switch to Korean anytime).
+  Then open `http://localhost:8766` (the server checks Codex / Antigravity / Claude CLI connectivity in parallel at startup; defaults to **English**, with a 12-language selector in the top bar that also syncs the default output document language).
 
 ### 2. CLI Quick Start
 
@@ -245,7 +245,9 @@ vrd search library/seminar "timeout"
 |---|---|---|
 | `--out PATH` | *(required)* | Working directory for extracted intermediates and output documents |
 | `--srt PATH` | none | Use an external `.srt` file and skip local STT |
-| `--language {auto,ko,en,ja}` | `auto` | Speech recognition language (`auto` detects per segment) |
+| `--language` | `auto` | Video speech language (`auto`, `en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
+| `--output-language` | `ko` (Web UI syncs with UI language) | Final document language (`en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
+| `--ocr-language` | `auto` | OCR model selection (`auto`, `ko`, `multilingual`) |
 | `--synthesis-profile` | `codex` | Remote CLI model (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-hydrogen-medium`, `gemini-neon-low`) |
 | `--sample-seconds {60,120}` | none | Keep full transcript while sampling frames at fixed intervals + window boundaries |
 | `--prepare-only` | `false` | Run local extraction & planning only (re-run without this flag to resume synthesis) |

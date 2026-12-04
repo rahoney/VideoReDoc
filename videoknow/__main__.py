@@ -6,8 +6,8 @@ from .importer import import_results
 from .assemble import build
 
 _DOCUMENT_FLAGS = frozenset({
-    "--out", "--srt", "--language", "--profile", "--audio-preset",
-    "--ko-correction", "--use-local-stt", "--stt-python", "--stt-model",
+    "--out", "--srt", "--language", "--output-language", "--ocr-language", "--profile",
+    "--audio-preset", "--ko-correction", "--use-local-stt", "--stt-python", "--stt-model",
     "--assets", "--synthesis-profile", "--sample-seconds", "--prepare-only",
     "--topic", "--format", "--screen",
 })

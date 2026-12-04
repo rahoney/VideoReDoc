@@ -1,15 +1,170 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { ar } from './locales/ar'
+import { de } from './locales/de'
+import { en, type MessageKey, type Messages } from './locales/en'
+import { es } from './locales/es'
+import { fr } from './locales/fr'
+import { id } from './locales/id'
+import { ja } from './locales/ja'
+import { ko } from './locales/ko'
+import { pt } from './locales/pt'
+import { tr } from './locales/tr'
+import { zhHans } from './locales/zhHans'
+import { zhHant } from './locales/zhHant'
 
-export type Lang = 'en' | 'ko'
+export type { MessageKey, Messages }
+
+export type Lang =
+  | 'en'
+  | 'ko'
+  | 'ja'
+  | 'zh-Hans'
+  | 'zh-Hant'
+  | 'es'
+  | 'fr'
+  | 'de'
+  | 'pt'
+  | 'id'
+  | 'tr'
+  | 'ar'
+
+export const UI_LANGUAGES: readonly { code: Lang; nativeLabel: string }[] = [
+  { code: 'en', nativeLabel: 'English' },
+  { code: 'ko', nativeLabel: '한국어' },
+  { code: 'ja', nativeLabel: '日本語' },
+  { code: 'zh-Hans', nativeLabel: '简体中文' },
+  { code: 'zh-Hant', nativeLabel: '繁體中文' },
+  { code: 'es', nativeLabel: 'Español' },
+  { code: 'fr', nativeLabel: 'Français' },
+  { code: 'de', nativeLabel: 'Deutsch' },
+  { code: 'pt', nativeLabel: 'Português' },
+  { code: 'id', nativeLabel: 'Bahasa Indonesia' },
+  { code: 'tr', nativeLabel: 'Türkçe' },
+  { code: 'ar', nativeLabel: 'العربية' },
+] as const
+
+export const SPEECH_LANGUAGE_CODES = [
+  'en',
+  'ko',
+  'ja',
+  'zh',
+  'es',
+  'fr',
+  'de',
+  'pt',
+  'id',
+  'tr',
+  'ar',
+] as const
+
+export const OUTPUT_LANGUAGE_CODES: readonly Lang[] = [
+  'en',
+  'ko',
+  'ja',
+  'zh-Hans',
+  'zh-Hant',
+  'es',
+  'fr',
+  'de',
+  'pt',
+  'id',
+  'tr',
+  'ar',
+] as const
+
+const MESSAGES: Record<Lang, Messages> = {
+  en,
+  ko,
+  ja,
+  'zh-Hans': zhHans,
+  'zh-Hant': zhHant,
+  es,
+  fr,
+  de,
+  pt,
+  id,
+  tr,
+  ar,
+}
+
+const NATIVE_FALLBACKS: Record<string, string> = {
+  en: 'English',
+  ko: '한국어',
+  ja: '日本語',
+  zh: '中文',
+  'zh-Hans': '简体中文',
+  'zh-Hant': '繁體中文',
+  es: 'Español',
+  fr: 'Français',
+  de: 'Deutsch',
+  pt: 'Português',
+  id: 'Bahasa Indonesia',
+  tr: 'Türkçe',
+  ar: 'العربية',
+}
+
+const VALID_LANGS = new Set<string>(UI_LANGUAGES.map(item => item.code))
+
+function parseLang(value: string | null): Lang | null {
+  if (!value) return null
+  if (VALID_LANGS.has(value)) return value as Lang
+  if (value === 'zh') return 'zh-Hans'
+  return null
+}
+
+export function normalizeOutputLangCode(code: string | undefined): Lang | null {
+  if (!code) return null
+  return parseLang(code)
+}
+
+const displayNameCache = new Map<Lang, Intl.DisplayNames | null>()
+
+function getDisplayNames(uiLang: Lang): Intl.DisplayNames | null {
+  if (displayNameCache.has(uiLang)) return displayNameCache.get(uiLang) ?? null
+  let instance: Intl.DisplayNames | null = null
+  try {
+    instance = new Intl.DisplayNames([uiLang], { type: 'language' })
+  } catch {
+    instance = null
+  }
+  displayNameCache.set(uiLang, instance)
+  return instance
+}
+
+export function formatLanguageName(code: string, uiLang: Lang): string {
+  const dn = getDisplayNames(uiLang)
+  if (dn) {
+    try {
+      const label = dn.of(code)
+      if (label && label !== code) {
+        return label.charAt(0).toLocaleUpperCase(uiLang) + label.slice(1)
+      }
+    } catch {
+      /* fallback below */
+    }
+  }
+  return NATIVE_FALLBACKS[code] ?? code.toUpperCase()
+}
+
+export function translate(lang: Lang, key: MessageKey, vars?: Record<string, string | number>): string {
+  const table = MESSAGES[lang] ?? en
+  let text = table[key] ?? en[key]
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      text = text.replaceAll(`{${k}}`, String(v))
+    }
+  }
+  return text
+}
 
 const LANG_KEY = 'videoredoc-lang'
 
 function detectInitialLang(): Lang {
   try {
-    const param = new URLSearchParams(location.search).get('lang')
-    if (param === 'ko' || param === 'en') return param
-    const saved = localStorage.getItem(LANG_KEY)
-    if (saved === 'ko' || saved === 'en') return saved
+    const param = parseLang(new URLSearchParams(location.search).get('lang'))
+    if (param) return param
+    const saved = parseLang(localStorage.getItem(LANG_KEY))
+    if (saved) return saved
   } catch {
     /* ignore storage errors */
   }
@@ -19,9 +174,14 @@ function detectInitialLang(): Lang {
 type LangContextValue = {
   lang: Lang
   setLang: (next: Lang) => void
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string
 }
 
-const LangContext = createContext<LangContextValue>({ lang: 'en', setLang: () => undefined })
+const LangContext = createContext<LangContextValue>({
+  lang: 'en',
+  setLang: () => undefined,
+  t: (key, vars) => translate('en', key, vars),
+})
 
 export function LangProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(detectInitialLang)
@@ -35,148 +195,158 @@ export function LangProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const t = useCallback(
+    (key: MessageKey, vars?: Record<string, string | number>) => translate(lang, key, vars),
+    [lang],
+  )
+
   useEffect(() => {
     document.documentElement.lang = lang
-    document.title = lang === 'ko' ? 'VideoReDoc · 영상 문서화' : 'VideoReDoc · Video Knowledge Workspace'
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'
+    document.title = translate(lang, 'pageTitle')
   }, [lang])
 
-  return <LangContext.Provider value={{ lang, setLang }}>{children}</LangContext.Provider>
+  return <LangContext.Provider value={{ lang, setLang, t }}>{children}</LangContext.Provider>
 }
 
 export function useLang() {
   return useContext(LangContext)
 }
 
-const STAGE_EN: Record<string, string> = {
-  '음성 전사': 'Speech Transcription',
-  '화면 캡처': 'Frame Capture',
-  'OCR': 'OCR',
-  '화면 분류': 'Scene Classification',
-  '화면 의미 분석': 'Visual Analysis',
-  '최종 문서 정리': 'Document Synthesis',
-  '근거 확인': 'Fact Verification',
-  '최종 저장': 'Final Export',
-  '최종 문서 정리 대기': 'Waiting for Synthesis',
-  '최종 저장 대기': 'Waiting for Export',
-  '단계 준비': 'Preparing Stage',
+const STAGE_KEY: Record<string, MessageKey> = {
+  '음성 전사': 'stageSpeech',
+  '화면 캡처': 'stageCapture',
+  'OCR': 'stageOcr',
+  '화면 분류': 'stageClassify',
+  '화면 의미 분석': 'stageMeaning',
+  '최종 문서 정리': 'stageSynthesis',
+  '근거 확인': 'stageVerify',
+  '최종 저장': 'stageExport',
+  '최종 문서 정리 대기': 'stageWaitingSynthesis',
+  '최종 저장 대기': 'stageWaitingExport',
+  '단계 준비': 'stagePreparing',
 }
 
 export function translateStage(label: string, lang: Lang): string {
-  if (lang === 'ko') return label
-  if (STAGE_EN[label]) return STAGE_EN[label]
+  const key = STAGE_KEY[label]
+  if (key) return translate(lang, key)
   if (label.endsWith(' 대기')) {
     const base = label.slice(0, -3)
-    return `Waiting · ${STAGE_EN[base] ?? base}`
+    const baseKey = STAGE_KEY[base]
+    const stage = baseKey ? translate(lang, baseKey) : base
+    return translate(lang, 'stageWaitingPrefix', { stage })
   }
   return label
 }
 
-const TAG_EN: Record<string, string> = {
-  stock: 'Stocks',
-  it_dev: 'Software Dev',
-  ai_tech: 'AI / Tech',
-  humanities: 'Humanities',
-  economy: 'Economy',
-  business: 'Business',
-  real_estate: 'Real Estate',
-  automation: 'Automation',
-  blockchain: 'Blockchain',
-  crypto: 'Crypto',
-  tax: 'Tax',
-  lecture: 'Lecture',
-  hands_on: 'Hands-on',
-  interview: 'Interview',
-  dev_screen: 'Code / Dev',
-  software_ui: 'Software UI',
-  whiteboard: 'Whiteboard',
-  dynamic_screen: 'Dynamic UI',
-  chart: 'Charts',
-  diagram: 'Diagrams',
-  image: 'Images',
-  screen_3d: '3D View',
+const TAG_KEY: Record<string, MessageKey> = {
+  general: 'tagGeneral',
+  stock: 'tagStock',
+  economy: 'tagEconomy',
+  business: 'tagBusiness',
+  real_estate: 'tagRealEstate',
+  tax: 'tagTax',
+  blockchain: 'tagBlockchain',
+  crypto: 'tagCrypto',
+  it_dev: 'tagItDev',
+  ai_tech: 'tagAiTech',
+  automation: 'tagAutomation',
+  engineering: 'tagEngineering',
+  physics_astro: 'tagPhysicsAstro',
+  chemistry_materials: 'tagChemistryMaterials',
+  bio_medicine: 'tagBioMedicine',
+  humanities: 'tagHumanities',
+  politics_news: 'tagPoliticsNews',
+  law: 'tagLaw',
+  religion: 'tagReligion',
+  gaming: 'tagGaming',
+  entertainment: 'tagEntertainment',
+  cooking_life: 'tagCookingLife',
+  lecture: 'tagLecture',
+  hands_on: 'tagHandsOn',
+  interview: 'tagInterview',
+  dev_screen: 'tagDevScreen',
+  software_ui: 'tagSoftwareUi',
+  whiteboard: 'tagWhiteboard',
+  dynamic_screen: 'tagDynamicScreen',
+  chart: 'tagChart',
+  diagram: 'tagDiagram',
+  image: 'tagImage',
+  screen_3d: 'tagScreen3d',
 }
 
 export function translateTag(id: string, fallback: string, lang: Lang): string {
-  if (lang === 'ko') return fallback
-  return TAG_EN[id] ?? fallback
+  const key = TAG_KEY[id]
+  return key ? translate(lang, key) : fallback
 }
 
-const CHECK_STATUS_EN: Record<string, string> = {
-  verified: 'Verified',
-  mismatch: 'Mismatch',
-  needs_check: 'Needs Check',
+const CHECK_STATUS_KEY: Record<string, MessageKey> = {
+  verified: 'checkVerified',
+  mismatch: 'checkMismatch',
+  needs_check: 'checkNeedsCheck',
 }
 
 export function translateCheckStatus(status: string, fallback: string, lang: Lang): string {
-  if (lang === 'ko') return fallback
-  return CHECK_STATUS_EN[status] ?? fallback
+  const key = CHECK_STATUS_KEY[status]
+  return key ? translate(lang, key) : fallback
 }
 
-export const JOB_STATE_LABELS: Record<Lang, Record<string, string>> = {
-  en: {
-    queued: 'Queued',
-    cloud_queued: 'Synthesis Queued',
-    running: 'Running',
-    prepared: 'Prepared',
-    document: 'Document Ready',
-    export_queued: 'Export Queued',
-    export_failed: 'Export Failed',
-    saved: 'Saved',
-    existing: 'Saved',
-    interrupted: 'Interrupted',
-    failed: 'Failed',
-    quota: 'Quota Limit',
-    cloud_wait: 'Waiting Synthesis',
-    cleaning: 'Cleaning',
-    cleanup_failed: 'Cleanup Retry',
-  },
-  ko: {
-    queued: '대기 중',
-    cloud_queued: '합성 대기',
-    running: '처리 중',
-    prepared: '준비 완료',
-    document: '문서 완료',
-    export_queued: '저장 대기',
-    export_failed: '저장 실패',
-    saved: '저장 완료',
-    existing: '저장 완료',
-    interrupted: '중단됨',
-    failed: '처리 실패',
-    quota: '사용량 한도',
-    cloud_wait: '합성 대기',
-    cleaning: '정리 중',
-    cleanup_failed: '정리 재시도',
-  },
+const JOB_STATE_KEY: Record<string, MessageKey> = {
+  queued: 'stateQueued',
+  cloud_queued: 'stateCloudQueued',
+  running: 'stateRunning',
+  prepared: 'statePrepared',
+  document: 'stateDocument',
+  export_queued: 'stateExportQueued',
+  export_failed: 'stateExportFailed',
+  saved: 'stateSaved',
+  existing: 'stateSaved',
+  interrupted: 'stateInterrupted',
+  failed: 'stateFailed',
+  quota: 'stateQuota',
+  cloud_wait: 'stateCloudWait',
+  cleaning: 'stateCleaning',
+  cleanup_failed: 'stateCleanupFailed',
 }
 
-export const MEANING_LABELS: Record<Lang, Record<string, string>> = {
-  en: {
-    observed_facts: 'Observed on Screen',
-    speech_relationship: 'Link to Speech',
-    conditions_and_results: 'Conditions & Results',
-    uncertainties: 'Needs Verification',
-    ocr_requests: 'Additional Checks',
-  },
-  ko: {
-    observed_facts: '화면 관찰',
-    speech_relationship: '대사와의 관계',
-    conditions_and_results: '조건과 결과',
-    uncertainties: '확인 필요',
-    ocr_requests: '추가 확인 항목',
-  },
+export function translateJobState(state: string, lang: Lang): string {
+  const key = JOB_STATE_KEY[state]
+  return key ? translate(lang, key) : state
 }
 
-export const AUDIO_DESCRIPTIONS: Record<Lang, Record<string, string>> = {
-  en: {
-    clean: 'Normalizes audio loudness to standard levels.',
-    boost: 'Boosts overall volume for quiet recordings.',
-    voice: 'Reduces low/high noise and emphasizes speech.',
-    strong: 'Applies tighter speech bandpass and stronger leveling.',
-  },
-  ko: {
-    clean: '녹음 음량을 표준 수준으로 맞춥니다.',
-    boost: '소리가 작은 녹음의 전체 음량을 올립니다.',
-    voice: '저음·고음과 배경 잡음을 줄이고 말소리를 강조합니다.',
-    strong: '음성 대역을 더 좁히고 음량 차이를 더 강하게 줄입니다.',
-  },
+const MEANING_KEY: Record<string, MessageKey> = {
+  observed_facts: 'meaningObserved',
+  speech_relationship: 'meaningSpeech',
+  conditions_and_results: 'meaningConditions',
+  uncertainties: 'meaningUncertainties',
+  ocr_requests: 'meaningOcr',
+}
+
+export function translateMeaningLabel(label: string, lang: Lang): string {
+  const key = MEANING_KEY[label]
+  return key ? translate(lang, key) : label
+}
+
+const AUDIO_DESC_KEY: Record<string, MessageKey> = {
+  clean: 'audioDescClean',
+  boost: 'audioDescBoost',
+  voice: 'audioDescVoice',
+  strong: 'audioDescStrong',
+}
+
+export function translateAudioDesc(preset: string, lang: Lang): string {
+  const key = AUDIO_DESC_KEY[preset]
+  return key ? translate(lang, key) : ''
+}
+
+const CLI_ERROR_KEY: Record<string, MessageKey> = {
+  'CLI가 설치되지 않았습니다.': 'cliErrNotInstalled',
+  '로그인이 필요합니다.': 'cliErrLoginRequired',
+  '사용량 한도를 초과했습니다.': 'cliErrQuota',
+  '응답 시간이 초과되었습니다.': 'cliErrTimeout',
+}
+
+export function translateCliError(error: string, lang: Lang): string {
+  const key = CLI_ERROR_KEY[error.trim()]
+  return key ? translate(lang, key) : error
 }

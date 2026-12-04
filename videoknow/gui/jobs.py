@@ -15,9 +15,10 @@ from threading import Lock
 import time
 
 from ..config import (
-    DEFAULT_SYNTHESIS, EMPTY_DOCUMENT_TAGS, SYNTHESIS_MODELS, SYNTHESIS_PROFILE_UPDATES,
-    document_tag_prompt_hint, downloads_directory, export_directory, has_document_tags,
-    normalize_document_tags, set_export_directory, synthesis_model,
+    DEFAULT_OCR_LANGUAGE, DEFAULT_OUTPUT_LANGUAGE, DEFAULT_SYNTHESIS, EMPTY_DOCUMENT_TAGS,
+    OCR_LANGUAGES, OUTPUT_LANGUAGES, SPEECH_LANGUAGES, SYNTHESIS_MODELS,
+    SYNTHESIS_PROFILE_UPDATES, document_tag_prompt_hint, downloads_directory, export_directory,
+    has_document_tags, normalize_document_tags, set_export_directory, synthesis_model,
 )
 from ..delivery import (
     LEGACY_MARKDOWN_EXPORT_FORMATS, VERSIONED_MARKDOWN_EXPORT_FORMATS, MarkdownExportUnavailable,
@@ -32,7 +33,9 @@ _EXPORT_NAME_LENGTH = 100
 ID = re.compile(r"[0-9a-f]{32}")
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpeg", ".mpg", ".mts", ".m2ts"}
 OPTIONS = {
-    "language": ("auto", "ko", "en", "ja"),
+    "language": SPEECH_LANGUAGES,
+    "output_language": OUTPUT_LANGUAGES,
+    "ocr_language": OCR_LANGUAGES,
     "profile": ("general", "none", "stock"),
     "audio_preset": ("clean", "boost", "voice", "strong"),
     "sample_seconds": (None, 60, 120),
@@ -173,6 +176,8 @@ def submission_options(options, *, default_profile, has_srt, saved_options=None)
         return dict(clean, document_tags=normalize_document_tags(raw_tags))
 
     saved.setdefault("use_local_stt", False)
+    saved.setdefault("output_language", DEFAULT_OUTPUT_LANGUAGE)
+    saved.setdefault("ocr_language", DEFAULT_OCR_LANGUAGE)
     saved.setdefault("document_tags", dict(EMPTY_DOCUMENT_TAGS))
     saved_cmp = {k: v for k, v in saved.items() if k != "tag_hint"}
     saved_cmp["document_tags"] = _canonical_tags(saved_cmp["document_tags"])
@@ -388,7 +393,9 @@ class Jobs:
             if check_resources is not None:
                 check_resources(clean)
             if has_document_tags(clean["document_tags"]):
-                clean["tag_hint"] = document_tag_prompt_hint(clean["document_tags"])
+                clean["tag_hint"] = document_tag_prompt_hint(
+                    clean["document_tags"], output_language=clean["output_language"]
+                )
             value = json.dumps(clean, sort_keys=True)
             now = time.time()
             with self.db() as db:
