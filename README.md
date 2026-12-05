@@ -54,7 +54,8 @@ Videos pack valuable information not only into spoken narration and dialogue, bu
 | 🧩 **4 GiB+ VRAM Isolated GPU Workers** | RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before `llama-server` loads local VLMs sequentially. |
 | ⚡ **Lossless Packing & Prompt Caching** | Dictionary + bounded delta OCR compression trims token overhead, ≥30 min videos auto-split into ≤25 min overlapping windows, and shared window context is cached across 3-pass synthesis. |
 | ✅ **Source Citations & Automated Fact Checks** | 3-pass grounded synthesis (`Ledger → Draft → Audit`) attaches `cue_ids`/`scene_ids` to every block, table, and chart, followed by automated number/unit/date cross-checking (`verify.py`). |
-| 🖥️ **12-Language Web GUI & Startup CLI Check** | Built-in React workspace & reader in 12 languages (English, Korean, Japanese, Simplified/Traditional Chinese, Spanish, French, German, Portuguese, Indonesian, Turkish, and Arabic RTL), parallel startup AI CLI check & model setup modal, real-time 8-stage progress, and automatic Windows export folder sync. |
+| 🎬 **Subtitle Generator & Translator (`.srt`)** | Switch between **Knowledge Document** and **Subtitle Generator** at the top of the Workspace to extract `.srt` files locally (with zero remote AI calls when keeping the original language) or translate into 12 languages with exact timestamp preservation, saved directly to your export folder root (`<video>.<lang>.srt`) with 1-click download. |
+| 🖥️ **12-Language Web GUI & Startup CLI Check** | Built-in React workspace & reader in 12 languages (English, Korean, Japanese, Simplified/Traditional Chinese, Spanish, French, German, Portuguese, Indonesian, Turkish, and Arabic RTL), parallel startup AI CLI check & model setup modal, 22 topic / 4 format / 9 screen tags with batch apply-to-all, real-time progress, and automatic Windows export folder sync. |
 
 ---
 
@@ -83,7 +84,7 @@ Videos pack valuable information not only into spoken narration and dialogue, bu
 | Layer | Languages, Frameworks & Models | Role & Design Notes |
 |---|---|---|
 | **Backend & Pipeline** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | Media probing, WebP frame extraction, persistent job queue, hash-verified resume |
-| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | Multi-video queue, live 8-stage progress bars, TOC/citation reader, 12-language UI (incl. Arabic RTL), startup AI CLI onboarding & connection modal |
+| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | Workspace mode switcher (**Knowledge Document** / **Subtitle Generator**), multi-video queue, live progress bars, TOC/citation reader, 12-language UI (incl. Arabic RTL), startup AI CLI onboarding & connection modal |
 | **Local Speech-to-Text** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | Local STT by default (32s chunked VAD + gap re-ASR across 11 languages) with optional external `.srt` or embedded text subtitle fallback |
 | **Visual Change Gating** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120s grayscale change blocks + 30s sweep, corner PIP motion masking, multi-angle camera & ad merging |
 | **Local GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | Auto-switches between Korean and 50-language multilingual recognition models inside an isolated `spawn` CUDA worker (2 GiB VRAM cap, 100% VRAM release on exit, CPU fallback) |
@@ -119,7 +120,7 @@ flowchart TD
 
 ## 📦 Outputs & Local Web UI
 
-Completed jobs output a clean, reader-facing package separated from temporary logs/intermediate caches, and automatically sync to Windows `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` by default.
+Completed **Knowledge Document** jobs output a clean, reader-facing package separated from temporary logs/intermediate caches, and automatically sync to Windows `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` by default. **Subtitle Generator** jobs export a single `<video>.<lang>.srt` file directly into the export folder root (with automatic `-2`, `-3` collision safety and 1-click download in the queue).
 
 | File | Purpose |
 |---|---|
@@ -129,6 +130,7 @@ Completed jobs output a clean, reader-facing package separated from temporary lo
 | `images/t*.webp` | Captured key visual slides referenced by the document |
 | `graphs.html` | Self-contained local interactive charts & value tables (generated when quantitative series are verified) |
 | `export_manifest.json` | File inventory, role mapping, and SHA-256 integrity hashes |
+| `<video>.<lang>.srt` | *(Subtitle Generator mode)* Standalone UTF-8 SRT subtitle file exported directly to the export folder root |
 
 ### Local Web Workspace & Document Reader Preview
 
@@ -210,7 +212,7 @@ npm ci --prefix web && npm run build --prefix web
   ```bash
   vrd gui
   ```
-  Then open `http://localhost:8766` (the server checks Codex / Antigravity / Claude CLI connectivity in parallel at startup; defaults to **English**, with a 12-language selector in the top bar that also syncs the default output document language).
+  Then open `http://localhost:8766` (the server checks Codex / Antigravity / Claude CLI connectivity in parallel at startup; defaults to **English**, with a 12-language selector in the top bar that syncs the default output language, and a top mode bar to switch between **Knowledge Document** and **Subtitle Generator**).
 
 ### 2. CLI Quick Start
 
@@ -236,6 +238,11 @@ vrd "seminar.mp4" \
 # Local-only extraction & windowing plan (no remote CLI calls)
 vrd "seminar.mp4" --out library/seminar --prepare-only
 
+# Generate standalone .srt subtitles locally (no remote AI call) or translate to a target language
+vrd subtitle "lecture.mp4" --out library/subs
+vrd subtitle "lecture.mp4" --out library/subs --output-language ko
+vrd subtitle "lecture.mp4" --srt "lecture.en.srt" --out library/subs --output-language zh-Hant
+
 # Export finished deliverables or search saved records
 vrd export library/seminar
 vrd search library/seminar "timeout"
@@ -243,11 +250,11 @@ vrd search library/seminar "timeout"
 
 | Flag | Default | Description |
 |---|---|---|
-| `--out PATH` | *(required)* | Working directory for extracted intermediates and output documents |
-| `--srt PATH` | none | Use an external `.srt` file and skip local STT |
+| `--out PATH` | *(required)* | Working directory for extracted intermediates and output documents (or `.srt` output folder for `vrd subtitle`) |
+| `--srt PATH` | none | Use an external `.srt` file (skips local STT; translates directly in `vrd subtitle`) |
 | `--language` | `auto` | Video speech language (`auto`, `en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
-| `--output-language` | `ko` (Web UI syncs with UI language) | Final document language (`en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
-| `--ocr-language` | `auto` | OCR model selection (`auto`, `ko`, `multilingual`) |
+| `--output-language` | `ko` (`original` for `vrd subtitle`; Web UI syncs with UI language) | Final document or subtitle language (`original` in subtitle mode, or `en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
+| `--ocr-language` | `auto` | OCR model selection (`auto`, `ko`, `multi`) |
 | `--synthesis-profile` | `codex` | Remote CLI model (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-hydrogen-medium`, `gemini-neon-low`) |
 | `--sample-seconds {60,120}` | none | Keep full transcript while sampling frames at fixed intervals + window boundaries |
 | `--prepare-only` | `false` | Run local extraction & planning only (re-run without this flag to resume synthesis) |

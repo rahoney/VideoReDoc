@@ -31,6 +31,8 @@ export const en = {
 
   heroTitle: 'Video to Knowledge',
   heroSubtitle: 'Turn spoken content and key visual slides into self-contained, source-verified documents.',
+  heroSubtitleTitle: 'Video Subtitle Generator',
+  heroSubtitleSubtitle: 'Create .srt subtitle files with local speech recognition and optional translation.',
   workDisk: 'Work Disk',
   exportDisk: 'Export Disk',
   checkFolder: 'Check folder',
@@ -261,6 +263,24 @@ export const en = {
   tagDiagram: 'Diagrams',
   tagImage: 'Images',
   tagScreen3d: '3D View',
+
+  outputModeLabel: 'Output Mode',
+  modeDocument: 'Knowledge Document',
+  modeSubtitle: 'Subtitle Generator',
+  modeSubtitleHint: 'Extracts a .srt subtitle file (with optional translation) directly into your export folder.',
+  subtitleLanguage: 'Subtitle Language',
+  subtitleOriginal: 'Original (No translation)',
+  subtitleBadge: 'SRT',
+  downloadSrt: 'Download SRT',
+  stageTranslate: 'Subtitle Translation',
+  stageWaitingTranslate: 'Waiting for Translation',
+  modalRunSubtitleLocal: 'Generate .srt subtitle(s) locally for {count} video(s) (no remote AI call) and save directly to your export folder.',
+  modalRunSubtitleTranslatePrefix: 'Extract speech locally for {count} video(s) and, when translation is needed, send text to ',
+  modalRunSubtitleTranslateMid: ' to save ',
+  modalRunSubtitleTranslateSuffix: ' .srt subtitle(s) directly into your export folder.',
+  modalSubtitleFilenameLabel: 'New subtitle filename (optional)',
+  modalResumeTranslatePrefix: 'Send extracted subtitle text to ',
+  modalResumeTranslateSuffix: ' for translation.',
 } as const
 
 export type MessageKey = keyof typeof en

@@ -54,7 +54,8 @@
 | 🧩 **4 GiB+ VRAM 격리 GPU 실행** | RapidOCR CUDA 워커를 별도 프로세스로 격리(2 GiB 상한)해 OCR 완료 즉시 VRAM을 100% 해제한 뒤 로컬 VLM을 순차 로드합니다. |
 | ⚡ **무손실 압축 & 프롬프트 캐싱** | OCR 사전·델타 압축 인코딩으로 토큰을 줄이고, 30분 이상 영상은 ≤25분 단위로 자동 분할(3~5분 겹침)하며 구간별 공유 근거를 프롬프트 캐싱으로 재사용합니다. |
 | ✅ **출처 ID 연결 & 자동 수치 검증** | 3-Pass(`Ledger → Draft → Audit`) 합성 후 `verify.py`가 문서 본문·표·그래프의 수치·단위·기간을 원본 발화·OCR과 자동 교차 대조합니다. |
-| 🖥️ **12개 언어 웹 GUI & 시작 CLI 점검** | React 기반 로컬 웹 GUI에서 12개 언어(한국어·영어·일본어·중국어 간체/번체·스페인어·프랑스어·독일어·포르투갈어·인도네시아어·튀르키예어·아랍어 RTL)와 서버 시작 시 병렬 AI CLI 연결 점검·모델 설정 모달, 실시간 8단계 진행률, Windows 폴더 자동 내보내기를 지원합니다. |
+| 🎬 **자막 생성 및 다국어 번역 (`.srt`)** | 작업 공간 최상단에서 **지식화 문서 / 자막 생성** 모드를 즉시 전환할 수 있습니다. 원문 유지 또는 동일 언어일 때는 외부 AI 호출 없이 로컬 STT로 `.srt`만 생성하고, 다른 언어를 지정하면 타임코드를 100% 보존하며 12개 언어(중국어 간체·번체 포함)로 번역해 기본 추출 폴더 루트(`<영상이름>.<언어>.srt`)에 바로 저장합니다. |
+| 🖥️ **12개 언어 웹 GUI & 시작 CLI 점검** | React 기반 로컬 웹 GUI에서 12개 언어(한국어·영어·일본어·중국어 간체/번체·스페인어·프랑스어·독일어·포르투갈어·인도네시아어·튀르키예어·아랍어 RTL), 시작 시 병렬 AI CLI 연결 점검·모델 설정 모달, 22개 주제·4개 형식·9개 화면 태그(일괄 적용 포함), 실시간 진행률, Windows 폴더 자동 내보내기를 지원합니다. |
 
 ---
 
@@ -83,7 +84,7 @@
 | 계층 | 언어 · 프레임워크 · 모델 | 역할 및 설계 특징 |
 |---|---|---|
 | **백엔드 & 파이프라인** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | 미디어 분석·WebP 프레임 추출·작업 큐·상태 영속화·해시 검증 재개 |
-| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | 다중 영상 업로드, 실시간 8단계 진행률, 목차·출처 통합 리더, 12개 언어 UI(아랍어 RTL 포함), 시작 AI CLI 점검·설정 모달 |
+| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | 상단 모드 전환(**지식화 문서 / 자막 생성**), 다중 영상 업로드, 실시간 진행률, 목차·출처 통합 리더, 12개 언어 UI(아랍어 RTL 포함), 시작 AI CLI 점검·설정 모달 |
 | **로컬 음성 전사 (STT)** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | 로컬 STT 기본(11개 언어 지원 · 32초 청크 + VAD + 발화 누락 재인식), 선택 외부 `.srt` 첨부 및 영상 내장 자막 허용 모드 지원 |
 | **영상 변화 탐지 & 게이팅** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120초 블록 회색조 변화 탐지 + 30초 보강, 코너 PIP 움직임 마스킹, 다중 앵글 카메라 컷·광고판 병합 |
 | **로컬 GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | 영상 언어에 따라 한국어 전용 모델과 50개 언어 통합 모델을 자동 전환하며, 격리 `spawn` CUDA 워커(2 GiB VRAM 제한)로 실행 후 VRAM 100% 해제 (CPU 자동 폴백) |
@@ -119,7 +120,7 @@ flowchart TD
 
 ## 📦 생성되는 결과물 및 로컬 웹 UI
 
-작업이 완료되면 실행 중간물·로그와 분리된 **독자용 지식 패키지**가 생성되며, 기본 설정 시 Windows의 `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` 폴더로 자동 내보내기됩니다.
+**지식화 문서** 작업이 완료되면 실행 중간물·로그와 분리된 **독자용 지식 패키지**가 생성되며, 기본 설정 시 Windows의 `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` 폴더로 자동 내보내기됩니다. **자막 생성** 작업은 기본 추출 폴더 루트에 `<영상이름>.<언어>.srt` 단일 파일로 바로 저장되며(동일 파일명 충돌 시 `-2`, `-3` 자동 부여) 작업 목록에서 원클릭 다운로드할 수 있습니다.
 
 | 파일 | 설명 |
 |---|---|
@@ -129,6 +130,7 @@ flowchart TD
 | `images/t*.webp` | 문서에서 실제로 인용된 핵심 자료 화면 캡처 이미지 |
 | `graphs.html` | 수치 관계가 확인된 경우 생성되는 로컬 인터랙티브 차트 및 값 표 |
 | `export_manifest.json` | 산출물 목록, 역할 매핑, SHA-256 파일 무결성 해시 |
+| `<영상이름>.<언어>.srt` | *(자막 생성 모드)* 기본 추출 폴더 루트에 바로 저장되는 UTF-8 SRT 자막 파일 |
 
 ### 로컬 웹 워크스페이스 & 문서 리더 미리보기
 
@@ -210,7 +212,7 @@ npm ci --prefix web && npm run build --prefix web
   ```bash
   vrd gui
   ```
-  브라우저에서 `http://localhost:8766` 접속 (서버 시작 시 Codex / Antigravity / Claude CLI 연결을 병렬로 점검하며, 상단 언어 드롭다운에서 12개 언어 전환 및 최종 문서 기본 언어 자동 연동 지원)
+  브라우저에서 `http://localhost:8766` 접속 (서버 시작 시 Codex / Antigravity / Claude CLI 연결을 병렬로 점검하며, 상단 언어 드롭다운에서 12개 언어 전환·기본 출력 언어 자동 연동 및 작업 공간 최상단의 **지식화 문서 / 자막 생성** 모드 전환 지원)
 
 ### 2. CLI 빠른 실행
 
@@ -236,6 +238,11 @@ vrd "seminar.mp4" \
 # 원격 CLI 호출 없이 로컬 추출과 분할 계획까지만 실행
 vrd "seminar.mp4" --out library/seminar --prepare-only
 
+# 자막(.srt)만 단독 추출(외부 AI 호출 없음) 또는 원하는 언어로 번역
+vrd subtitle "lecture.mp4" --out library/subs
+vrd subtitle "lecture.mp4" --out library/subs --output-language ko
+vrd subtitle "lecture.mp4" --srt "lecture.en.srt" --out library/subs --output-language zh-Hant
+
 # 완료된 결과 내보내기 및 저장된 기록 검색
 vrd export library/seminar
 vrd search library/seminar "타임아웃"
@@ -243,11 +250,11 @@ vrd search library/seminar "타임아웃"
 
 | 옵션 | 기본값 | 설명 |
 |---|---|---|
-| `--out PATH` | *(필수)* | 작업 중간물 및 문서 산출물을 저장할 폴더 경로 |
-| `--srt PATH` | 없음 | 외부 자막 파일 지정 (제공 시 로컬 STT 생략) |
+| `--out PATH` | *(필수)* | 작업 중간물 및 문서 산출물을 저장할 폴더 경로 (`vrd subtitle`에서는 `.srt` 출력 폴더) |
+| `--srt PATH` | 없음 | 외부 자막 파일 지정 (로컬 STT 생략; `vrd subtitle`에서는 기존 자막을 바로 번역) |
 | `--language` | `auto` | 영상 음성 인식 언어 지정 (`auto`, `en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
-| `--output-language` | `ko` (웹 GUI는 UI 언어 연동) | 최종 결과 문서 언어 (`en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
-| `--ocr-language` | `auto` | OCR 모델 선택 (`auto`, `ko`, `multilingual`) |
+| `--output-language` | `ko` (`vrd subtitle`은 `original`; 웹 GUI는 UI 언어 연동) | 최종 문서 또는 자막 언어 (자막 모드 `original` 및 `en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
+| `--ocr-language` | `auto` | OCR 모델 선택 (`auto`, `ko`, `multi`) |
 | `--synthesis-profile` | `codex` | 원격 정리 모델 선택 (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-hydrogen-medium`, `gemini-neon-low`) |
 | `--sample-seconds {60,120}` | 없음 | 장시간 영상에서 전편 대사는 유지하고 화면만 지정 간격·분할 경계로 표본 추출 |
 | `--prepare-only` | `false` | 로컬 추출(STT·OCR·VLM)과 문서 구성 계획까지만 실행 (이후 옵션 제거 시 이어서 재개) |

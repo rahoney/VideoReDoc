@@ -107,6 +107,8 @@ def main(argv: list[str] | None = None):
     configure_analysis(commands)
     from .document import configure as configure_document, document
     configure_document(commands)
+    from .subtitles import configure as configure_subtitle, run_subtitle_cli
+    configure_subtitle(commands)
     from .gui import configure as configure_gui
     configure_gui(commands)
     import sys
@@ -127,6 +129,8 @@ def main(argv: list[str] | None = None):
                 args["document_tags"] = {"topics": topics, "format": doc_format, "screens": screens}
             entry = document(**args, progress=lambda s: print(s, file=sys.stderr, flush=True))
             checks = {"status": "prepared" if args["prepare_only"] else "complete", "entry": str(entry)}
+        elif command == "subtitle":
+            checks = run_subtitle_cli(**args, progress=lambda s: print(s, file=sys.stderr, flush=True))
         elif command == "analyze-document":
             from .plan_o.cli import run as analyze_document
             checks = analyze_document(**args)

@@ -25,7 +25,10 @@ from ..document_notes import reader_note
 from ..media import executable
 from ..plan_o.local import ocr_files, runtime_files
 from ..plan_o.synthesis import CLI_HEALTH_PROBES, ping_cli
-from .jobs import Jobs, checked_file, progress_bars, read, stage_records, submission_options
+from .jobs import (
+    Jobs, checked_file, progress_bars, read, stage_records, submission_options,
+    subtitle_may_translate,
+)
 
 
 @lru_cache(maxsize=128)
@@ -92,6 +95,16 @@ def require_cli(profile):
     if not shutil.which(backend):
         raise ValueError(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다. "
                          "설치를 확인한 뒤 Start VideoReDoc.cmd로 서버를 다시 열어 주세요.")
+
+
+def check_subtitle_resources():
+    errors = []
+    for tool in ("ffmpeg", "ffprobe"):
+        try:
+            executable(tool)
+        except ValueError as exc:
+            errors.append(str(exc))
+    return errors
 
 
 def check_local_resources(assets=ROOT / "data/o-assets"):
@@ -195,7 +208,12 @@ class Workspace:
     def preflight(self, items, *, assets=ROOT / "data/o-assets"):
         if not isinstance(items, list) or not items:
             raise ValueError("점검할 작업 목록이 필요합니다")
-        common_errors = check_local_resources(assets)
+        has_doc_items = any(
+            not isinstance(item, dict) or item.get("options", {}).get("output_mode", "document") != "subtitle"
+            for item in items
+        )
+        common_errors = check_local_resources(assets) if has_doc_items else check_subtitle_resources()
+        subtitle_errors = check_subtitle_resources()
         warning = check_destination_warning(self.queue.config)
         warnings = [warning] if warning else []
         work_free = shutil.disk_usage(self.queue.root).free
@@ -208,7 +226,8 @@ class Workspace:
             if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                 raise ValueError("점검 항목 형식을 확인하세요")
             key = item["id"]
-            item_errors = list(common_errors)
+            requested_mode = item.get("options", {}).get("output_mode", "document") if isinstance(item.get("options"), dict) else "document"
+            item_errors = list(subtitle_errors if requested_mode == "subtitle" else common_errors)
             selected_srt = item.get("has_srt")
             has_srt = selected_srt is True
             try:
@@ -224,27 +243,33 @@ class Workspace:
             except ValueError as exc:
                 options = None
                 item_errors.append(str(exc))
-            if options is not None and options.get("ocr_language") == "multi":
-                try:
-                    ocr_files("multi")
-                except ValueError as exc:
-                    item_errors.append(
-                        f"다국어 OCR 모델이 없습니다 ({exc}). python3 scripts/setup_assets.py를 실행하세요."
-                    )
-            if options is not None and not options["prepare_only"]:
-                if not runtime_checked:
+            if options is not None and options.get("output_mode") == "subtitle":
+                if subtitle_may_translate(options):
+                    label, backend, _, _ = synthesis_model(options["synthesis_profile"])
+                    if not available[backend]:
+                        item_errors.append(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
+            elif options is not None:
+                if options.get("ocr_language") == "multi":
                     try:
-                        check_markdown_export_runtime()
-                    except MarkdownExportUnavailable as exc:
-                        export_error = str(exc)
-                    runtime_checked = True
-                if export_error:
-                    item_errors.append(export_error)
-                label, backend, _, _ = synthesis_model(options["synthesis_profile"])
-                if not available[backend]:
-                    item_errors.append(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
-                if options["ko_correction"] and not available["codex"]:
-                    item_errors.append("한국어 AI 교정에는 WSL의 Codex CLI(codex)가 필요합니다.")
+                        ocr_files("multi")
+                    except ValueError as exc:
+                        item_errors.append(
+                            f"다국어 OCR 모델이 없습니다 ({exc}). python3 scripts/setup_assets.py를 실행하세요."
+                        )
+                if not options["prepare_only"]:
+                    if not runtime_checked:
+                        try:
+                            check_markdown_export_runtime()
+                        except MarkdownExportUnavailable as exc:
+                            export_error = str(exc)
+                        runtime_checked = True
+                    if export_error:
+                        item_errors.append(export_error)
+                    label, backend, _, _ = synthesis_model(options["synthesis_profile"])
+                    if not available[backend]:
+                        item_errors.append(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
+                    if options["ko_correction"] and not available["codex"]:
+                        item_errors.append("한국어 AI 교정에는 WSL의 Codex CLI(codex)가 필요합니다.")
             size = item.get("size")
             if type(size) is not int or size < 1:
                 item_errors.append("영상 파일 크기를 확인할 수 없습니다.")
@@ -323,10 +348,15 @@ class Workspace:
             if "options" in job:
                 options = json.loads(job["options"])
                 profile = options.get("synthesis_profile")
+                row["output_mode"] = options.get("output_mode", "document")
                 row["synthesis_label"] = synthesis_model(profile)[0] if profile else "Codex"
                 row["prepare_only"] = options.get("prepare_only", False)
                 row["output_language"] = options.get("output_language", "ko")
                 row["ocr_language"] = options.get("ocr_language", "auto")
+                if row["output_mode"] == "subtitle" and row.get("destination"):
+                    row["subtitle_filename"] = Path(row["destination"]).name
+            else:
+                row["output_mode"] = "document"
             if row["state"] in {"running", "cloud_queued", "export_queued"}:
                 row["bars"] = progress_bars(row["progress"], options, row["state"])
             if heartbeat and row["state"] == "running":
@@ -341,6 +371,22 @@ class Workspace:
                         row["bytes"] = None
             result.append(row)
         return result
+
+    def subtitle_file(self, key):
+        row = self.queue.get(key)
+        options = json.loads(row["options"])
+        if options.get("output_mode") != "subtitle":
+            raise FileNotFoundError("자막 작업이 아닙니다")
+        if row["state"] in {"saved", "cleaning", "cleanup_failed"} and row["destination"]:
+            path = Path(row["destination"])
+            if path.is_file():
+                return path
+        result_file = self.queue.folder(key) / "run/subtitle_result.json"
+        if result_file.is_file():
+            path = Path(read(result_file)["srt"])
+            if path.is_file():
+                return path
+        raise FileNotFoundError("생성된 자막 파일을 찾을 수 없습니다")
 
     def reader(self, key):
         if key.startswith("existing-"):
@@ -451,6 +497,10 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_json()
 
             def check_resources(options):
+                if options.get("output_mode") == "subtitle":
+                    if subtitle_may_translate(options):
+                        require_cli(options["synthesis_profile"])
+                    return
                 if not options["prepare_only"]:
                     check_markdown_export_runtime()
                     require_cli(options["synthesis_profile"])
@@ -514,17 +564,30 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[2] == "resume":
                     job = queue.get(key)
                     options = json.loads(job["options"])
-                    plan_ready = (queue.folder(key) / "run/plan.json").is_file()
-                    if not plan_ready:
-                        local_errors = check_local_resources()
-                        if local_errors:
-                            raise ValueError(" · ".join(local_errors))
-                    if job["state"] == "prepared" or not options.get("prepare_only"):
-                        check_markdown_export_runtime()
-                        require_cli(options.get("synthesis_profile", DEFAULT_SYNTHESIS))
-                        if options.get("ko_correction") and not plan_ready and not (queue.folder(key) / "srt.json").exists():
-                            require_cli(DEFAULT_SYNTHESIS)
+                    if options.get("output_mode") == "subtitle":
+                        plan_file = queue.folder(key) / "run/subtitle_plan.json"
+                        if not plan_file.is_file():
+                            local_errors = check_subtitle_resources()
+                            if local_errors:
+                                raise ValueError(" · ".join(local_errors))
+                            if subtitle_may_translate(options):
+                                require_cli(options.get("synthesis_profile", DEFAULT_SYNTHESIS))
+                        elif read(plan_file).get("needs_translation"):
+                            require_cli(options.get("synthesis_profile", DEFAULT_SYNTHESIS))
+                    else:
+                        plan_ready = (queue.folder(key) / "run/plan.json").is_file()
+                        if not plan_ready:
+                            local_errors = check_local_resources()
+                            if local_errors:
+                                raise ValueError(" · ".join(local_errors))
+                        if job["state"] == "prepared" or not options.get("prepare_only"):
+                            check_markdown_export_runtime()
+                            require_cli(options.get("synthesis_profile", DEFAULT_SYNTHESIS))
+                            if options.get("ko_correction") and not plan_ready and not (queue.folder(key) / "srt.json").exists():
+                                require_cli(DEFAULT_SYNTHESIS)
                 self.send_json(queue.action(key, parts[2], self.read_json().get("name")), 202)
+            elif method == "GET" and len(parts) == 3 and parts[2] == "subtitle":
+                self.send_file(ws.subtitle_file(key), artifact=True)
             elif method == "GET":
                 self.serve_reader(key, parts[2:], query)
             else:

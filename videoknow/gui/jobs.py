@@ -15,10 +15,11 @@ from threading import Lock
 import time
 
 from ..config import (
-    DEFAULT_OCR_LANGUAGE, DEFAULT_OUTPUT_LANGUAGE, DEFAULT_SYNTHESIS, EMPTY_DOCUMENT_TAGS,
-    OCR_LANGUAGES, OUTPUT_LANGUAGES, SPEECH_LANGUAGES, SYNTHESIS_MODELS,
-    SYNTHESIS_PROFILE_UPDATES, document_tag_prompt_hint, downloads_directory, export_directory,
-    has_document_tags, normalize_document_tags, set_export_directory, synthesis_model,
+    DEFAULT_OCR_LANGUAGE, DEFAULT_OUTPUT_LANGUAGE, DEFAULT_OUTPUT_MODE, DEFAULT_SYNTHESIS,
+    EMPTY_DOCUMENT_TAGS, OCR_LANGUAGES, OUTPUT_LANGUAGES, OUTPUT_MODES, SPEECH_LANGUAGES,
+    SUBTITLE_LANGUAGES, SYNTHESIS_MODELS, SYNTHESIS_PROFILE_UPDATES, document_tag_prompt_hint,
+    downloads_directory, export_directory, has_document_tags, normalize_document_tags,
+    set_export_directory, synthesis_model,
 )
 from ..delivery import (
     LEGACY_MARKDOWN_EXPORT_FORMATS, VERSIONED_MARKDOWN_EXPORT_FORMATS, MarkdownExportUnavailable,
@@ -27,12 +28,17 @@ from ..delivery import (
 from ..document import document, finish_document
 from ..plan_o.synthesis import UsageLimit
 from ..storage import file_hash, write_json
+from ..subtitles import (
+    export_subtitle_file, finish_subtitle, needs_translation, prepare_subtitle,
+    resolve_subtitle_export_path, verify_subtitle_export,
+)
 
 _WINDOWS_RESERVED_NAME_RE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.IGNORECASE)
 _EXPORT_NAME_LENGTH = 100
 ID = re.compile(r"[0-9a-f]{32}")
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpeg", ".mpg", ".mts", ".m2ts"}
 OPTIONS = {
+    "output_mode": OUTPUT_MODES,
     "language": SPEECH_LANGUAGES,
     "output_language": OUTPUT_LANGUAGES,
     "ocr_language": OCR_LANGUAGES,
@@ -47,6 +53,8 @@ OPTIONS = {
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 LOCAL_STAGES = ("음성 전사", "화면 캡처", "OCR", "화면 분류", "화면 의미 분석")
 DOCUMENT_STAGES = (*LOCAL_STAGES, "최종 문서 정리", "근거 확인", "최종 저장")
+SUBTITLE_LOCAL_STAGES = ("음성 전사", "최종 저장")
+SUBTITLE_TRANSLATE_STAGES = ("음성 전사", "자막 번역", "최종 저장")
 ACTIVE_STATES = frozenset({"queued", "running", "cloud_queued", "export_queued", "cleaning"})
 LEGACY_LABELS = {
     "O안 합성": "최종 문서 정리",
@@ -63,8 +71,23 @@ def quota_key(backend):
     return "quota" if backend == "codex" else f"quota:{backend}"
 
 
+def subtitle_may_translate(options):
+    if options.get("output_mode") != "subtitle":
+        return False
+    source = None if options.get("language", "auto") == "auto" else options.get("language")
+    return needs_translation(source, options.get("output_language", "original"))
+
+
 def progress_bars(stages, options, state):
-    steps = LOCAL_STAGES if options.get("prepare_only") else DOCUMENT_STAGES
+    if options.get("output_mode") == "subtitle":
+        use_translate = (
+            "자막 번역" in stages
+            or state == "cloud_queued"
+            or subtitle_may_translate(options)
+        )
+        steps = SUBTITLE_TRANSLATE_STAGES if use_translate else SUBTITLE_LOCAL_STAGES
+    else:
+        steps = LOCAL_STAGES if options.get("prepare_only") else DOCUMENT_STAGES
     complete = sum(stages.get(label, {}).get("state") == "done" for label in steps)
     active = next((label for label in steps if stages.get(label, {}).get("state") == "working"), None)
     waiting = next((label for label in steps if stages.get(label, {}).get("state") == "waiting"), None)
@@ -73,7 +96,8 @@ def progress_bars(stages, options, state):
         step = stages[current]
         label = current if active else f"{current} 대기"
         return dict(complete=complete, total=len(steps), label=label, done=step["done"], count=step["total"])
-    label = {"cloud_queued": "최종 문서 정리 대기", "export_queued": "최종 저장 대기"}.get(state, "단계 준비")
+    cloud_label = "자막 번역 대기" if options.get("output_mode") == "subtitle" else "최종 문서 정리 대기"
+    label = {"cloud_queued": cloud_label, "export_queued": "최종 저장 대기"}.get(state, "단계 준비")
     return dict(complete=complete, total=len(steps), label=label, done=None, count=None)
 
 
@@ -162,11 +186,17 @@ def submission_options(options, *, default_profile, has_srt, saved_options=None)
     clean = {name: options.get(name, choices[0]) for name, choices in OPTIONS.items()}
     clean["synthesis_profile"] = options.get("synthesis_profile", default_profile)
     for name, choices in OPTIONS.items():
-        if not any(type(clean[name]) is type(choice) and clean[name] == choice for choice in choices):
+        allowed = SUBTITLE_LANGUAGES if name == "output_language" and clean["output_mode"] == "subtitle" else choices
+        if not any(type(clean[name]) is type(choice) and clean[name] == choice for choice in allowed):
             raise ValueError(f"지원하지 않는 옵션입니다: {name}")
     if has_srt:
         for name in ("language", "profile", "audio_preset", "ko_correction", "use_local_stt"):
             clean[name] = OPTIONS[name][0]
+    if clean["output_mode"] == "subtitle":
+        clean["prepare_only"] = False
+        clean["sample_seconds"] = None
+        clean["ocr_language"] = DEFAULT_OCR_LANGUAGE
+        clean["ko_correction"] = False
     if clean["profile"] == "stock" and clean["language"] not in ("en", "ko"):
         raise ValueError("주식 프로필은 영어 또는 한국어와 함께 선택하세요")
     if clean["prepare_only"]:
@@ -175,6 +205,7 @@ def submission_options(options, *, default_profile, has_srt, saved_options=None)
     if saved is None:
         return dict(clean, document_tags=normalize_document_tags(raw_tags))
 
+    saved.setdefault("output_mode", DEFAULT_OUTPUT_MODE)
     saved.setdefault("use_local_stt", False)
     saved.setdefault("output_language", DEFAULT_OUTPUT_LANGUAGE)
     saved.setdefault("ocr_language", DEFAULT_OCR_LANGUAGE)
@@ -392,7 +423,7 @@ class Jobs:
             clean = submission_options(options, default_profile=self.synthesis_profile(), has_srt=has_srt)
             if check_resources is not None:
                 check_resources(clean)
-            if has_document_tags(clean["document_tags"]):
+            if clean["output_mode"] == "document" and has_document_tags(clean["document_tags"]):
                 clean["tag_hint"] = document_tag_prompt_hint(
                     clean["document_tags"], output_language=clean["output_language"]
                 )
@@ -430,14 +461,19 @@ class Jobs:
                 raise FileNotFoundError("작업을 찾을 수 없습니다")
             if action == "resume" and row["state"] in {"prepared", "interrupted", "failed", "quota", "cloud_wait"}:
                 options = json.loads(row["options"])
-                if row["state"] == "prepared":
-                    # Capture submissions from older databases before changing execution options.
-                    db.execute(
-                        "INSERT OR IGNORE INTO job_submission(id, options, has_srt) VALUES(?,?,?)",
-                        (key, row["options"], (self.folder(key) / "srt.json").is_file()),
-                    )
-                    options["prepare_only"] = False
-                ready = "cloud_queued" if (self.folder(key) / "run/plan.json").is_file() and not options["prepare_only"] else "queued"
+                if options.get("output_mode") == "subtitle":
+                    plan_file = self.folder(key) / "run/subtitle_plan.json"
+                    plan = read(plan_file) if plan_file.is_file() else None
+                    ready = "cloud_queued" if plan and plan.get("needs_translation") else "queued"
+                else:
+                    if row["state"] == "prepared":
+                        # Capture submissions from older databases before changing execution options.
+                        db.execute(
+                            "INSERT OR IGNORE INTO job_submission(id, options, has_srt) VALUES(?,?,?)",
+                            (key, row["options"], (self.folder(key) / "srt.json").is_file()),
+                        )
+                        options["prepare_only"] = False
+                    ready = "cloud_queued" if (self.folder(key) / "run/plan.json").is_file() and not options["prepare_only"] else "queued"
                 db.execute("UPDATE jobs SET state=?, options=?, error=NULL, updated=? WHERE id=?",
                            (ready, json.dumps(options, sort_keys=True), time.time(), key))
                 if row["state"] in {"quota", "cloud_wait"}:
@@ -452,12 +488,21 @@ class Jobs:
                             compatible.append((waiting["id"],))
                     db.executemany("UPDATE jobs SET state='cloud_queued', error=NULL WHERE id=?", compatible)
             elif action == "export" and row["state"] in {"document", "export_failed"}:
+                options = json.loads(row["options"])
                 previous = Path(row["destination"]) if row["destination"] else None
-                destination = (
-                    str(previous)
-                    if not name and previous and (previous / "export_manifest.json").is_file()
-                    else str(self.destination(row, name or (previous.name if previous else None)))
-                )
+                if options.get("output_mode") == "subtitle":
+                    plan_file = self.folder(key) / "run/subtitle_plan.json"
+                    lang_tag = read(plan_file).get("lang_tag") if plan_file.is_file() else options.get("output_language")
+                    directory = export_directory(self.config, create_default=True)
+                    destination = str(resolve_subtitle_export_path(
+                        directory, row["name"], lang_tag, custom_name=name or None,
+                    ))
+                else:
+                    destination = (
+                        str(previous)
+                        if not name and previous and (previous / "export_manifest.json").is_file()
+                        else str(self.destination(row, name or (previous.name if previous else None)))
+                    )
                 db.execute("UPDATE jobs SET state='export_queued', destination=?, error=NULL, updated=? WHERE id=?",
                            (destination, time.time(), key))
             else:
@@ -536,7 +581,11 @@ class Jobs:
                     raise ValueError("작업 파일과 최종 저장 경로를 분리하세요")
                 if not row["manifest_hash"]:
                     raise ValueError("검증한 최종 매니페스트 해시가 없습니다")
-                verify_export(destination, row["manifest_hash"])
+                options = json.loads(row["options"])
+                if options.get("output_mode") == "subtitle":
+                    verify_subtitle_export(destination, row["manifest_hash"])
+                else:
+                    verify_export(destination, row["manifest_hash"])
                 with file_lock(folder / "inputs.lock") if folder.exists() else nullcontext():
                     if folder.exists():
                         with self.db() as db:
@@ -631,10 +680,13 @@ def recover(jobs, owner):
     for row in jobs.all():
         key = row["id"]
         running = row["state"] == "running"
+        options = json.loads(row["options"])
+        is_subtitle = options.get("output_mode") == "subtitle"
         destination = Path(row["destination"]) if row["destination"] else None
         if not running and (
             row["state"] not in {"document", "export_failed"}
-            or destination is None or not (destination / "export_manifest.json").is_file()
+            or destination is None
+            or (not destination.is_file() if is_subtitle else not (destination / "export_manifest.json").is_file())
         ):
             continue
         run = jobs.folder(key) / "run"
@@ -644,6 +696,20 @@ def recover(jobs, owner):
                 lock = folder / ".writer.lock"
                 if lock.is_file() and lock.read_text() == str(owner.get("session")):
                     lock.unlink()
+        if is_subtitle:
+            result_file = run / "subtitle_result.json"
+            if destination and destination.is_file() and result_file.is_file():
+                try:
+                    expected_hash = read(result_file).get("sha256")
+                    checksum = verify_subtitle_export(destination, expected_hash)
+                    jobs.update(key, expected=expected, state="saved", manifest_hash=checksum, error=None)
+                    continue
+                except (ValueError, KeyError, OSError):
+                    pass
+            if running:
+                state = "export_failed" if result_file.is_file() else "interrupted"
+                jobs.update(key, expected=expected, state=state, error="이전 실행이 중단되었습니다")
+            continue
         if destination:
             try:
                 checksum = verify_export(destination, run=run)
@@ -692,7 +758,7 @@ def execute_job(jobs, row, slots):
     def stage(label, resource):
         progress(label, "waiting")
         with slots.get(resource, nullcontext()):
-            limit = quota_key(backend if label == "최종 문서 정리" else "codex")
+            limit = quota_key(backend if label in {"최종 문서 정리", "자막 번역"} else "codex")
             if resource == "cloud":
                 with jobs.db() as db:
                     if db.execute("SELECT 1 FROM setting WHERE name=?", (limit,)).fetchone():
@@ -713,11 +779,60 @@ def execute_job(jobs, row, slots):
                 progress(label, "done", finished["done"], finished["total"])
 
     try:
+        if options.get("output_mode") == "subtitle":
+            if row["state"] == "queued":
+                video = checked_file(folder, read(folder / "video.json")["file"])
+                srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
+                plan = prepare_subtitle(
+                    video,
+                    run,
+                    srt=srt,
+                    language=options["language"],
+                    output_language=options["output_language"],
+                    profile=options["profile"],
+                    audio_preset=options["audio_preset"],
+                    use_local_stt=options["use_local_stt"],
+                    synthesis_profile=options["synthesis_profile"],
+                    document_tags=options.get("document_tags"),
+                    progress=engine_progress,
+                    stage=stage,
+                )
+                mark_finished(("음성 전사",))
+                if plan.get("needs_translation"):
+                    jobs.update(key, state="cloud_queued")
+                    return
+                final_srt, plan = finish_subtitle(run, stage=stage)
+            elif row["state"] == "cloud_queued":
+                mark_finished(("음성 전사",))
+                final_srt, plan = finish_subtitle(run, stage=stage)
+                mark_finished(("자막 번역",))
+            else:
+                result_meta = read(run / "subtitle_result.json")
+                final_srt = Path(result_meta["srt"])
+                plan = read(run / "subtitle_plan.json")
+            progress("최종 저장")
+            try:
+                if row["destination"]:
+                    destination = Path(row["destination"])
+                else:
+                    directory = export_directory(jobs.config, create_default=True)
+                    destination = resolve_subtitle_export_path(directory, row["name"], plan.get("lang_tag"))
+                jobs.update(key, destination=str(destination))
+                checksum = export_subtitle_file(final_srt, destination)
+                verify_subtitle_export(destination, checksum)
+            except Exception as exc:
+                jobs.update(key, state="export_failed", error=str(exc))
+                return
+            progress("최종 저장", "done")
+            jobs.update(key, state="saved", manifest_hash=checksum)
+            return
+
         if row["state"] == "queued":
             video = checked_file(folder, read(folder / "video.json")["file"])
             srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
+            doc_options = {k: v for k, v in options.items() if k != "output_mode"}
             document(video, run, srt=srt, stage=stage, defer_synthesis=True,
-                     progress=engine_progress, **options)
+                     progress=engine_progress, **doc_options)
             mark_finished(LOCAL_STAGES)
             jobs.update(key, state="prepared" if options["prepare_only"] else "cloud_queued")
             return

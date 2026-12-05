@@ -38,10 +38,10 @@ const PAGE_SIZE = 20
 
 export default function Documents({ id }: { id: string | null }) {
   const { t } = useLang()
-  const list = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ id: string; name: string; state: string }[]>('/jobs'), refetchInterval: 3000 })
+  const list = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ id: string; name: string; state: string; output_mode?: string }[]>('/jobs'), refetchInterval: 3000 })
   const [expanded, setExpanded] = useState(true)
   const [page, setPage] = useState(0)
-  const complete = (list.data ?? []).filter(job => ['saved', 'existing', 'cleaning', 'cleanup_failed'].includes(job.state))
+  const complete = (list.data ?? []).filter(job => job.output_mode !== 'subtitle' && ['saved', 'existing', 'cleaning', 'cleanup_failed'].includes(job.state))
   const pageCount = Math.max(1, Math.ceil(complete.length / PAGE_SIZE))
   const visiblePage = Math.min(page, pageCount - 1)
   return <>

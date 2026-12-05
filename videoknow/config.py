@@ -45,6 +45,9 @@ OUTPUT_LANGUAGES = (
     "ar",
 )
 DEFAULT_OUTPUT_LANGUAGE = "ko"
+OUTPUT_MODES = ("document", "subtitle")
+DEFAULT_OUTPUT_MODE = "document"
+SUBTITLE_LANGUAGES = ("original", *OUTPUT_LANGUAGES)
 SPEECH_LANGUAGES = ("auto", "en", "ko", "ja", "zh", "es", "fr", "de", "pt", "id", "tr", "ar")
 OCR_LANGUAGES = ("auto", "ko", "multi")
 DEFAULT_OCR_LANGUAGE = "auto"

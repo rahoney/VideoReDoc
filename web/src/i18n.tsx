@@ -132,6 +132,7 @@ function getDisplayNames(uiLang: Lang): Intl.DisplayNames | null {
 }
 
 export function formatLanguageName(code: string, uiLang: Lang): string {
+  if (code === 'original') return translate(uiLang, 'subtitleOriginal')
   const dn = getDisplayNames(uiLang)
   if (dn) {
     try {
@@ -220,9 +221,11 @@ const STAGE_KEY: Record<string, MessageKey> = {
   '화면 분류': 'stageClassify',
   '화면 의미 분석': 'stageMeaning',
   '최종 문서 정리': 'stageSynthesis',
+  '자막 번역': 'stageTranslate',
   '근거 확인': 'stageVerify',
   '최종 저장': 'stageExport',
   '최종 문서 정리 대기': 'stageWaitingSynthesis',
+  '자막 번역 대기': 'stageWaitingTranslate',
   '최종 저장 대기': 'stageWaitingExport',
   '단계 준비': 'stagePreparing',
 }

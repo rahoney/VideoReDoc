@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clapperboard, FilePlus2, FileText, FolderOpen, HardDrive, Layers3, Play, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
+import { Clapperboard, Download, FilePlus2, FileText, FolderOpen, HardDrive, Layers3, Play, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { api, clock, sizeLabel, upload, type DocumentTagCatalog, type DocumentTags, type PreflightResult, type Settings } from './api'
 import {
@@ -16,47 +16,74 @@ import {
 } from './i18n'
 import { Modal } from './ui'
 
+type OutputMode = 'document' | 'subtitle'
 type Stage = { state: string; done: number | null; total: number | null; at: number; started: number }
 type Job = {
   id: string; name: string; state: string; started?: number; updated?: number; heartbeat?: number;
   destination?: string; work_directory?: string; cleaned?: number; bytes?: number | null; error?: string;
   progress: Record<string, Stage>
+  output_mode?: OutputMode; subtitle_filename?: string
   synthesis_label?: string; prepare_only?: boolean; output_language?: string; ocr_language?: string
   bars?: { complete: number; total: number; label: string; done: number | null; count: number | null }
 }
 
 const extensions = /\.(mp4|mov|mkv|webm|avi|m4v|mpeg|mpg|mts|m2ts)$/i
 const pendingKey = 'videoknow-pending'
+const modeKey = 'videoredoc-mode'
 const MAX_TOPICS = 4
 const MAX_SCREENS = 3
 type Draft = { id: string; name: string; video?: File; srt?: File; srtName?: string; error?: string; options?: Partial<Options>; registered?: boolean }
 type Options = {
+  output_mode: OutputMode
   language: string; output_language: string; output_language_manual?: boolean; ocr_language: string
   profile: string; audio_preset: string; sample_seconds: number | null
   ko_correction: boolean; use_local_stt: boolean; prepare_only: boolean; document_tags: DocumentTags
 }
 const emptyTags: DocumentTags = { topics: [], format: null, screens: [] }
 const initialOptions: Options = {
+  output_mode: 'document',
   language: 'auto', output_language: 'en', output_language_manual: false, ocr_language: 'auto',
   profile: 'general', audio_preset: 'clean', sample_seconds: null,
   ko_correction: false, use_local_stt: true, prepare_only: false, document_tags: emptyTags,
 }
-function normalizeOptions(options: Partial<Options> | undefined, uiLang: Lang): Options {
+function loadMode(): OutputMode {
+  try {
+    return localStorage.getItem(modeKey) === 'subtitle' ? 'subtitle' : 'document'
+  } catch {
+    return 'document'
+  }
+}
+function normalizeOptions(options: Partial<Options> | undefined, uiLang: Lang, fallbackMode: OutputMode = 'document'): Options {
+  const mode: OutputMode = options?.output_mode === 'subtitle'
+    ? 'subtitle'
+    : options?.output_mode === 'document'
+      ? 'document'
+      : fallbackMode
   const rawTopics = options?.document_tags?.topics ?? []
   const rawScreens = options?.document_tags?.screens ?? []
   const topics = rawTopics.includes('general') ? ['general'] : rawTopics.slice(0, MAX_TOPICS)
   const screens = rawScreens.includes('general') ? ['general'] : rawScreens.slice(0, MAX_SCREENS)
-  const manualCode = options?.output_language_manual ? normalizeOutputLangCode(options.output_language) : null
+  const rawOutputLang = options?.output_language
+  let manualCode: string | null = null
+  if (options?.output_language_manual) {
+    if (mode === 'subtitle' && rawOutputLang === 'original') {
+      manualCode = 'original'
+    } else {
+      manualCode = normalizeOutputLangCode(rawOutputLang)
+    }
+  }
   const manual = Boolean(manualCode)
   return {
     ...initialOptions,
     ...options,
+    output_mode: mode,
     output_language: manualCode ?? uiLang,
     output_language_manual: manual,
     ocr_language: 'auto',
     profile: 'general',
     ko_correction: false,
     prepare_only: false,
+    sample_seconds: mode === 'subtitle' ? null : (options?.sample_seconds ?? null),
     document_tags: {
       topics,
       format: options?.document_tags?.format ?? null,
@@ -70,8 +97,15 @@ function toApiOptions(options: Options, synthesisProfile: string) {
   return { ...rest, synthesis_profile: synthesisProfile }
 }
 function isOptionsComplete(options: Options): boolean {
+  if (options.output_mode === 'subtitle') return true
   const tags = options.document_tags
   return Boolean(tags.format) && tags.topics.length > 0 && tags.screens.length > 0
+}
+function optionsMayNeedCli(options: Options): boolean {
+  if (options.output_mode === 'document') return true
+  if (options.output_language === 'original') return false
+  if (options.language !== 'auto' && options.language === options.output_language) return false
+  return true
 }
 function loadPending(): Draft[] {
   try { return JSON.parse(localStorage.getItem(pendingKey) ?? '[]') } catch { return [] }
@@ -80,7 +114,8 @@ function windowsPath(path: string) {
   return path.replace(/^\/mnt\/([a-z])(?:\/|$)/, (_, drive: string) => drive.toUpperCase() + ':/').replace(/^(\w:.*)$/, value => value.replaceAll('/', '\\'))
 }
 const diskName = (path: string) => windowsPath(path).match(/^[A-Z]:/)?.[0] ?? 'WSL'
-const canOpen = (job: Job) => ['saved', 'existing', 'cleanup_failed', 'cleaning', 'document', 'export_queued', 'export_failed'].includes(job.state)
+const canOpenDocument = (job: Job) => job.output_mode !== 'subtitle' && ['saved', 'existing', 'cleanup_failed', 'cleaning', 'document', 'export_queued', 'export_failed'].includes(job.state)
+const canDownloadSubtitle = (job: Job) => job.output_mode === 'subtitle' && ['saved', 'cleanup_failed', 'cleaning', 'export_failed'].includes(job.state)
 const canDelete = (job: Job) => !['queued', 'running', 'cloud_queued', 'export_queued', 'cleaning'].includes(job.state)
 
 export function Workspace({ settings, changingModel }: { settings?: Settings; changingModel: boolean }) {
@@ -89,6 +124,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
   const queue = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/jobs'), refetchInterval: 3000 })
   const jobs = queue.data ?? []
   const [drafts, setDrafts] = useState<Draft[]>(loadPending)
+  const [intakeMode, setIntakeModeState] = useState<OutputMode>(loadMode)
   const [editing, setEditing] = useState<string>()
   const [drag, setDrag] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
@@ -107,6 +143,31 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
     setDrafts(next)
     localStorage.setItem(pendingKey, JSON.stringify(next.map(({ id, name, srtName, options }) => ({ id, name, srtName, options }))))
   }
+  function setIntakeMode(next: OutputMode) {
+    setIntakeModeState(next)
+    try { localStorage.setItem(modeKey, next) } catch { /* ignore */ }
+    if (drafts.length > 0) {
+      saveDrafts(drafts.map(row => {
+        const current = normalizeOptions(row.options, lang, intakeMode)
+        const nextOutputLang = next === 'document' && current.output_language === 'original'
+          ? lang
+          : current.output_language
+        const nextManual = next === 'document' && current.output_language === 'original'
+          ? false
+          : current.output_language_manual
+        return {
+          ...row,
+          options: {
+            ...current,
+            output_mode: next,
+            output_language: nextOutputLang,
+            output_language_manual: nextManual,
+          },
+          error: undefined,
+        }
+      }))
+    }
+  }
   useEffect(() => {
     if (busy) return
     const known = new Set(queue.data?.map(job => job.id))
@@ -116,7 +177,12 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
   function filesAdded(files: File[]) {
     const videos = files.filter(file => extensions.test(file.name))
     setError(files.length === videos.length ? '' : t('errSelectVideo'))
-    saveDrafts([...drafts, ...videos.map(video => ({ id: crypto.randomUUID().replaceAll('-', ''), name: video.name, video }))])
+    saveDrafts([...drafts, ...videos.map(video => ({
+      id: crypto.randomUUID().replaceAll('-', ''),
+      name: video.name,
+      video,
+      options: { output_mode: intakeMode },
+    }))])
   }
   function attach(id: string, patch: Partial<Draft>) {
     setAppliedAll(false)
@@ -153,7 +219,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
     } catch (err) { setError(String(err)) }
   }
   async function launch() {
-    if (!model) return
+    const profileId = model?.id ?? settings?.synthesis_profile ?? 'codex'
     setBusy(true)
     setConfirm(null)
     setError('')
@@ -164,13 +230,13 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
       if (readyToCheck.length > 0) {
         preflight = await api<PreflightResult>('/preflight', {
           items: readyToCheck.map(draft => {
-            const opts = normalizeOptions(draft.options, lang)
+            const opts = normalizeOptions(draft.options, lang, intakeMode)
             return {
               id: draft.id,
               name: draft.name,
               size: (draft.video?.size ?? 0) + (draft.srt?.size ?? 0),
               has_srt: !!draft.srt,
-              options: toApiOptions(opts, model.id),
+              options: toApiOptions(opts, profileId),
             }
           }),
         })
@@ -195,7 +261,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
             await upload(draft.id, 'srt', draft.srt, done => setCopy({ ...progress, done: offset + done }))
           }
           await api('/jobs', {
-            id: draft.id, has_srt: !!draft.srt, options: toApiOptions(normalizeOptions(draft.options, lang), model.id),
+            id: draft.id, has_srt: !!draft.srt, options: toApiOptions(normalizeOptions(draft.options, lang, intakeMode), profileId),
           })
           remaining = remaining.filter(row => row.id !== draft.id)
           saveDrafts(remaining)
@@ -272,22 +338,40 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
   const pending = jobs.filter(job => ['queued', 'running', 'export_queued', 'cloud_wait', 'cloud_queued'].includes(job.state)).length
   const finishedRemovable = jobs.filter(job => ['saved', 'existing'].includes(job.state))
   const model = settings?.synthesis_models.find(option => option.id === settings.synthesis_profile)
-  const incompleteDrafts = drafts.filter(draft => !isOptionsComplete(normalizeOptions(draft.options, lang)))
-  const canStartAny = Boolean(model?.available)
+  const normalizedDrafts = drafts.map(draft => normalizeOptions(draft.options, lang, intakeMode))
+  const incompleteDrafts = drafts.filter((_, idx) => !isOptionsComplete(normalizedDrafts[idx]))
+  const anyNeedsCli = normalizedDrafts.some(optionsMayNeedCli)
+  const canStartAny = !anyNeedsCli || Boolean(model?.available)
   return <main className="page space-y-8">
-    <div className="intro">
-      <div>
-        <h1>{t('heroTitle')}</h1>
-        <p>{t('heroSubtitle')}</p>
+    <div className="workspace-hero">
+      <div className="workspace-mode-bar" role="group" aria-label={t('outputModeLabel')}>
+        <button type="button" disabled={busy} aria-pressed={intakeMode === 'document'}
+          onClick={() => setIntakeMode('document')}>
+          <FileText size={16} /><span>{t('modeDocument')}</span>
+        </button>
+        <button type="button" disabled={busy} aria-pressed={intakeMode === 'subtitle'}
+          onClick={() => setIntakeMode('subtitle')}>
+          <Subtitles size={16} /><span>{t('modeSubtitle')}</span>
+        </button>
       </div>
-      {settings && <div className="disk-summary">
-        <DiskSpace label={t('workDisk')} path={settings.work_directory} free={settings.work_free} />
-        <DiskSpace label={t('exportDisk')} path={settings.destination} free={settings.destination_free} />
-      </div>}
+      <div className="intro">
+        <div>
+          <h1>{intakeMode === 'subtitle' ? t('heroSubtitleTitle') : t('heroTitle')}</h1>
+          <p>{intakeMode === 'subtitle' ? t('heroSubtitleSubtitle') : t('heroSubtitle')}</p>
+        </div>
+        {settings && <div className="disk-summary">
+          <DiskSpace label={t('workDisk')} path={settings.work_directory} free={settings.work_free} />
+          <DiskSpace label={t('exportDisk')} path={settings.destination} free={settings.destination_free} />
+        </div>}
+      </div>
     </div>
 
     <section className="panel intake" aria-labelledby="intake-title">
-      <div className="panel-title"><div className="section-icon"><FilePlus2 size={21} /></div><h2 id="intake-title">{t('newJob')}</h2></div>
+      <div className="panel-title">
+        <div className="section-icon">{intakeMode === 'subtitle' ? <Subtitles size={21} /> : <FilePlus2 size={21} />}</div>
+        <h2 id="intake-title">{t('newJob')}</h2>
+        <span className="count">{intakeMode === 'subtitle' ? t('modeSubtitle') : t('modeDocument')}</span>
+      </div>
       <div className={'dropzone' + (drag ? ' is-dragging' : '')}
         onDragOver={event => { event.preventDefault(); if (!busy) setDrag(true) }}
         onDragLeave={() => setDrag(false)}
@@ -302,14 +386,15 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           filesAdded(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''
         }} />
       </div>
-      {drafts.length > 0 && <ul className="draft-list">{drafts.map(row => {
-        const rowOptions = normalizeOptions(row.options, lang)
+      {drafts.length > 0 && <ul className="draft-list">{drafts.map((row, idx) => {
+        const rowOptions = normalizedDrafts[idx]
         const complete = isOptionsComplete(rowOptions)
+        const isSubtitle = rowOptions.output_mode === 'subtitle'
         return <li key={row.id}>
-        <Clapperboard size={20} className="muted-icon" />
+        {isSubtitle ? <Subtitles size={20} className="muted-icon" /> : <Clapperboard size={20} className="muted-icon" />}
         <div className="min-w-0 flex-1">
           <strong className="file-name">{row.name}</strong>
-          <p>{row.video && sizeLabel(row.video.size)}{row.srtName ? ' · ' + row.srtName : ' · ' + t('autoStt')} · {formatLanguageName(rowOptions.output_language, lang)}{!complete && <span className="error"> · {t('optionsRequiredBadge')}</span>}</p>
+          <p>{row.video && sizeLabel(row.video.size)}{row.srtName ? ' · ' + row.srtName : ' · ' + t('autoStt')} · {isSubtitle ? `${t('subtitleBadge')} (${formatLanguageName(rowOptions.output_language, lang)})` : formatLanguageName(rowOptions.output_language, lang)}{!complete && <span className="error"> · {t('optionsRequiredBadge')}</span>}</p>
           {row.error && <p role="alert" className="error">{row.error}</p>}
           {copy?.id === row.id && <div className="copy-progress"><progress value={copy.done} max={copy.total} /> {sizeLabel(copy.done)} / {sizeLabel(copy.total)}</div>}
         </div>
@@ -325,9 +410,9 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           onApplyAll={() => applyOptionsToAll(rowOptions)}
           onChange={next => attach(row.id, { options: next })} /></div>}
       </li>})}</ul>}
-      {model && !model.available && <p className="error mt-3" role="status">{t('cliNotFoundHint')}</p>}
+      {anyNeedsCli && model && !model.available && <p className="error mt-3" role="status">{t('cliNotFoundHint')}</p>}
       <div className="intake-footer">
-        <button className="button primary ms-auto" disabled={!drafts.length || busy || !model || changingModel || !canStartAny}
+        <button className="button primary ms-auto" disabled={!drafts.length || busy || (anyNeedsCli && (!model || changingModel)) || !canStartAny}
           onClick={() => setConfirm(incompleteDrafts.length ? 'missing-options' : 'run')}>
           <Play size={16} />{busy && copy
             ? (copy.registered ? t('verifyingInput') : t('copyingWorkspace'))
@@ -357,7 +442,9 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
       {jobs.length ? <div className="table-scroll"><table className="jobs-table">
         <thead><tr><th>{t('colVideoOutput')}</th><th>{t('colStatus')}</th><th>{t('colActions')}</th></tr></thead>
         <tbody>{jobs.map(job => <tr key={job.id}>
-          <td><div className="job-name"><FileText size={19} /><div><strong>{job.name}</strong>{job.synthesis_label && <small>{job.synthesis_label}{job.output_language && ` · ${formatLanguageName(job.output_language, lang)}`}</small>}{job.destination && <small title={windowsPath(job.destination)}>{windowsPath(job.destination)}</small>}</div></div></td>
+          <td><div className="job-name">{job.output_mode === 'subtitle' ? <Subtitles size={19} /> : <FileText size={19} />}<div><strong>{job.name} {job.output_mode === 'subtitle' && <span className="srt-pill">{t('subtitleBadge')}</span>}</strong>{job.output_mode === 'subtitle'
+            ? <small>{job.output_language ? formatLanguageName(job.output_language, lang) : ''}{job.output_language !== 'original' && job.synthesis_label ? ` · ${job.synthesis_label}` : ''}</small>
+            : job.synthesis_label && <small>{job.synthesis_label}{job.output_language && ` · ${formatLanguageName(job.output_language, lang)}`}</small>}{job.destination && <small title={windowsPath(job.destination)}>{windowsPath(job.destination)}</small>}</div></div></td>
           <td><span className={'badge ' + job.state}>{translateJobState(job.state, lang)}</span>
             {job.bars && <div className="stages">
               <label><small>{t('overallStages', { complete: job.bars.complete, total: job.bars.total })}</small>
@@ -375,7 +462,8 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
             {job.cleaned ? <small>{t('tempCleaned')}</small> : job.state === 'existing' && <small>{t('existingExport')}</small>}
           </td>
           <td><div className="row-actions">
-            {canOpen(job) && <a className="button outline" href={'#document=' + job.id}>{t('openDocument')}</a>}
+            {canOpenDocument(job) && <a className="button outline" href={'#document=' + job.id}>{t('openDocument')}</a>}
+            {canDownloadSubtitle(job) && <a className="button outline" href={'/api/jobs/' + job.id + '/subtitle'}><Download size={15} /> {t('downloadSrt')}</a>}
             {['prepared', 'failed', 'interrupted', 'quota', 'cloud_wait'].includes(job.state) && <button className="button outline" disabled={busy} onClick={() => setAction({ job, type: 'resume' })}><RotateCcw size={15} />{job.state === 'prepared' ? t('startSynthesis') : t('resume')}</button>}
             {['export_failed', 'document'].includes(job.state) && <button className="button outline" disabled={busy} onClick={() => { setExportName(''); setAction({ job, type: 'export' }) }}>{t('retryExport')}</button>}
             {canDelete(job) && <button className="button ghost danger" disabled={busy} onClick={() => setDeleteTargets([job])}>{t('remove')}</button>}
@@ -424,7 +512,16 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
     {confirm === 'run' && <Modal title={t('modalRunTitle')} onClose={() => setConfirm(null)}>
       <p>{t('modalRunDesc', { count: drafts.length })}</p>
       {(() => {
-        const outputLabels = [...new Set(drafts.map(row => formatLanguageName(normalizeOptions(row.options, lang).output_language, lang)))].join(', ')
+        const allSubtitle = normalizedDrafts.every(o => o.output_mode === 'subtitle')
+        const outputLabels = [...new Set(normalizedDrafts.map(o => formatLanguageName(o.output_language, lang)))].join(', ')
+        if (allSubtitle && !anyNeedsCli) {
+          return <p>{t('modalRunSubtitleLocal', { count: drafts.length })}</p>
+        }
+        if (allSubtitle) {
+          return <p>
+            {t('modalRunSubtitleTranslatePrefix', { count: drafts.length })}<strong>{model?.label}</strong>{t('modalRunSubtitleTranslateMid')}<strong>{outputLabels}</strong>{t('modalRunSubtitleTranslateSuffix')}
+          </p>
+        }
         return <p>
           {t('modalRunSendPrefix', { count: drafts.length })}<strong>{model?.label}</strong>{t('modalRunSendMid')}<strong>{outputLabels}</strong>{t('modalRunSendSuffix')}
         </p>
@@ -457,10 +554,12 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
     </Modal>}
     {action && <Modal title={action.type === 'export' ? t('modalRetryExportTitle') : t('modalResumeTitle')} onClose={() => !busy && setAction(null)}>
       <p>{action.job.name}</p>
-      {action.type === 'resume' ? action.job.prepare_only && action.job.state !== 'prepared' ?
+      {action.type === 'resume' ? (action.job.prepare_only && action.job.state !== 'prepared') || (action.job.output_mode === 'subtitle' && action.job.output_language === 'original') ?
         <p>{t('modalResumeLocal')}</p> :
-        <p>{t('modalResumeSendPrefix')}<strong>{action.job.synthesis_label}</strong>{t('modalResumeSendSuffix')}</p> :
-        <label className="settings-label">{t('modalSubfolderLabel')}<input value={exportName} onChange={e => setExportName(e.target.value)} /></label>}
+        action.job.output_mode === 'subtitle' ?
+          <p>{t('modalResumeTranslatePrefix')}<strong>{action.job.synthesis_label}</strong>{t('modalResumeTranslateSuffix')}</p> :
+          <p>{t('modalResumeSendPrefix')}<strong>{action.job.synthesis_label}</strong>{t('modalResumeSendSuffix')}</p> :
+        <label className="settings-label">{action.job.output_mode === 'subtitle' ? t('modalSubtitleFilenameLabel') : t('modalSubfolderLabel')}<input value={exportName} onChange={e => setExportName(e.target.value)} /></label>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions"><button className="button outline" disabled={busy} onClick={() => setAction(null)}>{t('cancel')}</button>
         <button className="button primary" disabled={busy} onClick={() => void runAction()}>{action.type === 'export' ? t('exportBtn') : t('runBtn')}</button></div>
@@ -513,13 +612,15 @@ function Preferences({ options, busy, srt, srtName, onPickSrt, onClearSrt, catal
   }
   const topicLimitReached = tags.topics.length >= MAX_TOPICS
   const screenLimitReached = tags.screens.length >= MAX_SCREENS
-  return <div className="settings">
+  const isSubtitle = options.output_mode === 'subtitle'
+  return <div className={'settings' + (isSubtitle ? ' settings-subtitle' : '')}>
     <label>{t('videoLanguage')}<select value={supplied ? 'auto' : options.language} disabled={busy || supplied}
       onChange={e => onChange({ ...options, language: e.target.value })}>
       <option value="auto">{t('autoDetect')}</option>
       {SPEECH_LANGUAGE_CODES.map(code => <option key={code} value={code}>{formatLanguageName(code, lang)}</option>)}</select></label>
-    <label>{t('outputLanguage')}<select value={options.output_language} disabled={busy}
+    <label>{isSubtitle ? t('subtitleLanguage') : t('outputLanguage')}<select value={options.output_language} disabled={busy}
       onChange={e => onChange({ ...options, output_language: e.target.value, output_language_manual: true })}>
+      {isSubtitle && <option value="original">{t('subtitleOriginal')}</option>}
       {OUTPUT_LANGUAGE_CODES.map(code => <option key={code} value={code}>{formatLanguageName(code, lang)}</option>)}
     </select></label>
     <label>{t('audioPreset')}<select value={supplied ? 'clean' : options.audio_preset} disabled={busy || supplied} onChange={e => {
@@ -531,11 +632,11 @@ function Preferences({ options, busy, srt, srtName, onPickSrt, onClearSrt, catal
       <option value="voice">{t('audioVoice')}</option>
       <option value="strong">{t('audioStrong')}</option></select>
       <small>{translateAudioDesc(supplied ? 'clean' : options.audio_preset, lang)}</small></label>
-    <label>{t('frameSampling')}<select value={options.sample_seconds ?? ''} disabled={busy} onChange={e => onChange({ ...options, sample_seconds: Number(e.target.value) || null })}>
+    {!isSubtitle && <label>{t('frameSampling')}<select value={options.sample_seconds ?? ''} disabled={busy} onChange={e => onChange({ ...options, sample_seconds: Number(e.target.value) || null })}>
       <option value="">{t('frameDefault')}</option>
       <option value="60">{t('frame60')}</option>
       <option value="120">{t('frame120')}</option></select>
-      <small>{t('frameHint')}</small></label>
+      <small>{t('frameHint')}</small></label>}
     <div className="tag-section">
       <div className="tag-group">
         <span className="tag-label">{t('speechSettings')}</span>
@@ -572,7 +673,7 @@ function Preferences({ options, busy, srt, srtName, onPickSrt, onClearSrt, catal
         <small>{supplied ? t('srtUsingSupplied') : t('srtEmbeddedHint')}</small>
       </div>
     </div>
-    {catalog && <div className="tag-section">
+    {!isSubtitle && catalog && <div className="tag-section">
       {hasRemovedTags && <div>
         <button className="button ghost" type="button" disabled={busy}
           onClick={() => onChange({ ...options, document_tags: currentTags })}>{t('removeObsoleteTags')}</button>

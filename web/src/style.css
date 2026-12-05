@@ -44,8 +44,14 @@ input[type="checkbox"] { accent-color: var(--accent); width: 1rem; height: 1rem;
 .disk strong, .disk span { display: block; color: #1f3932; }
 .disk span { color: var(--muted); font-size: .8125rem; }
 .panel { border: 1px solid var(--line); border-radius: .85rem; overflow: hidden; background: #fff; box-shadow: 0 2px 4px #1c3a2705; }
+.workspace-hero { display: grid; gap: 1.05rem; }
+.workspace-mode-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; width: fit-content; padding: .28rem; border-radius: .65rem; background: #e6efe9; border: 1px solid #d1e0d8; }
+.workspace-mode-bar button { display: inline-flex; align-items: center; gap: .48rem; min-height: 2.35rem; padding: .42rem .95rem; border-radius: .48rem; font-size: .9rem; font-weight: 680; color: var(--muted); background: transparent; transition: background-color .15s, color .15s, box-shadow .15s; }
+.workspace-mode-bar button:hover:not(:disabled) { color: #192b27; }
+.workspace-mode-bar button[aria-pressed="true"] { background: var(--accent); color: #fff; box-shadow: 0 2px 6px #086d5529; }
 .intake { padding: 1.35rem 1.5rem 1.2rem; }
 .panel-title { display: flex; gap: .65rem; align-items: center; }
+.srt-pill { display: inline-block; margin-inline-start: .38rem; padding: .06rem .42rem; border-radius: 999px; font-size: .72rem; font-weight: 700; letter-spacing: .03em; background: #e5f4ec; color: var(--accent); vertical-align: middle; }
 .jobs-title { padding: 1.15rem 1.5rem; flex-wrap: wrap; }
 .section-icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; background: #e5f4ec; color: var(--accent); border-radius: .53rem; }
 .panel-title h2, .dialog h2 { font-size: 1.125rem; font-weight: 730; letter-spacing: -.033em; }
@@ -75,6 +81,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 1rem; height: 1rem;
 .copy-progress { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; font-size: .8125rem; }
 progress { accent-color: var(--accent); }
 .settings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 1rem; }
+.settings.settings-subtitle { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .settings label, .settings-label { display: grid; align-content: start; gap: .35rem; font-size: .9rem; color: var(--muted); }
 .settings select, .settings-label input { background: #f7faf8; border: 1px solid #cfded5; border-radius: .5rem; color: #192b27; padding: .55rem; }
 .settings select { width: 100%; min-width: 0; height: 2.75rem; }
