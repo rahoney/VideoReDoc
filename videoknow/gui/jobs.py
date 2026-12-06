@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, nullcontext
+from datetime import datetime
 import fcntl
 from hashlib import sha256
 import json
@@ -32,6 +33,7 @@ from ..subtitles import (
     export_subtitle_file, finish_subtitle, needs_translation, prepare_subtitle,
     resolve_subtitle_export_path, verify_subtitle_export,
 )
+from ..visual import export_visual, finish_visual, verify_visual_export
 
 _WINDOWS_RESERVED_NAME_RE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.IGNORECASE)
 _EXPORT_NAME_LENGTH = 100
@@ -53,6 +55,7 @@ OPTIONS = {
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 LOCAL_STAGES = ("음성 전사", "화면 캡처", "OCR", "화면 분류", "화면 의미 분석")
 DOCUMENT_STAGES = (*LOCAL_STAGES, "최종 문서 정리", "근거 확인", "최종 저장")
+VISUAL_STAGES = (*LOCAL_STAGES, "시각화 문서 정리", "최종 저장")
 SUBTITLE_LOCAL_STAGES = ("음성 전사", "최종 저장")
 SUBTITLE_TRANSLATE_STAGES = ("음성 전사", "자막 번역", "최종 저장")
 ACTIVE_STATES = frozenset({"queued", "running", "cloud_queued", "export_queued", "cleaning"})
@@ -79,13 +82,16 @@ def subtitle_may_translate(options):
 
 
 def progress_bars(stages, options, state):
-    if options.get("output_mode") == "subtitle":
+    mode = options.get("output_mode", DEFAULT_OUTPUT_MODE)
+    if mode == "subtitle":
         use_translate = (
             "자막 번역" in stages
             or state == "cloud_queued"
             or subtitle_may_translate(options)
         )
         steps = SUBTITLE_TRANSLATE_STAGES if use_translate else SUBTITLE_LOCAL_STAGES
+    elif mode == "visual":
+        steps = VISUAL_STAGES
     else:
         steps = LOCAL_STAGES if options.get("prepare_only") else DOCUMENT_STAGES
     complete = sum(stages.get(label, {}).get("state") == "done" for label in steps)
@@ -96,7 +102,10 @@ def progress_bars(stages, options, state):
         step = stages[current]
         label = current if active else f"{current} 대기"
         return dict(complete=complete, total=len(steps), label=label, done=step["done"], count=step["total"])
-    cloud_label = "자막 번역 대기" if options.get("output_mode") == "subtitle" else "최종 문서 정리 대기"
+    cloud_label = {
+        "subtitle": "자막 번역 대기",
+        "visual": "시각화 문서 정리 대기",
+    }.get(mode, "최종 문서 정리 대기")
     label = {"cloud_queued": cloud_label, "export_queued": "최종 저장 대기"}.get(state, "단계 준비")
     return dict(complete=complete, total=len(steps), label=label, done=None, count=None)
 
@@ -196,6 +205,9 @@ def submission_options(options, *, default_profile, has_srt, saved_options=None)
         clean["prepare_only"] = False
         clean["sample_seconds"] = None
         clean["ocr_language"] = DEFAULT_OCR_LANGUAGE
+        clean["ko_correction"] = False
+    elif clean["output_mode"] == "visual":
+        clean["prepare_only"] = False
         clean["ko_correction"] = False
     if clean["profile"] == "stock" and clean["language"] not in ("en", "ko"):
         raise ValueError("주식 프로필은 영어 또는 한국어와 함께 선택하세요")
@@ -423,7 +435,7 @@ class Jobs:
             clean = submission_options(options, default_profile=self.synthesis_profile(), has_srt=has_srt)
             if check_resources is not None:
                 check_resources(clean)
-            if clean["output_mode"] == "document" and has_document_tags(clean["document_tags"]):
+            if clean["output_mode"] in {"document", "visual"} and has_document_tags(clean["document_tags"]):
                 clean["tag_hint"] = document_tag_prompt_hint(
                     clean["document_tags"], output_language=clean["output_language"]
                 )
@@ -514,14 +526,43 @@ class Jobs:
         byte_limit = _export_name_byte_limit(directory)
         if name is None:
             stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(row["name"]).stem)
-            suffix = f"-{row['id'][:16]}"
             stem = stem.strip(" .") or "video"
-            if _windows_reserved_name(stem + suffix):
+            if _windows_reserved_name(stem):
                 stem = "_" + stem
-            stem = stem[:_EXPORT_NAME_LENGTH - len(suffix)]
-            while stem and len(os.fsencode(stem + suffix)) > byte_limit:
-                stem = stem[:-1]
-            name = (stem.rstrip(" .") or "video") + suffix
+
+            def _fit(base: str, suffix: str = "") -> str:
+                max_chars = max(1, _EXPORT_NAME_LENGTH - len(suffix))
+                trimmed = base[:max_chars]
+                while trimmed and len(os.fsencode(trimmed + suffix)) > byte_limit:
+                    trimmed = trimmed[:-1]
+                trimmed = trimmed.rstrip(" .") or "video"
+                if _windows_reserved_name(trimmed + suffix):
+                    trimmed = "_" + trimmed
+                    while len(trimmed) + len(suffix) > _EXPORT_NAME_LENGTH or len(os.fsencode(trimmed + suffix)) > byte_limit:
+                        trimmed = trimmed[:-1]
+                return trimmed + suffix
+
+            row_id = row["id"] if "id" in row.keys() else ""
+            with self.db() as db:
+                taken = {
+                    Path(r["destination"]).name.casefold()
+                    for r in db.execute(
+                        "SELECT destination FROM jobs WHERE id != ? AND destination IS NOT NULL",
+                        (row_id,),
+                    )
+                    if Path(r["destination"]).parent == directory
+                }
+            candidate_name = _fit(stem)
+            if not (directory / candidate_name).exists() and candidate_name.casefold() not in taken:
+                name = candidate_name
+            else:
+                stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
+                candidate_name = _fit(stem, f" ({stamp})")
+                idx = 2
+                while (directory / candidate_name).exists() or candidate_name.casefold() in taken:
+                    candidate_name = _fit(stem, f" ({stamp}-{idx})")
+                    idx += 1
+                name = candidate_name
         if (
             not isinstance(name, str)
             or not 1 <= len(name) <= _EXPORT_NAME_LENGTH
@@ -582,8 +623,11 @@ class Jobs:
                 if not row["manifest_hash"]:
                     raise ValueError("검증한 최종 매니페스트 해시가 없습니다")
                 options = json.loads(row["options"])
-                if options.get("output_mode") == "subtitle":
+                mode = options.get("output_mode", DEFAULT_OUTPUT_MODE)
+                if mode == "subtitle":
                     verify_subtitle_export(destination, row["manifest_hash"])
+                elif mode == "visual":
+                    verify_visual_export(destination, row["manifest_hash"])
                 else:
                     verify_export(destination, row["manifest_hash"])
                 with file_lock(folder / "inputs.lock") if folder.exists() else nullcontext():
@@ -710,6 +754,18 @@ def recover(jobs, owner):
                 state = "export_failed" if result_file.is_file() else "interrupted"
                 jobs.update(key, expected=expected, state=state, error="이전 실행이 중단되었습니다")
             continue
+        if options.get("output_mode") == "visual":
+            if destination and (destination / "export_manifest.json").is_file():
+                try:
+                    checksum = verify_visual_export(destination)
+                    jobs.update(key, expected=expected, state="saved", manifest_hash=checksum, error=None)
+                    continue
+                except (ValueError, KeyError, OSError):
+                    pass
+            if running:
+                state = "export_failed" if (run / "visual/result.json").is_file() else "interrupted"
+                jobs.update(key, expected=expected, state=state, error="이전 실행이 중단되었습니다")
+            continue
         if destination:
             try:
                 checksum = verify_export(destination, run=run)
@@ -758,7 +814,7 @@ def execute_job(jobs, row, slots):
     def stage(label, resource):
         progress(label, "waiting")
         with slots.get(resource, nullcontext()):
-            limit = quota_key(backend if label in {"최종 문서 정리", "자막 번역"} else "codex")
+            limit = quota_key(backend if label in {"최종 문서 정리", "자막 번역", "시각화 문서 정리"} else "codex")
             if resource == "cloud":
                 with jobs.db() as db:
                     if db.execute("SELECT 1 FROM setting WHERE name=?", (limit,)).fetchone():
@@ -820,6 +876,36 @@ def execute_job(jobs, row, slots):
                 jobs.update(key, destination=str(destination))
                 checksum = export_subtitle_file(final_srt, destination)
                 verify_subtitle_export(destination, checksum)
+            except Exception as exc:
+                jobs.update(key, state="export_failed", error=str(exc))
+                return
+            progress("최종 저장", "done")
+            jobs.update(key, state="saved", manifest_hash=checksum)
+            return
+
+        if options.get("output_mode") == "visual":
+            if row["state"] == "queued":
+                video = checked_file(folder, read(folder / "video.json")["file"])
+                srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
+                doc_options = {k: v for k, v in options.items() if k != "output_mode"}
+                document(video, run, srt=srt, stage=stage, defer_synthesis=True,
+                         progress=engine_progress, **doc_options)
+                mark_finished(LOCAL_STAGES)
+                jobs.update(key, state="cloud_queued")
+                return
+            if row["state"] == "cloud_queued":
+                mark_finished(LOCAL_STAGES)
+                finish_visual(run, stage=stage)
+            mark_finished(VISUAL_STAGES[:-1])
+            progress("최종 저장")
+            try:
+                destination = Path(row["destination"]) if row["destination"] else jobs.destination(row)
+                jobs.update(key, destination=str(destination))
+                if (destination / "export_manifest.json").is_file():
+                    checksum = verify_visual_export(destination)
+                else:
+                    checksum = export_visual(run, destination, title=row["name"])
+                    verify_visual_export(destination, checksum)
             except Exception as exc:
                 jobs.update(key, state="export_failed", error=str(exc))
                 return

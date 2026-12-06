@@ -18,7 +18,8 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ..config import (
     DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_MODELS, SYNTHESIS_PROFILE_UPDATES,
-    document_tag_catalog, export_directory, synthesis_model,
+    document_tag_catalog, export_directory, short_model_label, synthesis_model,
+    synthesis_provider_label,
 )
 from ..delivery import MarkdownExportUnavailable, _document_files, check_markdown_export_runtime, manifest_role_files
 from ..document_notes import reader_note
@@ -69,25 +70,38 @@ def _already_copied_bytes(queue, key, has_srt):
     return copied
 
 
-def is_export_bundle(path):
+def export_bundle_kind(path):
     manifest_file = path / "export_manifest.json"
     if not manifest_file.is_file():
-        return False
+        return None
+    if (path / "visual.html").is_file():
+        try:
+            manifest = read(manifest_file)
+            if isinstance(manifest, dict) and manifest.get("status") == "final" and manifest.get("kind") == "visual":
+                return "visual"
+        except (OSError, ValueError, TypeError):
+            pass
     if (path / "data.json").is_file() and (path / "evidence.jsonl").is_file():
-        return True
+        return "document"
     try:
         st = manifest_file.stat()
     except OSError:
-        return False
+        return None
     status, roles = cached_manifest_roles(manifest_file, st.st_mtime_ns, st.st_size)
     if status != "final":
-        return False
-    return (
+        return None
+    if (
         "data.json" in roles
         and "evidence.jsonl" in roles
         and (path / roles["data.json"]).is_file()
         and (path / roles["evidence.jsonl"]).is_file()
-    )
+    ):
+        return "document"
+    return None
+
+
+def is_export_bundle(path):
+    return export_bundle_kind(path) is not None
 
 
 def require_cli(profile):
@@ -257,14 +271,15 @@ class Workspace:
                             f"다국어 OCR 모델이 없습니다 ({exc}). python3 scripts/setup_assets.py를 실행하세요."
                         )
                 if not options["prepare_only"]:
-                    if not runtime_checked:
-                        try:
-                            check_markdown_export_runtime()
-                        except MarkdownExportUnavailable as exc:
-                            export_error = str(exc)
-                        runtime_checked = True
-                    if export_error:
-                        item_errors.append(export_error)
+                    if options.get("output_mode") != "visual":
+                        if not runtime_checked:
+                            try:
+                                check_markdown_export_runtime()
+                            except MarkdownExportUnavailable as exc:
+                                export_error = str(exc)
+                            runtime_checked = True
+                        if export_error:
+                            item_errors.append(export_error)
                     label, backend, _, _ = synthesis_model(options["synthesis_profile"])
                     if not available[backend]:
                         item_errors.append(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
@@ -320,11 +335,12 @@ class Workspace:
             "synthesis_models": [
                 {
                     "id": key,
-                    "label": label,
+                    "label": short_model_label(key),
+                    "provider_label": synthesis_provider_label(key),
                     "backend": backend,
                     "available": provider_ok[backend],
                 }
-                for key, (label, backend, _, _) in SYNTHESIS_MODELS.items()
+                for key, (_, backend, _, _) in SYNTHESIS_MODELS.items()
                 if key not in SYNTHESIS_PROFILE_UPDATES
             ],
             "document_tags": document_tag_catalog(),
@@ -338,7 +354,8 @@ class Workspace:
         destinations = {job["destination"] for job in jobs} | self.queue.hidden_exports()
         for key, path in self.exports().items():
             if str(path) not in destinations:
-                jobs.append(dict(id=key, name=path.name, state="existing", destination=str(path)))
+                kind = export_bundle_kind(path) or "document"
+                jobs.append(dict(id=key, name=path.name, state="existing", destination=str(path), output_mode=kind))
         with self.queue.db() as db:
             heartbeat = db.execute("SELECT value FROM setting WHERE name='heartbeat'").fetchone()
         result = []
@@ -349,14 +366,14 @@ class Workspace:
                 options = json.loads(job["options"])
                 profile = options.get("synthesis_profile")
                 row["output_mode"] = options.get("output_mode", "document")
-                row["synthesis_label"] = synthesis_model(profile)[0] if profile else "Codex"
+                row["synthesis_label"] = short_model_label(profile) if profile else "GPT-6.2 Sol"
                 row["prepare_only"] = options.get("prepare_only", False)
                 row["output_language"] = options.get("output_language", "ko")
                 row["ocr_language"] = options.get("ocr_language", "auto")
                 if row["output_mode"] == "subtitle" and row.get("destination"):
                     row["subtitle_filename"] = Path(row["destination"]).name
             else:
-                row["output_mode"] = "document"
+                row.setdefault("output_mode", "document")
             if row["state"] in {"running", "cloud_queued", "export_queued"}:
                 row["bars"] = progress_bars(row["progress"], options, row["state"])
             if heartbeat and row["state"] == "running":
@@ -387,6 +404,25 @@ class Workspace:
             if path.is_file():
                 return path
         raise FileNotFoundError("생성된 자막 파일을 찾을 수 없습니다")
+
+    def visual_asset(self, key, relative="visual.html"):
+        if key.startswith("existing-"):
+            root = self.exports().get(key)
+            if root is None or export_bundle_kind(root) != "visual":
+                raise FileNotFoundError("내보낸 시각화 문서를 찾을 수 없습니다")
+            return checked_file(root, relative)
+        row = self.queue.get(key)
+        options = json.loads(row["options"])
+        if options.get("output_mode") != "visual":
+            raise FileNotFoundError("시각화 문서 작업이 아닙니다")
+        if row["state"] in {"saved", "cleaning", "cleanup_failed"} and row["destination"]:
+            root = Path(row["destination"])
+            if root.is_dir():
+                return checked_file(root, relative)
+        visual_dir = self.queue.folder(key) / "run/visual"
+        if relative.startswith("images/"):
+            return checked_file(self.queue.folder(key) / "run/local", relative)
+        return checked_file(visual_dir, relative)
 
     def reader(self, key):
         if key.startswith("existing-"):
@@ -502,7 +538,8 @@ class Handler(BaseHTTPRequestHandler):
                         require_cli(options["synthesis_profile"])
                     return
                 if not options["prepare_only"]:
-                    check_markdown_export_runtime()
+                    if options.get("output_mode") != "visual":
+                        check_markdown_export_runtime()
                     require_cli(options["synthesis_profile"])
                     if options["ko_correction"]:
                         require_cli(DEFAULT_SYNTHESIS)
@@ -581,13 +618,22 @@ class Handler(BaseHTTPRequestHandler):
                             if local_errors:
                                 raise ValueError(" · ".join(local_errors))
                         if job["state"] == "prepared" or not options.get("prepare_only"):
-                            check_markdown_export_runtime()
+                            if options.get("output_mode") != "visual":
+                                check_markdown_export_runtime()
                             require_cli(options.get("synthesis_profile", DEFAULT_SYNTHESIS))
                             if options.get("ko_correction") and not plan_ready and not (queue.folder(key) / "srt.json").exists():
                                 require_cli(DEFAULT_SYNTHESIS)
                 self.send_json(queue.action(key, parts[2], self.read_json().get("name")), 202)
             elif method == "GET" and len(parts) == 3 and parts[2] == "subtitle":
                 self.send_file(ws.subtitle_file(key), artifact=True)
+            elif method == "GET" and len(parts) >= 3 and parts[2] == "visual":
+                rel = "/".join(parts[3:]) or "visual.html"
+                download_flag = query.get("download", ["0"])[0] == "1"
+                self.send_file(
+                    ws.visual_asset(key, rel),
+                    artifact=download_flag,
+                    visual=(rel == "visual.html" and not download_flag),
+                )
             elif method == "GET":
                 self.serve_reader(key, parts[2:], query)
             else:
@@ -636,16 +682,21 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def headers_for(self, status, kind, size, *, graph=False, download=None):
+    def headers_for(self, status, kind, size, *, graph=False, visual=False, download=None):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(size))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy",
-                         "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
-                         if graph else "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'")
+        csp = (
+            "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self' data:"
+            if visual else
+            "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+            if graph else
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'"
+        )
+        self.send_header("Content-Security-Policy", csp)
         if download:
             ascii_name = re.sub(r'[^A-Za-z0-9._ -]', "_", download).strip() or "download"
             encoded = quote(download, safe="")
@@ -655,13 +706,13 @@ class Handler(BaseHTTPRequestHandler):
             )
         self.end_headers()
 
-    def send_file(self, path, *, artifact=False):
+    def send_file(self, path, *, artifact=False, visual=False):
         graph = artifact and path.name == "graphs.html"
-        download = path.name if artifact and not graph and path.suffix != ".webp" else None
+        download = path.name if artifact and not graph and not visual and path.suffix != ".webp" else None
         with path.open("rb") as stream:
             size = path.stat().st_size
             self.headers_for(200, mimetypes.guess_type(path)[0] or "application/octet-stream",
-                             size, graph=graph, download=download)
+                             size, graph=graph, visual=visual, download=download)
             shutil.copyfileobj(stream, self.wfile)
 
 

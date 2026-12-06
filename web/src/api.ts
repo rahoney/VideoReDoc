@@ -20,7 +20,7 @@ export type Settings = {
   destination: string; destination_free: number | null; work_directory: string; work_free: number
   codex_available: boolean; synthesis_profile: string
   cli_checked?: boolean; cli_ready?: boolean; cli_providers?: CliProvider[]
-  synthesis_models: { id: string; label: string; backend?: string; available: boolean }[]
+  synthesis_models: { id: string; label: string; provider_label?: string; backend?: string; available: boolean }[]
   document_tags?: DocumentTagCatalog
 }
 export type CliTestResponse = {

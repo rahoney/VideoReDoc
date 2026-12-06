@@ -153,9 +153,20 @@ function App() {
               onChange={event => void changeModel(event.target.value)}>
               {!settings.data && <option value="">{t('loading')}</option>}
               {settings.data && !availableModels.length && <option value="">{t('noConnectedModels')}</option>}
-              {availableModels.map(model => <option key={model.id} value={model.id}>
-                {model.label}
-              </option>)}
+              {(() => {
+                const groups = new Map<string, typeof availableModels>()
+                for (const model of availableModels) {
+                  const key = model.provider_label ?? model.backend ?? ''
+                  const list = groups.get(key) ?? []
+                  list.push(model)
+                  groups.set(key, list)
+                }
+                return [...groups.entries()].map(([group, models]) =>
+                  group
+                    ? <optgroup key={group} label={group}>{models.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}</optgroup>
+                    : models.map(model => <option key={model.id} value={model.id}>{model.label}</option>)
+                )
+              })()}
             </select>
           </label>
           <label className="lang-picker" title={t('interfaceLanguage')}>

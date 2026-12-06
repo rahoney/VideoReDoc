@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, ChevronDown, Clock3, Download, FileText, Image as ImageIcon, List, MessageSquare, Quote, X } from 'lucide-react'
+import { BookOpen, ChevronDown, Clock3, Download, ExternalLink, FileText, Image as ImageIcon, LayoutTemplate, List, MessageSquare, Quote, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -40,8 +40,13 @@ export default function Documents({ id }: { id: string | null }) {
   const { t } = useLang()
   const list = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ id: string; name: string; state: string; output_mode?: string }[]>('/jobs'), refetchInterval: 3000 })
   const [expanded, setExpanded] = useState(true)
+  const [filter, setFilter] = useState<'all' | 'document' | 'visual'>('all')
   const [page, setPage] = useState(0)
-  const complete = (list.data ?? []).filter(job => job.output_mode !== 'subtitle' && ['saved', 'existing', 'cleaning', 'cleanup_failed'].includes(job.state))
+  const allComplete = (list.data ?? []).filter(job => job.output_mode !== 'subtitle' && ['saved', 'existing', 'cleaning', 'cleanup_failed'].includes(job.state))
+  const complete = filter === 'all'
+    ? allComplete
+    : allComplete.filter(job => (job.output_mode === 'visual' ? 'visual' : 'document') === filter)
+  const selectedJob = allComplete.find(job => job.id === id)
   const pageCount = Math.max(1, Math.ceil(complete.length / PAGE_SIZE))
   const visiblePage = Math.min(page, pageCount - 1)
   return <>
@@ -51,15 +56,27 @@ export default function Documents({ id }: { id: string | null }) {
           <div className="section-icon"><BookOpen size={20} /></div>
           <h2 id="library-title">{t('completedDocs')}</h2>
           <span className="count">{t('docsCount', { count: complete.length })}</span>
+          <div className="doc-filter" role="group" aria-label={t('outputModeLabel')}>
+            <button type="button" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setPage(0) }}>{t('filterAll')}</button>
+            <button type="button" aria-pressed={filter === 'document'} onClick={() => { setFilter('document'); setPage(0) }}>{t('tagModeDocument')}</button>
+            <button type="button" aria-pressed={filter === 'visual'} onClick={() => { setFilter('visual'); setPage(0) }}>{t('tagModeVisual')}</button>
+          </div>
           <button className="button outline ms-auto" aria-expanded={expanded} aria-controls="document-list"
             onClick={() => setExpanded(!expanded)}><ChevronDown size={16} />{expanded ? t('collapse') : t('expand')}</button>
         </div>
         <div id="document-list" hidden={!expanded}>
           {list.isError && <p className="alert error" role="alert">{String(list.error)}</p>}
           {complete.length ? <ul className="document-choices">
-            {complete.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE).map(job => <li key={job.id}>
-              <a href={'#document=' + job.id} aria-current={job.id === id ? 'page' : undefined}><FileText size={16} />{job.name}</a>
-            </li>)}
+            {complete.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE).map(job => {
+              const isVisual = job.output_mode === 'visual'
+              return <li key={job.id}>
+                <a href={'#document=' + job.id} aria-current={job.id === id ? 'page' : undefined}>
+                  {isVisual ? <LayoutTemplate size={16} /> : <FileText size={16} />}
+                  <span className={'mode-pill ' + (isVisual ? 'mode-visual' : 'mode-document')}>{isVisual ? t('tagModeVisual') : t('tagModeDocument')}</span>
+                  <span>{job.name}</span>
+                </a>
+              </li>
+            })}
           </ul> : <p className="empty">{list.isPending ? t('searchingDocs') : t('noCompletedDocs')}</p>}
           {pageCount > 1 && <nav className="document-pagination" aria-label={t('docListPages')}>
             <button type="button" className="button outline" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>{t('prev')}</button>
@@ -69,8 +86,25 @@ export default function Documents({ id }: { id: string | null }) {
         </div>
       </div>
     </section>
-    {id && <Reader key={id} id={id} />}
+    {id && (selectedJob?.output_mode === 'visual'
+      ? <VisualViewer key={id} id={id} name={selectedJob.name} />
+      : <Reader key={id} id={id} />)}
   </>
+}
+
+function VisualViewer({ id, name }: { id: string; name: string }) {
+  const { t } = useLang()
+  const src = '/api/jobs/' + id + '/visual/visual.html'
+  return <main className="page reader-page">
+    <div className="reader-top">
+      <div><a href="#" className="back-link">{t('jobQueue')}</a><h1>{name}</h1></div>
+      <div className="reader-actions">
+        <a className="button outline" href={src} target="_blank" rel="noreferrer"><ExternalLink size={17} /> {t('openInNewTab')}</a>
+        <a className="button outline" href={src + '?download=1'}><Download size={17} /> {t('downloadHtml')}</a>
+      </div>
+    </div>
+    <iframe className="visual-frame" title={name} src={src} />
+  </main>
 }
 
 function Reader({ id }: { id: string }) {

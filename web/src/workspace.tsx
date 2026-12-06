@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clapperboard, Download, FilePlus2, FileText, FolderOpen, HardDrive, Layers3, Play, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
+import { Clapperboard, Download, FilePlus2, FileText, FolderOpen, HardDrive, Layers3, LayoutTemplate, Play, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { api, clock, sizeLabel, upload, type DocumentTagCatalog, type DocumentTags, type PreflightResult, type Settings } from './api'
 import {
@@ -16,7 +16,7 @@ import {
 } from './i18n'
 import { Modal } from './ui'
 
-type OutputMode = 'document' | 'subtitle'
+type OutputMode = 'document' | 'subtitle' | 'visual'
 type Stage = { state: string; done: number | null; total: number | null; at: number; started: number }
 type Job = {
   id: string; name: string; state: string; started?: number; updated?: number; heartbeat?: number;
@@ -48,7 +48,9 @@ const initialOptions: Options = {
 }
 function loadMode(): OutputMode {
   try {
-    return localStorage.getItem(modeKey) === 'subtitle' ? 'subtitle' : 'document'
+    const saved = localStorage.getItem(modeKey)
+    if (saved === 'subtitle' || saved === 'visual') return saved
+    return 'document'
   } catch {
     return 'document'
   }
@@ -56,9 +58,11 @@ function loadMode(): OutputMode {
 function normalizeOptions(options: Partial<Options> | undefined, uiLang: Lang, fallbackMode: OutputMode = 'document'): Options {
   const mode: OutputMode = options?.output_mode === 'subtitle'
     ? 'subtitle'
-    : options?.output_mode === 'document'
-      ? 'document'
-      : fallbackMode
+    : options?.output_mode === 'visual'
+      ? 'visual'
+      : options?.output_mode === 'document'
+        ? 'document'
+        : fallbackMode
   const rawTopics = options?.document_tags?.topics ?? []
   const rawScreens = options?.document_tags?.screens ?? []
   const topics = rawTopics.includes('general') ? ['general'] : rawTopics.slice(0, MAX_TOPICS)
@@ -97,12 +101,12 @@ function toApiOptions(options: Options, synthesisProfile: string) {
   return { ...rest, synthesis_profile: synthesisProfile }
 }
 function isOptionsComplete(options: Options): boolean {
-  if (options.output_mode === 'subtitle') return true
+  if (options.output_mode === 'subtitle' || options.output_mode === 'visual') return true
   const tags = options.document_tags
   return Boolean(tags.format) && tags.topics.length > 0 && tags.screens.length > 0
 }
 function optionsMayNeedCli(options: Options): boolean {
-  if (options.output_mode === 'document') return true
+  if (options.output_mode === 'document' || options.output_mode === 'visual') return true
   if (options.output_language === 'original') return false
   if (options.language !== 'auto' && options.language === options.output_language) return false
   return true
@@ -149,10 +153,10 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
     if (drafts.length > 0) {
       saveDrafts(drafts.map(row => {
         const current = normalizeOptions(row.options, lang, intakeMode)
-        const nextOutputLang = next === 'document' && current.output_language === 'original'
+        const nextOutputLang = next !== 'subtitle' && current.output_language === 'original'
           ? lang
           : current.output_language
-        const nextManual = next === 'document' && current.output_language === 'original'
+        const nextManual = next !== 'subtitle' && current.output_language === 'original'
           ? false
           : current.output_language_manual
         return {
@@ -342,6 +346,10 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
   const incompleteDrafts = drafts.filter((_, idx) => !isOptionsComplete(normalizedDrafts[idx]))
   const anyNeedsCli = normalizedDrafts.some(optionsMayNeedCli)
   const canStartAny = !anyNeedsCli || Boolean(model?.available)
+  const modeTagLabel = (mode: OutputMode | undefined) =>
+    mode === 'subtitle' ? t('tagModeSubtitle') : mode === 'visual' ? t('tagModeVisual') : t('tagModeDocument')
+  const heroTitle = intakeMode === 'subtitle' ? t('heroSubtitleTitle') : intakeMode === 'visual' ? t('heroVisualTitle') : t('heroTitle')
+  const heroSubtitle = intakeMode === 'subtitle' ? t('heroSubtitleSubtitle') : intakeMode === 'visual' ? t('heroVisualSubtitle') : t('heroSubtitle')
   return <main className="page space-y-8">
     <div className="workspace-hero">
       <div className="workspace-mode-bar" role="group" aria-label={t('outputModeLabel')}>
@@ -353,11 +361,15 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           onClick={() => setIntakeMode('subtitle')}>
           <Subtitles size={16} /><span>{t('modeSubtitle')}</span>
         </button>
+        <button type="button" disabled={busy} aria-pressed={intakeMode === 'visual'}
+          onClick={() => setIntakeMode('visual')}>
+          <LayoutTemplate size={16} /><span>{t('modeVisual')}</span>
+        </button>
       </div>
       <div className="intro">
         <div>
-          <h1>{intakeMode === 'subtitle' ? t('heroSubtitleTitle') : t('heroTitle')}</h1>
-          <p>{intakeMode === 'subtitle' ? t('heroSubtitleSubtitle') : t('heroSubtitle')}</p>
+          <h1>{heroTitle}</h1>
+          <p>{heroSubtitle}</p>
         </div>
         {settings && <div className="disk-summary">
           <DiskSpace label={t('workDisk')} path={settings.work_directory} free={settings.work_free} />
@@ -368,9 +380,9 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
 
     <section className="panel intake" aria-labelledby="intake-title">
       <div className="panel-title">
-        <div className="section-icon">{intakeMode === 'subtitle' ? <Subtitles size={21} /> : <FilePlus2 size={21} />}</div>
+        <div className="section-icon">{intakeMode === 'subtitle' ? <Subtitles size={21} /> : intakeMode === 'visual' ? <LayoutTemplate size={21} /> : <FilePlus2 size={21} />}</div>
         <h2 id="intake-title">{t('newJob')}</h2>
-        <span className="count">{intakeMode === 'subtitle' ? t('modeSubtitle') : t('modeDocument')}</span>
+        <span className="count">{intakeMode === 'subtitle' ? t('modeSubtitle') : intakeMode === 'visual' ? t('modeVisual') : t('modeDocument')}</span>
       </div>
       <div className={'dropzone' + (drag ? ' is-dragging' : '')}
         onDragOver={event => { event.preventDefault(); if (!busy) setDrag(true) }}
@@ -390,11 +402,12 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
         const rowOptions = normalizedDrafts[idx]
         const complete = isOptionsComplete(rowOptions)
         const isSubtitle = rowOptions.output_mode === 'subtitle'
+        const isVisual = rowOptions.output_mode === 'visual'
         return <li key={row.id}>
-        {isSubtitle ? <Subtitles size={20} className="muted-icon" /> : <Clapperboard size={20} className="muted-icon" />}
+        {isSubtitle ? <Subtitles size={20} className="muted-icon" /> : isVisual ? <LayoutTemplate size={20} className="muted-icon" /> : <Clapperboard size={20} className="muted-icon" />}
         <div className="min-w-0 flex-1">
-          <strong className="file-name">{row.name}</strong>
-          <p>{row.video && sizeLabel(row.video.size)}{row.srtName ? ' · ' + row.srtName : ' · ' + t('autoStt')} · {isSubtitle ? `${t('subtitleBadge')} (${formatLanguageName(rowOptions.output_language, lang)})` : formatLanguageName(rowOptions.output_language, lang)}{!complete && <span className="error"> · {t('optionsRequiredBadge')}</span>}</p>
+          <strong className="file-name"><span className={'mode-pill mode-' + rowOptions.output_mode}>{modeTagLabel(rowOptions.output_mode)}</span> {row.name}</strong>
+          <p>{row.video && sizeLabel(row.video.size)}{row.srtName ? ' · ' + row.srtName : ' · ' + t('autoStt')} · {formatLanguageName(rowOptions.output_language, lang)}{!complete && <span className="error"> · {t('optionsRequiredBadge')}</span>}</p>
           {row.error && <p role="alert" className="error">{row.error}</p>}
           {copy?.id === row.id && <div className="copy-progress"><progress value={copy.done} max={copy.total} /> {sizeLabel(copy.done)} / {sizeLabel(copy.total)}</div>}
         </div>
@@ -432,6 +445,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           {t('clearCompleted', { count: finishedRemovable.length })}
         </button>}
       </div>
+      <p className="cleanup-note">{t('queueNote')}</p>
       {queue.error && <p className="alert error" role="alert">
         {t('disconnected')}
         {queue.dataUpdatedAt
@@ -441,8 +455,10 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
       {error && <p className="alert error whitespace-pre-wrap" role="alert">{error}</p>}
       {jobs.length ? <div className="table-scroll"><table className="jobs-table">
         <thead><tr><th>{t('colVideoOutput')}</th><th>{t('colStatus')}</th><th>{t('colActions')}</th></tr></thead>
-        <tbody>{jobs.map(job => <tr key={job.id}>
-          <td><div className="job-name">{job.output_mode === 'subtitle' ? <Subtitles size={19} /> : <FileText size={19} />}<div><strong>{job.name} {job.output_mode === 'subtitle' && <span className="srt-pill">{t('subtitleBadge')}</span>}</strong>{job.output_mode === 'subtitle'
+        <tbody>{jobs.map(job => {
+          const jMode: OutputMode = job.output_mode === 'subtitle' ? 'subtitle' : job.output_mode === 'visual' ? 'visual' : 'document'
+          return <tr key={job.id}>
+          <td><div className="job-name">{jMode === 'subtitle' ? <Subtitles size={19} /> : jMode === 'visual' ? <LayoutTemplate size={19} /> : <FileText size={19} />}<div><strong><span className={'mode-pill mode-' + jMode}>{modeTagLabel(jMode)}</span> {job.name}</strong>{jMode === 'subtitle'
             ? <small>{job.output_language ? formatLanguageName(job.output_language, lang) : ''}{job.output_language !== 'original' && job.synthesis_label ? ` · ${job.synthesis_label}` : ''}</small>
             : job.synthesis_label && <small>{job.synthesis_label}{job.output_language && ` · ${formatLanguageName(job.output_language, lang)}`}</small>}{job.destination && <small title={windowsPath(job.destination)}>{windowsPath(job.destination)}</small>}</div></div></td>
           <td><span className={'badge ' + job.state}>{translateJobState(job.state, lang)}</span>
@@ -468,7 +484,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
             {['export_failed', 'document'].includes(job.state) && <button className="button outline" disabled={busy} onClick={() => { setExportName(''); setAction({ job, type: 'export' }) }}>{t('retryExport')}</button>}
             {canDelete(job) && <button className="button ghost danger" disabled={busy} onClick={() => setDeleteTargets([job])}>{t('remove')}</button>}
           </div></td>
-        </tr>)}</tbody>
+        </tr>})}</tbody>
       </table></div> : <div className="empty">{queue.isPending ? t('loadingJobs') : t('noJobs')}</div>}
       <footer className="path-strip"><FolderOpen size={16} /><span>{t('exportDirectory')}</span>
         <button className="path-copy" title={t('copyPath')} onClick={() => void navigator.clipboard.writeText(path)}>{path}</button>
@@ -489,13 +505,15 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
         <thead><tr><th><input aria-label={t('selectAllCleanable')} type="checkbox" disabled={busy}
           checked={picked.length === eligible.length} onChange={e => setSelected(e.target.checked ? eligible.map(job => job.id) : [])} /></th>
           <th>{t('colVideoWorkFolder')}</th><th>{t('colDiskUsage')}</th></tr></thead>
-        <tbody>{eligible.map(job => <tr key={job.id}>
+        <tbody>{eligible.map(job => {
+          const jMode: OutputMode = job.output_mode === 'subtitle' ? 'subtitle' : job.output_mode === 'visual' ? 'visual' : 'document'
+          return <tr key={job.id}>
           <td><input aria-label={t('selectTempFor', { name: job.name })} type="checkbox" disabled={busy} checked={selected.includes(job.id)}
             onChange={e => setSelected(e.target.checked ? [...selected, job.id] : selected.filter(id => id !== job.id))} /></td>
-          <td><strong>{job.name}</strong><small>{windowsPath(job.work_directory)}</small>
+          <td><strong><span className={'mode-pill mode-' + jMode}>{modeTagLabel(jMode)}</span> {job.name}</strong><small>{windowsPath(job.work_directory)}</small>
             {job.state === 'cleanup_failed' && <small className="error">{job.error}</small>}</td>
           <td>{job.bytes == null ? t('unknown') : sizeLabel(job.bytes)}</td>
-        </tr>)}</tbody>
+        </tr>})}</tbody>
       </table></div> : <div className="empty cleanup-empty">{queue.isPending ? t('scanningFolders') : t('noTempFolders')}</div>}
     </section>
 
@@ -513,6 +531,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
       <p>{t('modalRunDesc', { count: drafts.length })}</p>
       {(() => {
         const allSubtitle = normalizedDrafts.every(o => o.output_mode === 'subtitle')
+        const allVisual = normalizedDrafts.every(o => o.output_mode === 'visual')
         const outputLabels = [...new Set(normalizedDrafts.map(o => formatLanguageName(o.output_language, lang)))].join(', ')
         if (allSubtitle && !anyNeedsCli) {
           return <p>{t('modalRunSubtitleLocal', { count: drafts.length })}</p>
@@ -520,6 +539,11 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
         if (allSubtitle) {
           return <p>
             {t('modalRunSubtitleTranslatePrefix', { count: drafts.length })}<strong>{model?.label}</strong>{t('modalRunSubtitleTranslateMid')}<strong>{outputLabels}</strong>{t('modalRunSubtitleTranslateSuffix')}
+          </p>
+        }
+        if (allVisual) {
+          return <p>
+            {t('modalRunVisualPrefix', { count: drafts.length })}<strong>{model?.label}</strong>{t('modalRunVisualMid')}<strong>{outputLabels}</strong>{t('modalRunVisualSuffix')}
           </p>
         }
         return <p>

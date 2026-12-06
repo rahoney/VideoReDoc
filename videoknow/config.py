@@ -45,7 +45,7 @@ OUTPUT_LANGUAGES = (
     "ar",
 )
 DEFAULT_OUTPUT_LANGUAGE = "ko"
-OUTPUT_MODES = ("document", "subtitle")
+OUTPUT_MODES = ("document", "subtitle", "visual")
 DEFAULT_OUTPUT_MODE = "document"
 SUBTITLE_LANGUAGES = ("original", *OUTPUT_LANGUAGES)
 SPEECH_LANGUAGES = ("auto", "en", "ko", "ja", "zh", "es", "fr", "de", "pt", "id", "tr", "ar")
@@ -72,7 +72,25 @@ SYNTHESIS_MODELS = {
     "claude-sonnet-low": ("Claude · Sonnet 5.5 · Low", "claude", "claude-sonnet-5-5", "low"),
     "claude-opus": ("Claude · Opus 5.5 · Medium", "claude", "claude-opus-5-5", "medium"),
 }
-# Upgrade the workspace preference while preserving the profile IDs of existing jobs.
+SYNTHESIS_PROVIDER_LABELS = {
+    "codex": "Codex",
+    "agy": "Antigravity",
+    "claude": "Claude",
+}
+
+
+def short_model_label(profile: str) -> str:
+    """Return compact model-only display name without provider prefix or effort suffix."""
+    label, _, _, _ = synthesis_model(profile)
+    parts = [part.strip() for part in label.split("·") if part.strip()]
+    if len(parts) >= 2:
+        return parts[1]
+    return label
+
+
+def synthesis_provider_label(profile: str) -> str:
+    _, backend, _, _ = synthesis_model(profile)
+    return SYNTHESIS_PROVIDER_LABELS.get(backend, backend)
 SYNTHESIS_PROFILE_UPDATES = {
     "codex-terra": "codex-terra-medium",
     "gemini-hydrogen": "gemini-hydrogen-medium",
