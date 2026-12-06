@@ -9,6 +9,7 @@ import subprocess
 import tomllib
 from typing import Any
 
+from .custom_ai import custom_providers
 from .storage import atomic_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,10 +62,10 @@ def output_language_names(code: str) -> tuple[str, str, str]:
 SYNTHESIS_MODELS = {
     "codex": ("Codex · GPT-6.2 Sol · Low", "codex", DOCUMENT_MODEL, "low"),
     "codex-terra-medium": ("Codex · GPT-6.1 Terra · Medium", "codex", "gpt-6.1-terra", "medium"),
-    "gemini-hydrogen-medium": ("Antigravity · Gemini 4 Hydrogen · Medium", "agy", "gemini-4-hydrogen-medium", "medium"),
     "gemini-neon-low": ("Antigravity · Gemini 4 Neon · Low", "agy", "gemini-4-neon-low", "low"),
-    "claude-sonnet": ("Claude · Sonnet 5.5 · Medium", "claude", "claude-sonnet-5-5", "medium"),
+    "gemini-hydrogen-medium": ("Antigravity · Gemini 4 Hydrogen · Medium", "agy", "gemini-4-hydrogen-medium", "medium"),
     "claude-opus-low": ("Claude · Opus 5.5 · Low", "claude", "claude-opus-5-5", "low"),
+    "claude-sonnet": ("Claude · Sonnet 5.5 · Medium", "claude", "claude-sonnet-5-5", "medium"),
     "codex-terra": ("Codex · GPT-6.1 Terra · Low", "codex", "gpt-6.1-terra", "low"),
     "gemini-hydrogen": ("Antigravity · Gemini 4 Hydrogen · Low", "agy", "gemini-4-hydrogen-low", "low"),
     "gemini-argon-low": ("Antigravity · Gemini 4 Argon · Low", "agy", "gemini-4-argon-low", "low"),
@@ -79,9 +80,63 @@ SYNTHESIS_PROVIDER_LABELS = {
 }
 
 
+CHAT_EXTRA_MODELS = {
+    "codex-luna": ("Codex · GPT-6 Luna · Low", "codex", "gpt-6-luna", "low"),
+    "gemini-carbon": ("Antigravity · Gemini 4 Carbon · Low", "agy", "gemini-4-carbon-low", "low"),
+    "claude-haiku": ("Claude · Haiku 5.5 · Low", "claude", "claude-haiku-5-5", "low"),
+}
+_CHAT_BUILTIN_ORDER = (
+    "codex",
+    "codex-terra-medium",
+    "codex-luna",
+    "gemini-carbon",
+    "gemini-neon-low",
+    "gemini-hydrogen-medium",
+    "claude-opus-low",
+    "claude-sonnet",
+    "claude-haiku",
+)
+
+
+def all_synthesis_models() -> dict[str, tuple[str, str, str, str]]:
+    """Return built-in CLI profiles plus up to 3 active .env custom API profiles."""
+    models = dict(SYNTHESIS_MODELS)
+    for profile_id, provider in custom_providers().items():
+        models[profile_id] = (
+            f"Custom API · {provider.name} · {(provider.effort or 'default').title()}",
+            provider.backend,
+            provider.model,
+            provider.effort or "low",
+        )
+    return models
+
+
+def all_chat_models() -> dict[str, tuple[str, str, str, str]]:
+    """Return all AI Chat models ordered top-to-fast per provider plus custom .env APIs."""
+    pool = {**SYNTHESIS_MODELS, **CHAT_EXTRA_MODELS}
+    ordered: dict[str, tuple[str, str, str, str]] = {}
+    for key in _CHAT_BUILTIN_ORDER:
+        ordered[key] = pool[key]
+    for profile_id, provider in custom_providers().items():
+        ordered[profile_id] = (
+            f"Custom API · {provider.name} · {(provider.effort or 'default').title()}",
+            provider.backend,
+            provider.model,
+            provider.effort or "low",
+        )
+    return ordered
+
+
+def chat_model(profile: str) -> tuple[str, str, str, str]:
+    models = all_chat_models()
+    if profile in models:
+        return models[profile]
+    return synthesis_model(profile)
+
+
 def short_model_label(profile: str) -> str:
     """Return compact model-only display name without provider prefix or effort suffix."""
-    label, _, _, _ = synthesis_model(profile)
+    label, _, _, _ = chat_model(profile)
     parts = [part.strip() for part in label.split("·") if part.strip()]
     if len(parts) >= 2:
         return parts[1]
@@ -89,7 +144,9 @@ def short_model_label(profile: str) -> str:
 
 
 def synthesis_provider_label(profile: str) -> str:
-    _, backend, _, _ = synthesis_model(profile)
+    _, backend, _, _ = chat_model(profile)
+    if backend.startswith("custom:"):
+        return "Custom API"
     return SYNTHESIS_PROVIDER_LABELS.get(backend, backend)
 SYNTHESIS_PROFILE_UPDATES = {
     "codex-terra": "codex-terra-medium",
@@ -127,7 +184,7 @@ DOCUMENT_TAGS = {
     ),
     "formats": (
         ("general", "일반"),
-        ("lecture", "강의"),
+        ("lecture", "강의 · 브리핑"),
         ("hands_on", "실습"),
         ("interview", "인터뷰"),
     ),
@@ -305,8 +362,9 @@ def document_tag_prompt_hint(tags, *, output_language=DEFAULT_OUTPUT_LANGUAGE):
 
 
 def synthesis_model(profile):
+    models = all_synthesis_models()
     try:
-        return SYNTHESIS_MODELS[profile]
+        return models[profile]
     except (KeyError, TypeError) as exc:
         raise ValueError("지원하지 않는 최종 정리 모델입니다") from exc
 

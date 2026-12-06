@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertCircle, AudioLines, BookOpen, CheckCircle2, Globe, Layers3, Loader2, Plug } from 'lucide-react'
+import { AlertCircle, AudioLines, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Trash2 } from 'lucide-react'
 import { Workspace } from './workspace'
-import { api, type CliProvider, type CliTestResponse, type Settings } from './api'
+import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings } from './api'
 import { type Lang, LangProvider, UI_LANGUAGES, translateCliError, useLang } from './i18n'
 import { Modal } from './ui'
 import './style.css'
@@ -11,16 +11,120 @@ import './style.css'
 const Documents = lazy(() => import('./reader'))
 const client = new QueryClient()
 
-function CliSetupModal({ required, providers, testing, testError, onTest, onConfirm }: {
+type CustomMode = 'openai' | 'anthropic' | 'gemini' | 'local'
+
+const DEFAULT_URLS: Record<CustomMode, string> = {
+  openai: 'https://api.deepseek.com/v1',
+  anthropic: 'https://api.anthropic.com',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
+  local: 'http://localhost:11434/v1',
+}
+
+function CliSetupModal({ required, providers, customConfigs, testing, testError, onTest, onSaveCustom, onDeleteCustom, onConfirm }: {
   required: boolean
   providers: CliProvider[]
+  customConfigs: CustomProviderConfig[]
   testing: string | null
   testError: string
   onTest: (backend: CliProvider['backend']) => void
+  onSaveCustom: (payload: {
+    slot: number; name: string; base_url: string; model: string; api_key: string
+    api_format: 'openai' | 'anthropic' | 'gemini'; is_local: boolean; keep_existing_key: boolean
+  }) => Promise<CliProvider>
+  onDeleteCustom: (slot: number) => Promise<void>
   onConfirm: () => void
 }) {
   const { lang, t } = useLang()
   const hasConnected = providers.some(p => p.ok)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [slot, setSlot] = useState<number>(1)
+  const [mode, setMode] = useState<CustomMode>('openai')
+  const [name, setName] = useState('')
+  const [baseUrl, setBaseUrl] = useState('')
+  const [model, setModel] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [savingCustom, setSavingCustom] = useState(false)
+  const [customMsg, setCustomMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+
+  const currentSlotConfig = customConfigs.find(c => c.slot === slot) ?? null
+
+  function loadSlot(nextSlot: number) {
+    setSlot(nextSlot)
+    setCustomMsg(null)
+    const existing = customConfigs.find(c => c.slot === nextSlot)
+    if (existing) {
+      setMode(existing.is_local ? 'local' : existing.api_format)
+      setName(existing.name)
+      setBaseUrl(existing.base_url)
+      setModel(existing.model)
+      setApiKey('')
+    } else {
+      setMode('openai')
+      setName('')
+      setBaseUrl('')
+      setModel('')
+      setApiKey('')
+    }
+  }
+
+  function changeMode(nextMode: CustomMode) {
+    const prevDefault = DEFAULT_URLS[mode]
+    setMode(nextMode)
+    if (!baseUrl.trim() || baseUrl.trim() === prevDefault || Object.values(DEFAULT_URLS).includes(baseUrl.trim())) {
+      setBaseUrl(DEFAULT_URLS[nextMode])
+    }
+    if (nextMode === 'local') {
+      setApiKey('')
+    }
+  }
+
+  async function handleSaveCustom() {
+    setSavingCustom(true)
+    setCustomMsg(null)
+    try {
+      const isLocal = mode === 'local'
+      const res = await onSaveCustom({
+        slot,
+        name: name.trim(),
+        base_url: baseUrl.trim(),
+        model: model.trim(),
+        api_key: isLocal ? '' : apiKey.trim(),
+        api_format: isLocal ? 'openai' : mode,
+        is_local: isLocal,
+        keep_existing_key: !isLocal && !apiKey.trim() && !!currentSlotConfig?.has_api_key,
+      })
+      setApiKey('')
+      if (res.ok) {
+        setCustomMsg({ kind: 'ok', text: t('customAiSavedOk') })
+      } else {
+        setCustomMsg({ kind: 'err', text: t('customAiSavedWarn', { error: res.error ? translateCliError(res.error, lang) : '' }) })
+      }
+    } catch (err) {
+      setCustomMsg({ kind: 'err', text: String(err) })
+    } finally {
+      setSavingCustom(false)
+    }
+  }
+
+  async function handleDeleteCustom() {
+    setSavingCustom(true)
+    setCustomMsg(null)
+    try {
+      await onDeleteCustom(slot)
+      setName('')
+      setBaseUrl('')
+      setModel('')
+      setApiKey('')
+      setCustomMsg({ kind: 'ok', text: t('customAiDeleted') })
+    } catch (err) {
+      setCustomMsg({ kind: 'err', text: String(err) })
+    } finally {
+      setSavingCustom(false)
+    }
+  }
+
+  const busyAny = testing !== null || savingCustom
+
   return <Modal
     title={required ? t('cliModalTitleRequired') : t('cliModalTitleOptional')}
     closable={!required}
@@ -29,7 +133,6 @@ function CliSetupModal({ required, providers, testing, testError, onTest, onConf
     <div className="cli-provider-list">
       {providers.map(provider => {
         const busy = testing === provider.backend
-        const disabled = testing !== null
         const statusText = busy
           ? t('cliChecking')
           : provider.ok
@@ -41,7 +144,7 @@ function CliSetupModal({ required, providers, testing, testError, onTest, onConf
               : t('cliClickToCheck')
         return <button key={provider.backend} type="button"
           className={'cli-provider-card' + (provider.ok ? ' is-ok' : provider.status === 'error' || provider.status === 'not_installed' ? ' is-error' : '')}
-          disabled={disabled}
+          disabled={busyAny}
           onClick={() => onTest(provider.backend)}>
           <div className="cli-provider-main">
             <strong>{provider.label} <span>({provider.backend})</span></strong>
@@ -56,9 +159,104 @@ function CliSetupModal({ required, providers, testing, testError, onTest, onConf
       })}
     </div>
     {testError && <p className="error" role="alert">{testError}</p>}
+
+    <div className="custom-ai-section">
+      <button type="button" className="custom-ai-toggle" aria-expanded={editorOpen}
+        onClick={() => {
+          const next = !editorOpen
+          setEditorOpen(next)
+          if (next) loadSlot(slot)
+        }}>
+        <Plus size={15} />
+        <span>{t('customAiSectionTitle')}</span>
+        <ChevronDown size={15} className={'ms-auto' + (editorOpen ? ' rot180' : '')} />
+      </button>
+
+      {editorOpen && <div className="custom-ai-form">
+        <div className="custom-slot-tabs" role="tablist">
+          {[1, 2, 3].map(n => {
+            const cfg = customConfigs.find(c => c.slot === n)
+            return <button key={n} type="button" role="tab" aria-selected={slot === n}
+              className={'custom-slot-tab' + (slot === n ? ' active' : '') + (cfg ? ' has-cfg' : '')}
+              disabled={busyAny}
+              onClick={() => loadSlot(n)}>
+              {t('customAiSlot', { n })}{cfg ? ` · ${cfg.name}` : ''}
+            </button>
+          })}
+        </div>
+
+        <label className="custom-field">
+          <span>{t('customAiTypeLabel')}</span>
+          <select value={mode} disabled={busyAny} onChange={e => changeMode(e.target.value as CustomMode)}>
+            <option value="openai">{t('customAiTypeOpenAI')}</option>
+            <option value="anthropic">{t('customAiTypeAnthropic')}</option>
+            <option value="gemini">{t('customAiTypeGemini')}</option>
+            <option value="local">{t('customAiTypeLocal')}</option>
+          </select>
+        </label>
+
+        {mode === 'local' && <div className="custom-local-notice">
+          <Info size={15} />
+          <span>{t('customAiLocalNotice')}</span>
+        </div>}
+
+        <div className="custom-field-grid">
+          <label className="custom-field">
+            <span>{t('customAiNameLabel')}</span>
+            <input type="text" value={name} disabled={busyAny}
+              placeholder={mode === 'local' ? 'Qwen3 8B (Local)' : 'DeepSeek V3'}
+              onChange={e => setName(e.target.value)} />
+            <small className="custom-field-hint">{t('customAiNameHint')}</small>
+          </label>
+          <label className="custom-field">
+            <span>{t('customAiModelLabel')}</span>
+            <input type="text" value={model} disabled={busyAny}
+              placeholder={mode === 'local' ? 'qwen3:8b' : mode === 'anthropic' ? 'claude-sonnet-4-5' : mode === 'gemini' ? 'gemini-2.5-pro' : 'deepseek-chat'}
+              onChange={e => setModel(e.target.value)} />
+            <small className="custom-field-hint">{t('customAiModelHint')}</small>
+          </label>
+        </div>
+
+        <label className="custom-field">
+          <span>{t('customAiUrlLabel')}</span>
+          <input type="url" value={baseUrl} disabled={busyAny}
+            placeholder={DEFAULT_URLS[mode]}
+            onChange={e => setBaseUrl(e.target.value)} />
+        </label>
+
+        <label className="custom-field">
+          <span>{t('customAiKeyLabel')}</span>
+          <input type="password" value={apiKey}
+            disabled={busyAny || mode === 'local'}
+            placeholder={mode === 'local'
+              ? t('customAiKeyDisabledLocal')
+              : currentSlotConfig?.has_api_key
+                ? t('customAiKeyKeepHint', { masked: currentSlotConfig.api_key_masked })
+                : 'sk-...'}
+            onChange={e => setApiKey(e.target.value)} />
+        </label>
+
+        <small className="custom-env-auto-note">{t('customAiEnvAutoNote')}</small>
+        {customMsg && <p className={customMsg.kind === 'err' ? 'error' : 'custom-ok-msg'} role="status">{customMsg.text}</p>}
+
+        <div className="custom-ai-actions">
+          {currentSlotConfig && <button type="button" className="button outline danger"
+            disabled={busyAny} onClick={() => void handleDeleteCustom()}>
+            <Trash2 size={14} /> {t('remove')}
+          </button>}
+          <button type="button" className="button primary ms-auto"
+            disabled={busyAny || !baseUrl.trim() || !model.trim()}
+            onClick={() => void handleSaveCustom()}>
+            {savingCustom && <Loader2 size={14} className="spin" />}
+            {t('customAiSaveAndTest')}
+          </button>
+        </div>
+      </div>}
+    </div>
+
     <div className="dialog-actions">
       <button type="button" className="button primary"
-        disabled={testing !== null || (required && !hasConnected)}
+        disabled={busyAny || (required && !hasConnected)}
         onClick={onConfirm}>
         {t('confirm')}
       </button>
@@ -127,7 +325,24 @@ function App() {
     }
   }
 
+  async function saveCustomAi(payload: {
+    slot: number; name: string; base_url: string; model: string; api_key: string
+    api_format: 'openai' | 'anthropic' | 'gemini'; is_local: boolean; keep_existing_key: boolean
+  }) {
+    await client.cancelQueries({ queryKey: ['settings'] })
+    const response = await api<CliTestResponse>('/custom-ai/save', payload)
+    client.setQueryData(['settings'], response.settings)
+    return response.result
+  }
+
+  async function deleteCustomAi(slot: number) {
+    await client.cancelQueries({ queryKey: ['settings'] })
+    const response = await api<{ settings: Settings }>('/custom-ai/delete', { slot })
+    client.setQueryData(['settings'], response.settings)
+  }
+
   const providers = settings.data?.cli_providers ?? []
+  const customConfigs = settings.data?.custom_providers ?? []
   const availableModels = settings.data?.synthesis_models.filter(model => model.available) ?? []
   const connectedCount = providers.filter(p => p.ok).length
 
@@ -180,14 +395,17 @@ function App() {
       </div>
       {modelError && <p className="model-error" role="alert">{modelError}</p>}
     </header>
-    {reading ? <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}><Documents id={job} /></Suspense> :
+    {reading ? <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}><Documents id={job} settings={settings.data} /></Suspense> :
       <Workspace settings={settings.data} changingModel={savingModel} />}
     {cliModal && settings.data && <CliSetupModal
       required={cliModal === 'required'}
       providers={providers}
+      customConfigs={customConfigs}
       testing={testingCli}
       testError={cliTestError}
       onTest={backend => void testCli(backend)}
+      onSaveCustom={saveCustomAi}
+      onDeleteCustom={deleteCustomAi}
       onConfirm={() => setCliModal(null)}
     />}
   </>

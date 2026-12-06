@@ -17,12 +17,17 @@ import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ..config import (
-    DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_MODELS, SYNTHESIS_PROFILE_UPDATES,
-    document_tag_catalog, export_directory, short_model_label, synthesis_model,
-    synthesis_provider_label,
+    DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_PROFILE_UPDATES, all_chat_models,
+    all_synthesis_models, document_tag_catalog, export_directory, short_model_label,
+    synthesis_model, synthesis_provider_label,
+)
+from ..custom_ai import (
+    custom_provider_by_backend, custom_providers, delete_custom_provider,
+    list_custom_provider_configs, save_custom_provider,
 )
 from ..delivery import MarkdownExportUnavailable, _document_files, check_markdown_export_runtime, manifest_role_files
 from ..document_notes import reader_note
+from ..library_search import ChatStore, LibraryIndex, sanitize_artifact_name, stream_library_chat
 from ..media import executable
 from ..plan_o.local import ocr_files, runtime_files
 from ..plan_o.synthesis import CLI_HEALTH_PROBES, ping_cli
@@ -106,6 +111,10 @@ def is_export_bundle(path):
 
 def require_cli(profile):
     label, backend, _, _ = synthesis_model(profile)
+    if backend.startswith("custom:"):
+        if custom_provider_by_backend(backend) is None:
+            raise ValueError(f".env에서 커스텀 API 모델({backend}) 설정을 찾을 수 없습니다.")
+        return
     if not shutil.which(backend):
         raise ValueError(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다. "
                          "설치를 확인한 뒤 Start VideoReDoc.cmd로 서버를 다시 열어 주세요.")
@@ -157,6 +166,31 @@ class Workspace:
         self._cli_lock = Lock()
         self._cli_checked = False
         self._cli_status: dict[str, dict] = {}
+        self.search_index = LibraryIndex(queue.root / "search.sqlite")
+        self.chat_store = ChatStore(queue.root / "chats.sqlite")
+
+    def _dest_to_job_id(self):
+        return {
+            job["destination"]: job["id"]
+            for job in self.queue.all()
+            if job.get("destination")
+        }
+
+    def library_search(self, query, *, doc_ids=None, limit=12):
+        res = self.search_index.search(
+            query,
+            export_roots=self.queue.export_roots(),
+            dest_to_job_id=self._dest_to_job_id(),
+            doc_ids=doc_ids,
+            limit=limit,
+        )
+        return {
+            "documents": res["documents"],
+            "hits": [
+                {k: v for k, v in h.items() if k != "body"}
+                for h in res["hits"]
+            ],
+        }
 
     def _sync_active_profile(self):
         """Switch stored synthesis profile to a verified provider when the current one is unavailable."""
@@ -170,14 +204,15 @@ class Workspace:
         _, current_backend, _, _ = synthesis_model(current)
         if current_backend in ok_backends:
             return
-        for key, (_, backend, _, _) in SYNTHESIS_MODELS.items():
+        for key, (_, backend, _, _) in all_synthesis_models().items():
             if key not in SYNTHESIS_PROFILE_UPDATES and backend in ok_backends:
                 self.queue.set_synthesis_profile(key)
                 return
 
     def check_all_clis(self, *, probe=ping_cli):
-        backends = tuple(CLI_HEALTH_PROBES)
-        with ThreadPoolExecutor(max_workers=len(backends)) as pool:
+        customs = custom_providers()
+        backends = (*CLI_HEALTH_PROBES, *(p.backend for p in customs.values()))
+        with ThreadPoolExecutor(max_workers=max(1, len(backends))) as pool:
             results = dict(zip(backends, pool.map(probe, backends)))
         with self._cli_lock:
             self._cli_status.update(results)
@@ -186,14 +221,47 @@ class Workspace:
         return results
 
     def check_cli(self, backend, *, probe=ping_cli):
-        if backend not in CLI_HEALTH_PROBES:
-            raise ValueError("지원하지 않는 AI CLI입니다")
+        if backend not in CLI_HEALTH_PROBES and custom_provider_by_backend(backend) is None:
+            raise ValueError("지원하지 않는 AI CLI 또는 커스텀 API입니다")
         result = probe(backend)
         with self._cli_lock:
             self._cli_status[backend] = result
             self._cli_checked = True
         self._sync_active_profile()
         return {"result": result, "settings": self.settings()}
+
+    def save_custom_ai(self, body, *, probe=ping_cli):
+        if not isinstance(body, dict):
+            raise ValueError("잘못된 요청 형식입니다")
+        slot = int(body.get("slot", 1))
+        provider = save_custom_provider(
+            slot,
+            name=str(body.get("name") or ""),
+            base_url=str(body.get("base_url") or ""),
+            model=str(body.get("model") or ""),
+            api_key=str(body.get("api_key") or ""),
+            api_format=str(body.get("api_format") or "openai"),
+            effort=str(body.get("effort") or ""),
+            is_local=bool(body.get("is_local", False)),
+            keep_existing_key=bool(body.get("keep_existing_key", False)),
+        )
+        result = probe(provider.backend)
+        with self._cli_lock:
+            self._cli_status[provider.backend] = result
+            self._cli_checked = True
+        self._sync_active_profile()
+        return {"result": result, "settings": self.settings()}
+
+    def delete_custom_ai(self, slot):
+        slot_num = int(slot)
+        backend = f"custom:{slot_num}"
+        delete_custom_provider(slot_num)
+        with self._cli_lock:
+            self._cli_status.pop(backend, None)
+        if self.queue.synthesis_profile() == f"custom-{slot_num}":
+            self.queue.set_synthesis_profile(DEFAULT_SYNTHESIS)
+            self._sync_active_profile()
+        return {"settings": self.settings()}
 
     def kick(self):
         self.worker = subprocess.Popen(
@@ -232,6 +300,8 @@ class Workspace:
         warnings = [warning] if warning else []
         work_free = shutil.disk_usage(self.queue.root).free
         available = {cli: bool(shutil.which(cli)) for cli in ("codex", "agy", "claude")}
+        for prov in custom_providers().values():
+            available[prov.backend] = True
         default_profile = self.queue.synthesis_profile()
         results = {}
         runtime_checked = False
@@ -301,6 +371,7 @@ class Workspace:
         destination = export_directory(self.queue.config)
         disk = next((p for p in (destination, *destination.parents) if p.is_dir()), None)
         installed = {cli: bool(shutil.which(cli)) for cli in CLI_HEALTH_PROBES}
+        customs = custom_providers()
         with self._cli_lock:
             checked = self._cli_checked
             snapshot = {k: dict(v) for k, v in self._cli_status.items()}
@@ -319,6 +390,20 @@ class Workspace:
                     "error": None if installed[backend] else "CLI가 설치되지 않았습니다.",
                 }
             providers.append(entry)
+        for prov in customs.values():
+            entry = snapshot.get(prov.backend)
+            if entry is None:
+                entry = {
+                    "backend": prov.backend,
+                    "label": prov.name,
+                    "model": prov.model,
+                    "installed": True,
+                    "ok": False,
+                    "status": "unchecked",
+                    "elapsed_ms": None,
+                    "error": None,
+                }
+            providers.append(entry)
         provider_ok = {
             p["backend"]: (p["ok"] if checked else p["installed"]) for p in providers
         }
@@ -331,6 +416,7 @@ class Workspace:
             "cli_checked": checked,
             "cli_ready": any(provider_ok.values()),
             "cli_providers": providers,
+            "custom_providers": list_custom_provider_configs(),
             "synthesis_profile": self.queue.synthesis_profile(),
             "synthesis_models": [
                 {
@@ -338,10 +424,20 @@ class Workspace:
                     "label": short_model_label(key),
                     "provider_label": synthesis_provider_label(key),
                     "backend": backend,
-                    "available": provider_ok[backend],
+                    "available": provider_ok.get(backend, False),
                 }
-                for key, (_, backend, _, _) in SYNTHESIS_MODELS.items()
+                for key, (_, backend, _, _) in all_synthesis_models().items()
                 if key not in SYNTHESIS_PROFILE_UPDATES
+            ],
+            "chat_models": [
+                {
+                    "id": key,
+                    "label": short_model_label(key),
+                    "provider_label": synthesis_provider_label(key),
+                    "backend": backend,
+                    "available": provider_ok.get(backend, False),
+                }
+                for key, (_, backend, _, _) in all_chat_models().items()
             ],
             "document_tags": document_tag_catalog(),
         }
@@ -525,6 +621,64 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(ws.settings())
         elif method == "POST" and parts == ["cli", "test"]:
             self.send_json(ws.check_cli(self.read_json().get("backend")))
+        elif method == "POST" and parts == ["custom-ai", "save"]:
+            self.send_json(ws.save_custom_ai(self.read_json()))
+        elif method == "POST" and parts == ["custom-ai", "delete"]:
+            self.send_json(ws.delete_custom_ai(self.read_json().get("slot")))
+        elif method == "GET" and parts == ["library", "search"]:
+            q = query.get("q", [""])[0]
+            doc_ids = [d for d in query.get("doc", []) if d] or None
+            self.send_json(ws.library_search(q, doc_ids=doc_ids))
+        elif method == "GET" and parts == ["library", "chats"]:
+            self.send_json(ws.chat_store.list_threads())
+        elif method == "GET" and len(parts) == 3 and parts[:2] == ["library", "chats"]:
+            self.send_json(ws.chat_store.get_thread(parts[2]))
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "delete":
+            ws.chat_store.delete_thread(parts[2])
+            self.send_json({"ok": True})
+        elif method == "GET" and len(parts) == 3 and parts[:2] == ["library", "artifacts"]:
+            safe = sanitize_artifact_name(parts[2])
+            if not safe:
+                raise FileNotFoundError("파일을 열 수 없습니다")
+            export_dir = export_directory(queue.config)
+            target = checked_file(export_dir, safe)
+            download_flag = query.get("download", ["0"])[0] == "1"
+            previewable = target.suffix.lower() in {".html", ".htm", ".svg"}
+            self.send_file(
+                target,
+                artifact=(download_flag or not previewable),
+                visual=(previewable and not download_flag),
+            )
+        elif method == "POST" and parts == ["library", "chat"]:
+            body = self.read_json()
+            q = str(body.get("query") or "").strip()
+            if not q:
+                raise ValueError("질문 내용을 입력하세요")
+            profile = str(body.get("profile") or queue.synthesis_profile())
+            effort = str(body.get("effort") or "medium").lower()
+            web_mode = str(body.get("web_mode") or "auto").lower()
+            thread_id = str(body.get("thread_id") or "").strip() or None
+            history = body.get("history") if isinstance(body.get("history"), list) else []
+            doc_ids = body.get("doc_ids") if isinstance(body.get("doc_ids"), list) else None
+            output_language = str(body.get("output_language") or "en")
+            export_dir = export_directory(queue.config, create_default=True)
+            self.send_sse(
+                stream_library_chat(
+                    ws.search_index,
+                    query=q,
+                    export_roots=queue.export_roots(),
+                    dest_to_job_id=ws._dest_to_job_id(),
+                    export_dir=export_dir,
+                    chat_store=ws.chat_store,
+                    thread_id=thread_id,
+                    history=history,
+                    profile=profile,
+                    effort=effort,
+                    doc_ids=doc_ids,
+                    web_mode=web_mode,
+                    output_language=output_language,
+                )
+            )
         elif method == "POST" and parts == ["preflight"]:
             self.send_json(ws.preflight(self.read_json().get("items")))
         elif method == "GET" and parts == ["jobs"]:
@@ -673,6 +827,21 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise ValueError("JSON 객체가 필요합니다")
         return body
+
+    def send_sse(self, events):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        try:
+            for event in events:
+                payload = f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode("utf-8")
+                self.wfile.write(payload)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def send_json(self, payload, status=200):
         body = json.dumps(payload, ensure_ascii=False).encode()

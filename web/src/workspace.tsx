@@ -101,7 +101,7 @@ function toApiOptions(options: Options, synthesisProfile: string) {
   return { ...rest, synthesis_profile: synthesisProfile }
 }
 function isOptionsComplete(options: Options): boolean {
-  if (options.output_mode === 'subtitle' || options.output_mode === 'visual') return true
+  if (options.output_mode === 'subtitle') return true
   const tags = options.document_tags
   return Boolean(tags.format) && tags.topics.length > 0 && tags.screens.length > 0
 }

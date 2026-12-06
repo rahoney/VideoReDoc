@@ -18,9 +18,9 @@ import time
 from ..config import (
     DEFAULT_OCR_LANGUAGE, DEFAULT_OUTPUT_LANGUAGE, DEFAULT_OUTPUT_MODE, DEFAULT_SYNTHESIS,
     EMPTY_DOCUMENT_TAGS, OCR_LANGUAGES, OUTPUT_LANGUAGES, OUTPUT_MODES, SPEECH_LANGUAGES,
-    SUBTITLE_LANGUAGES, SYNTHESIS_MODELS, SYNTHESIS_PROFILE_UPDATES, document_tag_prompt_hint,
-    downloads_directory, export_directory, has_document_tags, normalize_document_tags,
-    set_export_directory, synthesis_model,
+    SUBTITLE_LANGUAGES, SYNTHESIS_MODELS, SYNTHESIS_PROFILE_UPDATES, all_synthesis_models,
+    document_tag_prompt_hint, downloads_directory, export_directory, has_document_tags,
+    normalize_document_tags, set_export_directory, synthesis_model,
 )
 from ..delivery import (
     LEGACY_MARKDOWN_EXPORT_FORMATS, VERSIONED_MARKDOWN_EXPORT_FORMATS, MarkdownExportUnavailable,
@@ -195,7 +195,12 @@ def submission_options(options, *, default_profile, has_srt, saved_options=None)
     clean = {name: options.get(name, choices[0]) for name, choices in OPTIONS.items()}
     clean["synthesis_profile"] = options.get("synthesis_profile", default_profile)
     for name, choices in OPTIONS.items():
-        allowed = SUBTITLE_LANGUAGES if name == "output_language" and clean["output_mode"] == "subtitle" else choices
+        if name == "output_language" and clean["output_mode"] == "subtitle":
+            allowed = SUBTITLE_LANGUAGES
+        elif name == "synthesis_profile":
+            allowed = tuple(all_synthesis_models())
+        else:
+            allowed = choices
         if not any(type(clean[name]) is type(choice) and clean[name] == choice for choice in allowed):
             raise ValueError(f"지원하지 않는 옵션입니다: {name}")
     if has_srt:
@@ -319,7 +324,8 @@ class Jobs:
     def synthesis_profile(self):
         with self.db() as db:
             row = db.execute("SELECT value FROM setting WHERE name='synthesis_profile'").fetchone()
-        profile = row["value"] if row and row["value"] in SYNTHESIS_MODELS else DEFAULT_SYNTHESIS
+        valid = all_synthesis_models()
+        profile = row["value"] if row and row["value"] in valid else DEFAULT_SYNTHESIS
         return SYNTHESIS_PROFILE_UPDATES.get(profile, profile)
 
     def set_synthesis_profile(self, profile):

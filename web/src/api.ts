@@ -7,7 +7,7 @@ export type PreflightResult = {
   items: Record<string, { ok: boolean; registered?: boolean; errors: string[]; warnings: string[] }>
 }
 export type CliProvider = {
-  backend: 'codex' | 'agy' | 'claude'
+  backend: string
   label: string
   model: string
   installed: boolean
@@ -16,11 +16,104 @@ export type CliProvider = {
   elapsed_ms: number | null
   error: string | null
 }
+export type LibraryDoc = {
+  doc_id: string
+  title: string
+  section_count: number
+  output_language: string
+  mtime: number
+}
+export type LibraryHit = {
+  doc_id: string
+  doc_title: string
+  section_id: string
+  heading: string
+  start: number
+  stop: number
+  time_label: string
+  snippet: string
+  score: number
+}
+export type LibrarySearchResponse = {
+  documents: LibraryDoc[]
+  hits: LibraryHit[]
+}
+export type ChatSource = {
+  index: number
+  doc_id: string
+  doc_title: string
+  section_id: string
+  heading: string
+  time_label: string
+  snippet: string
+}
+export type ChatWebSource = {
+  index: number
+  title: string
+  url: string
+  domain: string
+  snippet: string
+}
+export type ChatArtifact = {
+  name: string
+  path: string
+  url: string
+  previewable: boolean
+  size?: number
+}
+export type ChatThreadSummary = {
+  id: string
+  title: string
+  profile: string
+  effort: string
+  scope: string
+  web_mode: string
+  created: number
+  updated: number
+  message_count?: number
+}
+export type ChatThreadDetail = ChatThreadSummary & {
+  messages: {
+    id: string
+    role: 'user' | 'assistant'
+    content: string
+    sources?: ChatSource[]
+    web_sources?: ChatWebSource[]
+    artifacts?: ChatArtifact[]
+    route?: string
+    created: number
+  }[]
+}
+export type ChatStreamEvent =
+  | { type: 'thread'; thread: ChatThreadSummary }
+  | { type: 'status'; stage: string }
+  | { type: 'route'; route: string; doc_count: number }
+  | { type: 'sources'; sources: ChatSource[]; doc_count: number }
+  | { type: 'web_sources'; web_sources: ChatWebSource[] }
+  | { type: 'delta'; text: string }
+  | { type: 'artifacts'; files: ChatArtifact[] }
+  | { type: 'done' }
+  | { type: 'error'; error: string }
+export type CustomProviderConfig = {
+  slot: number
+  profile_id: string
+  backend: string
+  name: string
+  base_url: string
+  model: string
+  api_format: 'openai' | 'anthropic' | 'gemini'
+  effort: string
+  is_local: boolean
+  has_api_key: boolean
+  api_key_masked: string
+}
 export type Settings = {
   destination: string; destination_free: number | null; work_directory: string; work_free: number
   codex_available: boolean; synthesis_profile: string
   cli_checked?: boolean; cli_ready?: boolean; cli_providers?: CliProvider[]
+  custom_providers?: CustomProviderConfig[]
   synthesis_models: { id: string; label: string; provider_label?: string; backend?: string; available: boolean }[]
+  chat_models?: { id: string; label: string; provider_label?: string; backend?: string; available: boolean }[]
   document_tags?: DocumentTagCatalog
 }
 export type CliTestResponse = {
@@ -69,4 +162,59 @@ export function clock(seconds: number) {
   const whole = Math.max(0, Math.floor(seconds))
   return [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60]
     .map(unit => String(unit).padStart(2, '0')).join(':')
+}
+
+export async function streamLibraryChat(
+  body: {
+    query: string
+    thread_id?: string
+    history: { role: 'user' | 'assistant'; content: string }[]
+    profile: string
+    effort: 'low' | 'medium' | 'high'
+    web_mode?: 'auto' | 'on' | 'off'
+    doc_ids?: string[]
+    output_language: string
+  },
+  onEvent: (event: ChatStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch('/api/library/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!response.ok) {
+    let msg = '요청 처리에 실패했습니다.'
+    try {
+      const err = await response.json()
+      msg = err.error ?? msg
+    } catch { /* ignore */ }
+    throw new Error(msg)
+  }
+  const reader = response.body?.getReader()
+  if (!reader) return
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let sep = buffer.indexOf('\n\n')
+    while (sep !== -1) {
+      const frame = buffer.slice(0, sep)
+      buffer = buffer.slice(sep + 2)
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('data:')) {
+          const raw = line.slice(5).trim()
+          if (raw) {
+            try {
+              onEvent(JSON.parse(raw) as ChatStreamEvent)
+            } catch { /* ignore malformed frame */ }
+          }
+        }
+      }
+      sep = buffer.indexOf('\n\n')
+    }
+  }
 }

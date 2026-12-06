@@ -1,0 +1,576 @@
+"""User-configured .env custom AI API providers (up to 3 slots).
+
+Supports OpenAI-compatible endpoints (DeepSeek, Qwen, Zhipu GLM, Kimi, Mistral,
+Upstage Solar, OpenRouter, Groq, Ollama, vLLM, OpenAI), plus native Anthropic
+and Gemini REST formats.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import time
+from typing import Iterator
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+
+from .storage import atomic_text
+
+_ENV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$")
+_MAX_CUSTOM_SLOTS = 3
+_VALID_FORMATS = frozenset({"openai", "anthropic", "gemini"})
+_VALID_EFFORTS = frozenset({"low", "medium", "high"})
+_USAGE_LIMIT_RE = re.compile(
+    r"usage_limit|rate_limit|rate limit|insufficient_quota|quota exceeded|resource_exhausted|\b429\b",
+    re.I,
+)
+_INPUT_LIMIT_RE = re.compile(
+    r"context_length_exceeded|maximum context length|prompt is too long|input_too_large|context window",
+    re.I,
+)
+
+
+class CustomApiError(RuntimeError):
+    def __init__(self, message: str, *, kind: str = "error"):
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass(frozen=True)
+class CustomProvider:
+    slot: int
+    name: str
+    base_url: str
+    api_key: str
+    model: str
+    api_format: str = "openai"
+    effort: str = ""
+
+    @property
+    def profile_id(self) -> str:
+        return f"custom-{self.slot}"
+
+    @property
+    def backend(self) -> str:
+        return f"custom:{self.slot}"
+
+
+def _default_env_path() -> Path:
+    return Path(__file__).resolve().parents[1] / ".env"
+
+
+def load_dotenv_values(env_path: Path | None = None) -> dict[str, str]:
+    """Read key=value pairs from .env without mutating os.environ."""
+    path = env_path or _default_env_path()
+    values: dict[str, str] = {}
+    if path.is_file():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            match = _ENV_LINE_RE.match(line)
+            if not match:
+                continue
+            key, val = match.group(1), match.group(2).strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            values[key] = val
+    for key, val in os.environ.items():
+        if key.startswith("CUSTOM_AI_"):
+            values[key] = val
+    return values
+
+
+def custom_providers(env_path: Path | None = None) -> dict[str, CustomProvider]:
+    """Return active custom API providers keyed by profile_id ('custom-1'..'custom-3')."""
+    env = load_dotenv_values(env_path)
+    result: dict[str, CustomProvider] = {}
+    for slot in range(1, _MAX_CUSTOM_SLOTS + 1):
+        prefix = f"CUSTOM_AI_{slot}_"
+        base_url = env.get(prefix + "BASE_URL", "").strip().rstrip("/")
+        model = env.get(prefix + "MODEL", "").strip()
+        if not base_url or not model:
+            continue
+        name = env.get(prefix + "NAME", "").strip() or model
+        api_key = env.get(prefix + "API_KEY", "").strip()
+        api_format = env.get(prefix + "FORMAT", "openai").strip().lower() or "openai"
+        if api_format not in _VALID_FORMATS:
+            api_format = "openai"
+        effort = env.get(prefix + "EFFORT", "").strip().lower()
+        if effort not in _VALID_EFFORTS:
+            effort = ""
+        provider = CustomProvider(
+            slot=slot,
+            name=name,
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            api_format=api_format,
+            effort=effort,
+        )
+        result[provider.profile_id] = provider
+    return result
+
+
+def custom_provider_by_backend(backend: str, env_path: Path | None = None) -> CustomProvider | None:
+    if not isinstance(backend, str) or not backend.startswith("custom:"):
+        return None
+    slot = backend.split(":", 1)[1]
+    return custom_providers(env_path).get(f"custom-{slot}")
+
+
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1", "host.docker.internal"})
+
+
+def _is_local_url(url: str) -> bool:
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in _LOCAL_HOSTS
+
+
+def _mask_key(key: str) -> str:
+    val = key.strip()
+    if not val:
+        return ""
+    if len(val) >= 8:
+        return f"{val[:3]}••••{val[-4:]}"
+    if len(val) >= 4:
+        return f"••••{val[-2:]}"
+    return "••••"
+
+
+def _quote_env_value(val: str) -> str:
+    cleaned = val.replace("\r", " ").replace("\n", " ").strip()
+    if not cleaned:
+        return ""
+    if any(ch in cleaned for ch in (" ", "#", '"', "'", "\t")):
+        escaped = cleaned.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return cleaned
+
+
+def list_custom_provider_configs(env_path: Path | None = None) -> list[dict]:
+    """Return UI-safe metadata for configured custom API slots (never exposes raw API keys)."""
+    items: list[dict] = []
+    for prov in custom_providers(env_path).values():
+        items.append(
+            {
+                "slot": prov.slot,
+                "profile_id": prov.profile_id,
+                "backend": prov.backend,
+                "name": prov.name,
+                "base_url": prov.base_url,
+                "model": prov.model,
+                "api_format": prov.api_format,
+                "effort": prov.effort,
+                "is_local": _is_local_url(prov.base_url) and not prov.api_key,
+                "has_api_key": bool(prov.api_key),
+                "api_key_masked": _mask_key(prov.api_key),
+            }
+        )
+    return items
+
+
+def _rewrite_env_slot(env_path: Path, slot: int, updates: dict[str, str] | None) -> None:
+    prefix = f"CUSTOM_AI_{slot}_"
+    existing_lines: list[str] = []
+    if env_path.is_file():
+        try:
+            existing_lines = env_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            existing_lines = []
+
+    kept: list[str] = []
+    for line in existing_lines:
+        stripped = line.strip()
+        m = _ENV_LINE_RE.match(stripped) if stripped and not stripped.startswith("#") else None
+        if m and m.group(1).startswith(prefix):
+            continue
+        kept.append(line)
+
+    # Trim trailing blank lines cleanly before appending updated slot block
+    while kept and not kept[-1].strip():
+        kept.pop()
+
+    if updates:
+        if kept:
+            kept.append("")
+        for key, val in updates.items():
+            if val != "":
+                kept.append(f"{key}={_quote_env_value(val)}")
+
+    text = "\n".join(kept) + ("\n" if kept else "")
+    atomic_text(env_path, text)
+
+
+def save_custom_provider(
+    slot: int,
+    *,
+    name: str,
+    base_url: str,
+    model: str,
+    api_key: str = "",
+    api_format: str = "openai",
+    effort: str = "",
+    is_local: bool = False,
+    keep_existing_key: bool = False,
+    env_path: Path | None = None,
+) -> CustomProvider:
+    """Create or update a custom API / local LLM slot in .env (slots 1..3)."""
+    if not isinstance(slot, int) or slot < 1 or slot > _MAX_CUSTOM_SLOTS:
+        raise ValueError(f"슬롯 번호는 1~{_MAX_CUSTOM_SLOTS} 사이여야 합니다.")
+    clean_url = base_url.strip().rstrip("/")
+    clean_model = model.strip()
+    clean_name = name.strip() or clean_model
+    clean_format = api_format.strip().lower() or "openai"
+    clean_effort = effort.strip().lower()
+    if not clean_url or not re.match(r"^https?://", clean_url, re.I):
+        raise ValueError("API 주소(Base URL)는 http:// 또는 https://로 시작해야 합니다.")
+    if not clean_model:
+        raise ValueError("모델 ID를 입력하세요.")
+    if clean_format not in _VALID_FORMATS:
+        clean_format = "openai"
+    if clean_effort not in _VALID_EFFORTS:
+        clean_effort = ""
+
+    path = env_path or _default_env_path()
+    prefix = f"CUSTOM_AI_{slot}_"
+    if is_local:
+        final_key = ""
+    elif keep_existing_key and not api_key.strip():
+        prev = custom_providers(path).get(f"custom-{slot}")
+        final_key = prev.api_key if prev else ""
+    else:
+        final_key = api_key.strip()
+
+    updates = {
+        prefix + "NAME": clean_name,
+        prefix + "BASE_URL": clean_url,
+        prefix + "MODEL": clean_model,
+        prefix + "FORMAT": clean_format,
+    }
+    if final_key:
+        updates[prefix + "API_KEY"] = final_key
+    if clean_effort:
+        updates[prefix + "EFFORT"] = clean_effort
+
+    _rewrite_env_slot(path, slot, updates)
+    # Keep os.environ synchronized if user had previously exported CUSTOM_AI_{slot}_*
+    for suffix in ("NAME", "BASE_URL", "API_KEY", "MODEL", "FORMAT", "EFFORT"):
+        env_key = prefix + suffix
+        if env_key in os.environ:
+            if env_key in updates:
+                os.environ[env_key] = updates[env_key]
+            else:
+                del os.environ[env_key]
+
+    return CustomProvider(
+        slot=slot,
+        name=clean_name,
+        base_url=clean_url,
+        api_key=final_key,
+        model=clean_model,
+        api_format=clean_format,
+        effort=clean_effort,
+    )
+
+
+def delete_custom_provider(slot: int, env_path: Path | None = None) -> None:
+    """Remove a custom API slot from .env while preserving all other variables."""
+    if not isinstance(slot, int) or slot < 1 or slot > _MAX_CUSTOM_SLOTS:
+        raise ValueError(f"슬롯 번호는 1~{_MAX_CUSTOM_SLOTS} 사이여야 합니다.")
+    path = env_path or _default_env_path()
+    _rewrite_env_slot(path, slot, None)
+    prefix = f"CUSTOM_AI_{slot}_"
+    for suffix in ("NAME", "BASE_URL", "API_KEY", "MODEL", "FORMAT", "EFFORT"):
+        os.environ.pop(prefix + suffix, None)
+
+
+def _build_request(
+    provider: CustomProvider,
+    messages: list[dict],
+    *,
+    system: str = "",
+    effort: str | None = None,
+    stream: bool = False,
+    max_tokens: int | None = None,
+) -> Request:
+    eff = effort if effort in _VALID_EFFORTS else (provider.effort or "")
+    if provider.api_format == "anthropic":
+        url = provider.base_url
+        if not url.endswith("/messages"):
+            url = url + ("/messages" if url.endswith("/v1") else "/v1/messages")
+        payload: dict = {
+            "model": provider.model,
+            "max_tokens": max_tokens or 8192,
+            "messages": [{"role": m["role"], "content": m["content"]} for m in messages],
+        }
+        if system:
+            # Enable Anthropic ephemeral prompt caching on the static system prefix
+            payload["system"] = [
+                {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
+            ]
+        if stream:
+            payload["stream"] = True
+        headers = {
+            "Content-Type": "application/json",
+            "anthropic-version": "2023-06-01",
+        }
+        if provider.api_key:
+            headers["x-api-key"] = provider.api_key
+        return Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+
+    if provider.api_format == "gemini":
+        action = "streamGenerateContent" if stream else "generateContent"
+        base = provider.base_url
+        if "/models/" in base:
+            url = base
+        else:
+            url = f"{base}/models/{provider.model}:{action}"
+        params: dict[str, str] = {}
+        if stream:
+            params["alt"] = "sse"
+        if provider.api_key:
+            params["key"] = provider.api_key
+        if params:
+            url = f"{url}?{urlencode(params)}"
+        contents = []
+        for m in messages:
+            role = "model" if m["role"] == "assistant" else "user"
+            contents.append({"role": role, "parts": [{"text": m["content"]}]})
+        payload = {"contents": contents}
+        if system:
+            payload["systemInstruction"] = {"parts": [{"text": system}]}
+        headers = {"Content-Type": "application/json"}
+        return Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+
+    # Default: OpenAI-compatible /chat/completions
+    url = provider.base_url
+    if not url.endswith("/chat/completions"):
+        url = url + "/chat/completions"
+    oa_messages = []
+    if system:
+        oa_messages.append({"role": "system", "content": system})
+    for m in messages:
+        oa_messages.append({"role": m["role"], "content": m["content"]})
+    payload = {
+        "model": provider.model,
+        "messages": oa_messages,
+    }
+    if stream:
+        payload["stream"] = True
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    if eff:
+        payload["reasoning_effort"] = eff
+    headers = {"Content-Type": "application/json"}
+    if provider.api_key:
+        headers["Authorization"] = f"Bearer {provider.api_key}"
+    return Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+
+
+def _extract_error(status: int, body: str) -> CustomApiError:
+    if status in (401, 403):
+        return CustomApiError("API 키 인증에 실패했습니다.", kind="auth")
+    if status == 429 or _USAGE_LIMIT_RE.search(body):
+        return CustomApiError("사용량 한도를 초과했습니다.", kind="quota")
+    if _INPUT_LIMIT_RE.search(body):
+        return CustomApiError("입력 문맥 한도를 초과했습니다.", kind="input_limit")
+    detail = body.strip().splitlines()[-1] if body.strip() else f"HTTP {status}"
+    return CustomApiError(f"API 오류 ({status}): {detail[:160]}", kind="error")
+
+
+def _extract_response_text(api_format: str, data: dict) -> tuple[str, dict]:
+    raw_usage = data.get("usage")
+    usage: dict = raw_usage if isinstance(raw_usage, dict) else {}
+    if api_format == "anthropic":
+        blocks = data.get("content") or []
+        text = "".join(
+            str(b.get("text", ""))
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text"
+        )
+        return text, usage
+    if api_format == "gemini":
+        cands = data.get("candidates") or []
+        parts = cands[0].get("content", {}).get("parts", []) if cands else []
+        text = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
+        raw_meta = data.get("usageMetadata")
+        return text, (raw_meta if isinstance(raw_meta, dict) else usage)
+    choices = data.get("choices") or []
+    msg = choices[0].get("message", {}) if choices else {}
+    content = msg.get("content", "")
+    if isinstance(content, list):
+        text = "".join(
+            str(p.get("text", ""))
+            for p in content
+            if isinstance(p, dict) and p.get("type") in (None, "text")
+        )
+    else:
+        text = str(content or "")
+    return text, usage
+
+
+def call_custom_api_text(
+    provider: CustomProvider,
+    prompt: str,
+    *,
+    system: str = "",
+    effort: str | None = None,
+    timeout: int = 300,
+    max_tokens: int | None = None,
+) -> tuple[str, dict]:
+    """Perform one synchronous text completion request against a custom API provider."""
+    req = _build_request(
+        provider,
+        [{"role": "user", "content": prompt}],
+        system=system,
+        effort=effort,
+        stream=False,
+        max_tokens=max_tokens,
+    )
+    try:
+        with urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        # Retry once without reasoning_effort if provider rejects unknown parameter on 400
+        if exc.code == 400 and effort and provider.api_format == "openai" and "reasoning_effort" in body:
+            req_retry = _build_request(
+                provider,
+                [{"role": "user", "content": prompt}],
+                system=system,
+                effort=None,
+                stream=False,
+                max_tokens=max_tokens,
+            )
+            try:
+                with urlopen(req_retry, timeout=timeout) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+            except HTTPError as exc2:
+                body2 = exc2.read().decode("utf-8", errors="replace") if exc2.fp else ""
+                raise _extract_error(exc2.code, body2) from exc2
+            except URLError as exc2:
+                raise CustomApiError(f"API 연결 실패: {exc2.reason}", kind="error") from exc2
+        else:
+            raise _extract_error(exc.code, body) from exc
+    except TimeoutError as exc:
+        raise CustomApiError("응답 시간이 초과되었습니다.", kind="timeout") from exc
+    except URLError as exc:
+        raise CustomApiError(f"API 연결 실패: {exc.reason}", kind="error") from exc
+
+    data = json.loads(raw)
+    text, usage = _extract_response_text(provider.api_format, data)
+    return text, usage
+
+
+def stream_custom_api_text(
+    provider: CustomProvider,
+    messages: list[dict],
+    *,
+    system: str = "",
+    effort: str | None = None,
+    timeout: int = 300,
+) -> Iterator[str]:
+    """Stream text deltas from a custom API provider over SSE."""
+    req = _build_request(provider, messages, system=system, effort=effort, stream=True)
+    try:
+        resp = urlopen(req, timeout=timeout)
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        if exc.code == 400 and effort and provider.api_format == "openai" and "reasoning_effort" in body:
+            req = _build_request(provider, messages, system=system, effort=None, stream=True)
+            try:
+                resp = urlopen(req, timeout=timeout)
+            except HTTPError as exc2:
+                body2 = exc2.read().decode("utf-8", errors="replace") if exc2.fp else ""
+                raise _extract_error(exc2.code, body2) from exc2
+        else:
+            raise _extract_error(exc.code, body) from exc
+    except TimeoutError as exc:
+        raise CustomApiError("응답 시간이 초과되었습니다.", kind="timeout") from exc
+    except URLError as exc:
+        raise CustomApiError(f"API 연결 실패: {exc.reason}", kind="error") from exc
+
+    with resp:
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line or not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if not payload or payload == "[DONE]":
+                continue
+            try:
+                event = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            if provider.api_format == "anthropic":
+                if event.get("type") == "content_block_delta":
+                    delta = (event.get("delta") or {}).get("text")
+                    if delta:
+                        yield str(delta)
+            elif provider.api_format == "gemini":
+                cands = event.get("candidates") or []
+                parts = cands[0].get("content", {}).get("parts", []) if cands else []
+                for p in parts:
+                    if isinstance(p, dict) and p.get("text"):
+                        yield str(p["text"])
+            else:
+                choices = event.get("choices") or []
+                delta = choices[0].get("delta", {}).get("content") if choices else None
+                if delta:
+                    yield str(delta)
+
+
+def ping_custom_provider(provider: CustomProvider, *, timeout: int = 25) -> dict:
+    """Run a fast hello check against a custom .env API provider."""
+    started = time.monotonic()
+    try:
+        text, _ = call_custom_api_text(
+            provider,
+            'Reply with only {"ok":true}.',
+            effort="low" if provider.effort else None,
+            timeout=timeout,
+            max_tokens=32,
+        )
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        if text.strip():
+            return {
+                "backend": provider.backend,
+                "label": provider.name,
+                "model": provider.model,
+                "installed": True,
+                "ok": True,
+                "status": "ok",
+                "elapsed_ms": elapsed_ms,
+                "error": None,
+                "checked_at": time.time(),
+            }
+        err = "빈 응답을 반환했습니다."
+    except CustomApiError as exc:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        err = str(exc)
+    except Exception as exc:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        err = str(exc)[:160]
+    return {
+        "backend": provider.backend,
+        "label": provider.name,
+        "model": provider.model,
+        "installed": True,
+        "ok": False,
+        "status": "error",
+        "elapsed_ms": elapsed_ms,
+        "error": err,
+        "checked_at": time.time(),
+    }

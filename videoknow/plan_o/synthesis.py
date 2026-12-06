@@ -19,6 +19,12 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from ..config import has_document_tags
+from ..custom_ai import (
+    CustomApiError,
+    call_custom_api_text,
+    custom_provider_by_backend,
+    ping_custom_provider,
+)
 from ..document_notes import reader_notes
 from ..storage import atomic_text, digest, file_hash, write_json
 from ..vlm import parse_json
@@ -172,7 +178,12 @@ def _summarize_cli_error(description: str) -> str:
 
 
 def ping_cli(backend: str, *, timeout: int = 45) -> dict:
-    """Run a minimal read-only hello probe against one AI CLI backend."""
+    """Run a minimal read-only hello probe against one AI CLI or custom .env API backend."""
+    if isinstance(backend, str) and backend.startswith("custom:"):
+        provider = custom_provider_by_backend(backend)
+        if provider is None:
+            raise ValueError("설정되지 않은 커스텀 API 모델입니다")
+        return ping_custom_provider(provider, timeout=min(timeout, 25))
     if backend not in CLI_HEALTH_PROBES:
         raise ValueError("지원하지 않는 AI CLI입니다")
     label, model, effort = CLI_HEALTH_PROBES[backend]
@@ -340,7 +351,7 @@ def _subtract_seed_usage(usage: list[dict], seed_usage: dict | None) -> dict | N
     }
 
 
-def cli_command(backend, isolated, answer, budget, model, effort, prompt, *, fork_from=None):
+def cli_command(backend, isolated, answer, budget, model, effort, prompt, *, fork_from=None, allow_web=False):
     if backend == "codex" and fork_from:
         _, _, rest = prompt.partition(CACHE_BREAK)
         return [
@@ -356,7 +367,11 @@ def cli_command(backend, isolated, answer, budget, model, effort, prompt, *, for
         # per-window cache reuse seeds once and forks independently via `fork_from`.
         prompt = prompt.replace(CACHE_BREAK, "\n\n")
     if backend == "agy":
-        actions = ("read_file", "write_file", "read_url", "execute_url", "command", "mcp")
+        actions = (
+            ("read_file", "write_file", "execute_url", "command", "mcp")
+            if allow_web
+            else ("read_file", "write_file", "read_url", "execute_url", "command", "mcp")
+        )
         settings = {"permissions": {"deny": [f"{action}(*)" for action in actions]}}
         return [
             "agy", "--model", model, "--mode", "plan", "--settings", json.dumps(settings),
@@ -364,14 +379,20 @@ def cli_command(backend, isolated, answer, budget, model, effort, prompt, *, for
             "--output-format", "stream-json",
         ], json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
     if backend == "claude":
+        tool_args = (
+            ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"]
+            if allow_web
+            else ["--tools", ""]
+        )
         return [
             "claude", "-p", "--model", model, "--effort", effort,
             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--safe-mode", "--tools", "", "--strict-mcp-config", "--mcp-config",
+            "--safe-mode", *tool_args, "--strict-mcp-config", "--mcp-config",
             '{"mcpServers":{}}', "--no-session-persistence",
         ], claude_message(prompt)
+    codex_prefix = ["codex", "--search", "exec"] if allow_web else ["codex", "exec"]
     return [
-        "codex", "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
+        *codex_prefix, "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
         "--sandbox", "read-only", "-C", isolated, "-m", model, "-c",
         f'model_reasoning_effort="{effort}"', "-c", f"model_context_window={budget.context_tokens}",
         "-c", f"model_auto_compact_token_limit={budget.context_tokens - budget.output_tokens}",
@@ -503,7 +524,14 @@ def read_cli_receipt(directory, identity):
 
 
 def call_cli(directory, prompt, budget, model, effort, *, backend, previous=None):
-    label = {"codex": "Codex", "agy": "Antigravity", "claude": "Claude"}[backend]
+    if isinstance(backend, str) and backend.startswith("custom:"):
+        provider = custom_provider_by_backend(backend)
+        if provider is None:
+            raise RuntimeError(f".env에서 커스텀 API 모델({backend}) 설정을 찾을 수 없습니다")
+        label = provider.name
+    else:
+        provider = None
+        label = {"codex": "Codex", "agy": "Antigravity", "claude": "Claude"}[backend]
     budget.check(prompt)
     # Existing Codex receipts predate the provider field.
     identity = {
@@ -556,6 +584,55 @@ def call_cli(directory, prompt, budget, model, effort, *, backend, previous=None
     write_json(request, identity)
     atomic_text(directory / "prompt.txt", prompt)
     answer = (directory / "raw-answer.txt").resolve()
+    if provider is not None:
+        intent_chars = len(prompt)
+        try:
+            response_text, api_usage = call_custom_api_text(
+                provider, prompt, effort=effort or None
+            )
+        except CustomApiError as exc:
+            status = (
+                "input_limit" if exc.kind == "input_limit"
+                else "timeout" if exc.kind == "timeout"
+                else "api_error"
+            )
+            write_json(
+                receipt,
+                {"status": status, "input_characters": intent_chars, "error": str(exc)},
+            )
+            if exc.kind == "input_limit":
+                raise InputLimit(f"{label} 문맥 한도 초과: {directory}") from exc
+            if exc.kind == "quota":
+                raise UsageLimit(f"{label} 사용량 한도: {directory}") from exc
+            raise RuntimeError(f"{label} API 호출 실패 ({exc}): {directory}") from exc
+        if not response_text.strip():
+            write_json(receipt, {"status": "no_answer", "input_characters": intent_chars})
+            raise RuntimeError(f"{label} 응답이 비어 있습니다: {directory}")
+        atomic_text(answer, response_text)
+        answer_hash = file_hash(answer)
+        try:
+            parsed = parse_json(answer.read_text(encoding="utf-8"), whole=True)
+        except ValueError:
+            write_json(
+                receipt,
+                {
+                    "status": "bad_json",
+                    "input_characters": intent_chars,
+                    "usage": [api_usage] if api_usage else [],
+                    "answer_sha256": answer_hash,
+                },
+            )
+            raise RuntimeError(f"{label} 응답 JSON 파싱 실패: {directory}")
+        write_json(
+            receipt,
+            {
+                "status": "ok",
+                "input_characters": intent_chars,
+                "usage": [api_usage] if api_usage else [],
+                "answer_sha256": answer_hash,
+            },
+        )
+        return parsed
     seed = None
     if backend == "codex" and CACHE_BREAK in prompt:
         scope = _CODEX_SEED_SCOPE.get()
