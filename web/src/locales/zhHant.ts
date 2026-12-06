@@ -363,4 +363,6 @@ export const zhHant: Messages = {
   chatStageWriting: '正在撰寫回答…',
   customAiNameHint: '可自由填寫的選單顯示名稱',
   customAiModelHint: '提供者官方模型 ID 或 ollama list 中的準確名稱',
+  soundNotifyOn: '完成提示音：已開啟（點擊靜音）',
+  soundNotifyOff: '完成提示音：已關閉（點擊開啟）',
 }

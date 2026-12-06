@@ -384,6 +384,9 @@ td details small, td > small { display: block; overflow-wrap: anywhere; }
 }
 .cli-check-btn { min-height: 2.15rem; padding: .28rem .72rem; font-size: .85rem; gap: .42rem; color: #f5fffb; background: #27463d; border: 1px solid #618077; }
 .cli-check-btn:hover:not(:disabled) { background: #31584d; border-color: #a2f4d4; color: #fff; }
+.sound-toggle-btn { min-height: 2.15rem; min-width: 2.15rem; padding: .28rem .52rem; color: #b7d3c8; background: #223e36; border: 1px solid #527068; }
+.sound-toggle-btn.is-on { color: #a2f4d4; border-color: #6ea895; background: #27463d; }
+.sound-toggle-btn:hover { background: #31584d; border-color: #a2f4d4; color: #fff; }
 .cli-count-dot { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem; padding: 0 .3rem; border-radius: 999px; font-size: .74rem; font-weight: 700; }
 .cli-count-dot.is-ok { background: #a2f4d4; color: #122723; }
 .cli-count-dot.is-err { background: #fdecea; color: #b42318; }

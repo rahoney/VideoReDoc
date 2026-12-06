@@ -296,14 +296,20 @@ def _translate_batch(
 ) -> dict[int, str]:
     expected_ids = [item["id"] for item in batch]
     prompt = _translation_prompt(batch, target_language, context_before)
-    response = call_fn(chunk_dir, prompt, Budget(), model, effort, backend=backend)
-    parsed = _extract_translated_map(response, expected_ids)
+    try:
+        response = call_fn(chunk_dir, prompt, Budget(), model, effort, backend=backend)
+        parsed = _extract_translated_map(response, expected_ids)
+    except (json.JSONDecodeError, ValueError):
+        parsed = None
     if parsed is not None:
         return parsed
 
     retry_prompt = _translation_prompt(batch, target_language, context_before, strict_retry=True)
-    retry_response = call_fn(chunk_dir / "retry", retry_prompt, Budget(), model, effort, backend=backend)
-    parsed = _extract_translated_map(retry_response, expected_ids)
+    try:
+        retry_response = call_fn(chunk_dir / "retry", retry_prompt, Budget(), model, effort, backend=backend)
+        parsed = _extract_translated_map(retry_response, expected_ids)
+    except (json.JSONDecodeError, ValueError):
+        parsed = None
     if parsed is not None:
         return parsed
 

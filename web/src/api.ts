@@ -18,6 +18,7 @@ export type CliProvider = {
 }
 export type LibraryDoc = {
   doc_id: string
+  doc_kind?: 'document' | 'visual'
   title: string
   section_count: number
   output_language: string
@@ -25,6 +26,7 @@ export type LibraryDoc = {
 }
 export type LibraryHit = {
   doc_id: string
+  doc_kind?: 'document' | 'visual'
   doc_title: string
   section_id: string
   heading: string
@@ -41,6 +43,7 @@ export type LibrarySearchResponse = {
 export type ChatSource = {
   index: number
   doc_id: string
+  doc_kind?: 'document' | 'visual'
   doc_title: string
   section_id: string
   heading: string

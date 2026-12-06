@@ -541,7 +541,7 @@ def ping_custom_provider(provider: CustomProvider, *, timeout: int = 25) -> dict
             'Reply with only {"ok":true}.',
             effort="low" if provider.effort else None,
             timeout=timeout,
-            max_tokens=32,
+            max_tokens=256,
         )
         elapsed_ms = int((time.monotonic() - started) * 1000)
         if text.strip():

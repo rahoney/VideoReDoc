@@ -404,7 +404,9 @@ export default function Documents({ id, settings }: { id: string | null; setting
               <ul>{searchRes.data.hits.map(hit => <li key={hit.doc_id + ':' + hit.section_id}>
                 <a href={'#document=' + hit.doc_id + '&section=' + hit.section_id}>
                   <div className="hit-head">
-                    <span className="mode-pill mode-document">{t('tagModeDocument')}</span>
+                    <span className={'mode-pill ' + (hit.doc_kind === 'visual' ? 'mode-visual' : 'mode-document')}>
+                      {hit.doc_kind === 'visual' ? t('tagModeVisual') : t('tagModeDocument')}
+                    </span>
                     <strong>{hit.doc_title}</strong>
                     <time>{hit.time_label}</time>
                   </div>
@@ -490,7 +492,7 @@ function ChatLoadingCard({ stage, startedAt }: { stage?: string; startedAt?: num
 
 function LibraryChat({ settings, documents, onOpenSource }: {
   settings?: Settings
-  documents: { doc_id: string; title: string }[]
+  documents: { doc_id: string; doc_kind?: 'document' | 'visual'; title: string }[]
   onOpenSource: (docId: string, sectionId?: string) => void
 }) {
   const { lang, t } = useLang()
@@ -668,7 +670,9 @@ function LibraryChat({ settings, documents, onOpenSource }: {
           <span>{t('chatScopeLabel')}</span>
           <select value={scope} disabled={streaming} onChange={e => setScope(e.target.value)}>
             <option value="all">{t('chatScopeAll', { count: documents.length })}</option>
-            {documents.map(doc => <option key={doc.doc_id} value={doc.doc_id}>{doc.title}</option>)}
+            {documents.map(doc => <option key={doc.doc_id} value={doc.doc_id}>
+              [{doc.doc_kind === 'visual' ? t('tagModeVisual') : t('tagModeDocument')}] {doc.title}
+            </option>)}
           </select>
         </label>
         <label>

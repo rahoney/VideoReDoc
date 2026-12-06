@@ -462,7 +462,13 @@ class Workspace:
                 options = json.loads(job["options"])
                 profile = options.get("synthesis_profile")
                 row["output_mode"] = options.get("output_mode", "document")
-                row["synthesis_label"] = short_model_label(profile) if profile else "GPT-6.2 Sol"
+                if profile:
+                    try:
+                        row["synthesis_label"] = short_model_label(profile)
+                    except ValueError:
+                        row["synthesis_label"] = str(profile)
+                else:
+                    row["synthesis_label"] = "GPT-6.2 Sol"
                 row["prepare_only"] = options.get("prepare_only", False)
                 row["output_language"] = options.get("output_language", "ko")
                 row["ocr_language"] = options.get("ocr_language", "auto")

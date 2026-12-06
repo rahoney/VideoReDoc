@@ -363,4 +363,6 @@ export const fr: Messages = {
   chatStageWriting: 'Rédaction de la réponse…',
   customAiNameHint: 'Nom libre affiché dans le menu',
   customAiModelHint: 'ID officiel du fournisseur ou nom exact de ollama list',
+  soundNotifyOn: 'Son de fin de tâche : Activé (cliquer pour couper)',
+  soundNotifyOff: 'Son de fin de tâche : Désactivé (cliquer pour activer)',
 }

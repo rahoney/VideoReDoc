@@ -22,8 +22,8 @@ def execution_settings(spec, lean):
 
 def parse_json(text, *, whole=False):
     if whole:
-        # Preserve Markdown fences inside JSON string fields.
-        envelope = re.fullmatch(r"```(?:json)?[ \t]*\n(.*?)\n```", text.strip(), re.S | re.I)
+        # Preserve Markdown fences inside JSON string fields (supports LF and CRLF).
+        envelope = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", text.strip(), re.S | re.I)
         return json.loads(envelope.group(1) if envelope else text)
 
     text=re.sub(r'```(?:json)?','',text).strip()

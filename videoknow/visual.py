@@ -2,23 +2,47 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, nullcontext
+from dataclasses import asdict
 import html
 import json
+import math
 from pathlib import Path
 import re
 import shutil
+from typing import Any
 
+from .assemble import read_srt
 from .config import (
+    DEFAULT_OCR_LANGUAGE,
     DEFAULT_OUTPUT_LANGUAGE,
     DEFAULT_SYNTHESIS,
+    OCR_LANGUAGES,
+    OUTPUT_LANGUAGES,
+    ROOT,
+    SPEECH_LANGUAGES,
+    document_tag_prompt_hint,
+    has_document_tags,
+    normalize_document_tags,
     output_language_names,
     synthesis_model,
 )
+from .media import prepare_frames, probe, probe_media
 from .plan_o.encoding import representation
-from .plan_o.route import Budget, bounds_data
+from .plan_o.local import (
+    ask,
+    frame_observations,
+    gpu_ocr_enabled,
+    local_image,
+    resolve_ocr_language,
+    server as local_vlm_server,
+)
+from .plan_o.local_prompts import CLASSIFY_SCHEMA
+from .plan_o.route import Budget, InputLimit, bounds_data
 from .plan_o.synthesis import call_cli
-from .storage import atomic_text, file_hash, write_json
+from .storage import atomic_text, digest, document_contract, file_hash, output_lock, write_json
+from .stt import transcript
 
 _INLINE_TAG_RE = re.compile(
     r"&lt;(/?(?:em|mark|strong|b|code))&gt;",
@@ -503,7 +527,9 @@ def _visual_prompt(
         "so a reader can learn and review the video comfortably without rewatching it.\n\n"
         "STRICT RULES:\n"
         "1. Rely ONLY on the provided speech and visual observations. Never invent numbers, quotes, or slides.\n"
-        "2. Place key visual slides inline inside sections using `fig` blocks referencing exact `scene_id` values from the evidence (e.g. \"S003\").\n"
+        "2. Place key visual slides inline inside sections using `fig` blocks referencing exact `scene_id` values from the evidence (e.g. \"S0003\"). "
+        "NEVER cite the same `scene_id` twice, NEVER embed opening/ending/subscribe cards or presenter/interview face shots, "
+        "and skip `fig` when a scene has garbled OCR or no clear chart/table/diagram/UI content.\n"
         "3. Use concise, scannable prose, bullet lists (`pts`), speaker explanations (`say`), on-screen explanations (`vid`), "
         "dark callout boxes for crucial insights (`key`), compact comparison tables (`table`), and equations (`eq`) when genuinely present.\n"
         "4. You may wrap short key phrases in `<em>...</em>`, `<mark>...</mark>`, `<strong>...</strong>`, or `<code>...</code>` inside prose strings.\n"
@@ -525,14 +551,15 @@ def _visual_prompt(
         '        {"type": "vid", "label": "On-Screen Guide", "text": "Key visual details"},\n'
         '        {"type": "say", "label": "Speaker Note", "text": "Speaker explanation"},\n'
         '        {"type": "key", "label": "★ Key Takeaway", "text": "Essential insight"},\n'
-        '        {"type": "table", "headers": ["Column A", "Column B"], "rows": [["...", "..."]]},\n'
+        '        {"type": "table", "headers": ["Column A", "Column B"], "rows": [["Row 1A", "Row 1B"], ["Row 2A", "Row 2B"]]},\n'
         '        {"type": "eq", "tex": "y = ax + b", "caption": "Plain-language meaning"}\n'
         "      ]\n"
         "    }\n"
         "  ],\n"
         '  "terms": [["Term", "Clear definition"]],\n'
         '  "final": ["Summary takeaway line 1", "Summary takeaway line 2"]\n'
-        "}\n\n"
+        "}\n"
+        "Double-check strict RFC 8259 JSON validity before responding (every object key in double quotes, `table` MUST have both `\"headers\": [...]` and `\"rows\": [[...]]`, no trailing commas).\n\n"
         "=== EXTRACTED EVIDENCE ===\n"
         f"{evidence_text}\n"
     )
@@ -548,11 +575,37 @@ def _parse_time_range(text: str) -> tuple[float, float] | None:
     return (times[0], times[1] if len(times) > 1 else times[0] + 60.0)
 
 
+def _scene_is_camera(scene: dict) -> bool:
+    if scene.get("class") == "camera":
+        return True
+    cls = scene.get("classification")
+    return isinstance(cls, dict) and cls.get("category") == "camera"
+
+
+def _scene_image_path(run: Path, scene: dict) -> Path | None:
+    """Resolve the on-disk frame image for a scene (supports real local/frames/t*.webp and fixture image paths)."""
+    rel = scene.get("image")
+    if isinstance(rel, str) and rel.strip():
+        cand = (run / "local" / rel).resolve()
+        if cand.is_file():
+            return cand
+        cand2 = (run / rel).resolve()
+        if cand2.is_file():
+            return cand2
+    t_val = scene.get("time_seconds")
+    if isinstance(t_val, (int, float)) and math.isfinite(t_val):
+        cand = (run / "local/frames" / f"t{float(t_val):07.1f}.webp").resolve()
+        if cand.is_file():
+            return cand
+    return None
+
+
 def _normalize_visual_doc(
     parts: list[dict],
     *,
     video_name: str,
     scenes_by_id: dict[str, dict],
+    scene_paths: dict[str, Path],
 ) -> dict:
     first = parts[0] if parts else {}
     title = str(first.get("title") or Path(video_name).stem).strip()
@@ -601,7 +654,7 @@ def _normalize_visual_doc(
                 btype = str(blk.get("type") or "").strip().lower()
                 if btype == "fig":
                     sid = str(blk.get("scene_id") or "").strip()
-                    if sid in scenes_by_id and scenes_by_id[sid].get("image"):
+                    if sid in scene_paths:
                         cap = str(blk.get("caption") or "").strip()
                         if not cap:
                             cap = _clock(float(scenes_by_id[sid].get("time_seconds") or 0))
@@ -658,19 +711,36 @@ def _normalize_visual_doc(
                 seen_final.add(ls)
                 final.append(ls)
 
+    # Deduplicate repeated scene_ids and near-identical consecutive figs across sections
+    seen_fig_ids: set[str] = set()
+    prev_fig_thumb = None
+    for sec in sections:
+        filtered_blocks: list[dict] = []
+        for blk in sec["blocks"]:
+            if blk["type"] != "fig":
+                filtered_blocks.append(blk)
+                continue
+            sid = blk["scene_id"]
+            if sid in seen_fig_ids:
+                continue
+            thumb = _frame_thumb(scene_paths.get(sid))
+            if thumb is not None and prev_fig_thumb is not None:
+                if _frame_mad(thumb, prev_fig_thumb) < 5.0:
+                    continue
+            seen_fig_ids.add(sid)
+            if thumb is not None:
+                prev_fig_thumb = thumb
+            filtered_blocks.append(blk)
+        sec["blocks"] = filtered_blocks
+
     # Ensure key material screenshots appear in sections if LLM omitted all figs.
     material_scenes = [
-        sc for sc in scenes_by_id.values()
-        if sc.get("image") and sc.get("class") != "camera"
+        sc for sid, sc in scenes_by_id.items()
+        if sid in scene_paths and not _scene_is_camera(sc)
     ]
     if not material_scenes:
-        material_scenes = [sc for sc in scenes_by_id.values() if sc.get("image")]
-    used_scenes = {
-        blk["scene_id"]
-        for sec in sections
-        for blk in sec["blocks"]
-        if blk["type"] == "fig"
-    }
+        material_scenes = [sc for sid, sc in scenes_by_id.items() if sid in scene_paths]
+    used_scenes = set(seen_fig_ids)
     if material_scenes and not used_scenes and sections:
         for sec in sections:
             span = _parse_time_range(sec.get("time_range", ""))
@@ -902,64 +972,571 @@ def render_visual_html(
     return "\n".join(parts)
 
 
+_VISUAL_MAX_FRAMES = 40
+_VISUAL_CLASSIFY_PROMPT = (
+    "You are selecting ONLY clean, informative visual study slides to show inside an article. "
+    'Return one exact category in JSON under "category":\n'
+    '"material" ONLY when the frame clearly displays a readable chart, graph, data table, diagram, '
+    "structured slide, code, terminal, or software UI with meaningful visual information;\n"
+    '"camera" for presenter/host/guest face or interview shots (even with subtitles, name plates, studio screens, '
+    "channel logos, or small side text), opening title cards, ending/outro/subscribe screens, ads, or blank/blurry transitions;\n"
+    '"unclear" only if a real chart/UI/slide is partially visible.'
+)
+
+
+def _frame_thumb(path: Path | None):
+    if path is None or not path.is_file():
+        return None
+    try:
+        from PIL import Image
+        import numpy as np
+
+        with Image.open(path) as im:
+            return np.asarray(im.convert("L").resize((96, 54)), dtype=np.float32)
+    except Exception:
+        return None
+
+
+def _frame_mad(a, b) -> float:
+    import numpy as np
+
+    return float(np.mean(np.abs(a - b)))
+
+
+def _dedupe_visual_observations(observations: list[Any], *, mad_threshold: float = 6.5) -> list[Any]:
+    """Collapse consecutive near-identical frames (e.g. typing in an input box), keeping the later/more complete frame."""
+    if len(observations) <= 1:
+        return list(observations)
+    kept: list[tuple[Any, Any]] = []
+    for obs in observations:
+        thumb = _frame_thumb(getattr(obs, "path", None))
+        if kept and thumb is not None and kept[-1][1] is not None:
+            if _frame_mad(thumb, kept[-1][1]) < mad_threshold:
+                # Replace with the later frame (usually more complete slide/prompt state)
+                kept[-1] = (obs, thumb)
+                continue
+        kept.append((obs, thumb))
+    return [obs for obs, _ in kept]
+
+
+def _downsample_times(times: list[float], duration: float, *, max_frames: int = _VISUAL_MAX_FRAMES) -> list[float]:
+    """Keep a crisp, evenly spaced subset of distinct visual keyframe timestamps."""
+    uniq = sorted({round(max(0.0, min(float(t), max(0.0, duration - 0.1))), 1) for t in times})
+    if not uniq:
+        return [0.0]
+    min_gap = max(6.0, duration / max(max_frames * 1.4, 1.0)) if duration > 120 else 4.0
+    spaced: list[float] = []
+    for t in uniq:
+        if not spaced or t - spaced[-1] >= min_gap:
+            spaced.append(t)
+    if len(spaced) <= max_frames:
+        return spaced
+    step = (len(spaced) - 1) / max(max_frames - 1, 1)
+    picked = [spaced[int(round(i * step))] for i in range(max_frames)]
+    return sorted(dict.fromkeys(picked))
+
+
+def visual_candidate_times(video: Path, duration: float, *, sample_seconds: int | None = None) -> list[float]:
+    """Fast slide/chart keyframe detection for Visual Study mode (capped to <=36 crisp frames)."""
+    if duration < 1:
+        return [0.0]
+    if sample_seconds in (60, 120):
+        raw = [float(t) for t in range(0, math.ceil(duration), sample_seconds) if t < duration]
+        raw.append(math.floor(max(0.0, duration - 1.0) * 10) / 10)
+        return _downsample_times(raw, duration)
+
+    from .plan_o.visual import decode_window, persistent_edge_mask, state_candidates
+
+    settings = {
+        "minimum_hold_seconds": 2.5,
+        "min_blocks": 6,
+        "motion_sample_seconds": 8.0,
+    }
+    anchor_step = max(30, int(duration // 24))
+    targets = {float(t) for t in range(0, math.ceil(duration), anchor_step) if t < duration}
+    targets.add(math.floor(max(0.0, duration - 1.0) * 10) / 10)
+    for start in range(0, math.ceil(duration), 180):
+        if duration - start < 1:
+            break
+        frames = decode_window(
+            video, max(0, start - 2), min(start + 182, duration), settings
+        )
+        mask = persistent_edge_mask(frames, settings)
+        states, _ = state_candidates(
+            frames,
+            start=max(0, start - 2),
+            settings=settings,
+            mask=mask,
+        )
+        targets.update(
+            s["time_seconds"]
+            for s in states
+            if start <= s["time_seconds"] < min(start + 180, duration)
+        )
+    return _downsample_times(sorted(targets), duration)
+
+
+def _capture_visual_frames(
+    video: Path,
+    duration: float,
+    folder: Path,
+    stage=None,
+    *,
+    sample_seconds: int | None = None,
+) -> list[float]:
+    with (stage("화면 캡처", "cpu") if stage else nullcontext()) as report:
+        times = visual_candidate_times(video, duration, sample_seconds=sample_seconds)
+        prepare_frames(video, folder / "frames", times, width=1600, progress=report)
+    return times
+
+
+def _visual_windows(duration: float, cues: list[dict], *, max_window_sec: float = 1500.0) -> list[dict]:
+    """Split long videos into <=25-minute visual study chapters on speech pauses."""
+    if duration <= max_window_sec + 180.0:
+        return [{"start": 0.0, "stop": duration, "read_start": 0.0, "route": "g2", "part": False}]
+    from .plan_o.route import boundary
+
+    windows: list[dict] = []
+    start = 0.0
+    while start < duration - 1.0:
+        target_end = start + max_window_sec
+        if duration - start <= max_window_sec + 180.0:
+            stop = duration
+        else:
+            stop = float(boundary({"cues": cues}, start, target_end))
+            if stop <= start + 60.0:
+                stop = min(duration, target_end)
+        windows.append({
+            "start": start,
+            "stop": stop,
+            "read_start": max(0.0, start - 90.0),
+            "route": "g2",
+            "part": True,
+        })
+        start = stop
+    return windows
+
+
+def prepare_visual(
+    video,
+    out,
+    *,
+    srt=None,
+    language: str = "auto",
+    profile: str = "general",
+    audio_preset: str = "clean",
+    ko_correction: bool = False,
+    use_local_stt: bool = False,
+    stt_python=None,
+    stt_model: str = "large-v3",
+    synthesis_profile: str = DEFAULT_SYNTHESIS,
+    assets=ROOT / "data/o-assets",
+    sample_seconds: int | None = None,
+    document_tags=None,
+    tag_hint: str | None = None,
+    progress=lambda stage: None,
+    stage=None,
+    output_language: str = DEFAULT_OUTPUT_LANGUAGE,
+    ocr_language: str = DEFAULT_OCR_LANGUAGE,
+    **_ignored,
+) -> Path:
+    """Fast local preparation for Visual Study mode: STT + <=36 key slides + OCR (skips heavy VLM classify/meaning)."""
+    video, out = Path(video).resolve(), Path(out).resolve()
+    _, backend, model, effort = synthesis_model(synthesis_profile)
+    if language not in SPEECH_LANGUAGES or profile not in ("general", "none", "stock"):
+        raise ValueError("지원하지 않는 전사 언어 또는 프로필입니다")
+    if output_language not in OUTPUT_LANGUAGES:
+        raise ValueError("지원하지 않는 출력 언어입니다")
+    if ocr_language not in OCR_LANGUAGES:
+        raise ValueError("지원하지 않는 OCR 언어입니다")
+    if audio_preset not in ("clean", "boost", "voice", "strong") or sample_seconds not in (None, 60, 120):
+        raise ValueError("지원하지 않는 오디오 프리셋 또는 화면 표본 간격입니다")
+    if not video.is_file():
+        raise ValueError(f"영상 파일을 찾을 수 없습니다: {video}")
+    if srt is not None and (
+        language != "auto"
+        or profile != "general"
+        or ko_correction
+        or audio_preset != "clean"
+        or use_local_stt
+    ):
+        raise ValueError("기존 자막 사용 시 전사·교정 옵션을 제거하세요")
+
+    normalized_tags = normalize_document_tags(document_tags, allow_unknown=tag_hint is not None)
+    if stt_model == "large-v3" and (Path(assets) / "stt" / stt_model).is_dir():
+        stt_model = str(Path(assets) / "stt" / stt_model)
+    if srt is not None:
+        duration = probe(video)
+        media = None
+    else:
+        media = probe_media(video)
+        duration = media["duration"]
+
+    stt_settings = dict(
+        language=language,
+        profile=profile,
+        audio_preset=audio_preset,
+        ko_correction=ko_correction,
+        o_model="gpt-6.1-sol",
+        effort="low",
+    )
+    if profile == "general" and normalized_tags["topics"]:
+        stt_settings["topics"] = list(normalized_tags["topics"])
+
+    local_dir = out / "local"
+    local_dir.mkdir(parents=True, exist_ok=True)
+    with output_lock(out / "stt"), ExitStack() as stack:
+        capture_future = None
+        if stage and not (local_dir / "scene_data.json").is_file():
+            executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+            capture_future = executor.submit(
+                _capture_visual_frames, video, duration, local_dir, stage, sample_seconds=sample_seconds
+            )
+        final_srt, identity = transcript(
+            video,
+            out / "stt",
+            duration,
+            Path(srt) if srt else None,
+            stt_settings,
+            stt_python,
+            stt_model,
+            progress,
+            stage=stage,
+            media=media,
+            use_local_stt=use_local_stt,
+        )
+        cues = [
+            {
+                "cue_id": idx,
+                "t": round(float(c["t"]), 3),
+                "end": round(float(c["end"]), 3),
+                "text": str(c["text"]),
+            }
+            for idx, c in enumerate(read_srt(final_srt), start=1)
+        ]
+
+        if not (local_dir / "scene_data.json").is_file():
+            times = (
+                capture_future.result()
+                if capture_future is not None
+                else _capture_visual_frames(video, duration, local_dir, stage, sample_seconds=sample_seconds)
+            )
+            speech_lang = None
+            if identity["mode"] == "embedded" and isinstance(identity.get("embedded_subtitle"), dict):
+                speech_lang = identity["embedded_subtitle"].get("language")
+            elif language != "auto":
+                speech_lang = language
+            resolved_ocr_lang = resolve_ocr_language(ocr_language, speech_language=speech_lang, cues=cues)
+            use_gpu_ocr = gpu_ocr_enabled()
+            with (stage("OCR", "gpu" if use_gpu_ocr else "cpu") if stage else nullcontext()) as report:
+                observations = frame_observations(
+                    local_dir / "frames",
+                    times,
+                    cues,
+                    report,
+                    use_cuda=use_gpu_ocr,
+                    ocr_language=resolved_ocr_lang,
+                )
+            observations = _dedupe_visual_observations(observations)
+            classify_text = {"type": "text", "text": _VISUAL_CLASSIFY_PROMPT}
+            classified: list[tuple[Any, dict]] = []
+            with (
+                (stage("화면 분류", "gpu") if stage else nullcontext()) as report,
+                local_vlm_server(Path(assets), "classify", local_dir) as client,
+            ):
+                for idx_obs, obs in enumerate(observations, start=1):
+                    try:
+                        cls = ask(
+                            client,
+                            [local_image(obs.path, max_size=512), classify_text],
+                            64,
+                            CLASSIFY_SCHEMA,
+                        )
+                    except ValueError as exc:
+                        cls = {"category": "unclear", "observations": str(exc)}
+                    if report:
+                        report(idx_obs, len(observations))
+                    classified.append((obs, dict(cls)))
+
+            # Keep only clear visual study slides (strictly drop camera/interview/title/outro frames)
+            material_pairs = [
+                (obs, cls)
+                for obs, cls in classified
+                if cls.get("category") == "material"
+            ]
+            if not material_pairs:
+                material_pairs = [
+                    (obs, cls)
+                    for obs, cls in classified
+                    if cls.get("category") != "camera"
+                ]
+            # Fallback for pure talking-head videos with zero charts/slides: keep up to 4 sparse frames
+            if not material_pairs and classified:
+                step = max(1, len(classified) // 4)
+                material_pairs = classified[::step][:4]
+
+            scenes: list[dict] = []
+            for obs, cls in material_pairs:
+                nearby = [c["cue_id"] for c in cues if c["t"] <= obs.first + 8 and c["end"] >= obs.first - 8]
+                cls_meta = dict(cls, fast_visual=True)
+                scenes.append({
+                    "scene_id": f"S{len(scenes) + 1:04d}",
+                    "time_seconds": obs.first,
+                    "classification": cls_meta,
+                    "cue_ids": nearby,
+                    "width": obs.size[0],
+                    "height": obs.size[1],
+                    "ocr_tokens": obs.tokens,
+                    "local_meaning": {},
+                })
+            scene_data = {
+                "duration_seconds": duration,
+                "cues": cues,
+                "scenes": scenes,
+                "remote_visual_analysis": False,
+            }
+            write_json(local_dir / "scene_data.json", scene_data)
+            write_json(local_dir / "extraction.json", {"sha256": digest(scene_data), "fast_visual": True})
+        else:
+            scene_data = json.loads((local_dir / "scene_data.json").read_text(encoding="utf-8"))
+
+        context_tokens = Budget.context_tokens if backend == "codex" else 200_000
+        budget = Budget(Budget.chars, context_tokens, Budget.output_tokens)
+        effective_tags = normalized_tags if has_document_tags(normalized_tags) else None
+        resolved_hint = (
+            tag_hint
+            if isinstance(tag_hint, str) and tag_hint
+            else (document_tag_prompt_hint(normalized_tags, output_language=output_language) if effective_tags else "")
+        )
+        contract = {
+            "source_sha256": digest(scene_data),
+            "duration_seconds": duration,
+            "model": model,
+            "effort": effort,
+            "backend": backend,
+            "output_language": output_language,
+            "budget": asdict(budget),
+            "tag_hint": resolved_hint,
+            "video_name": video.name,
+            "fast_visual": True,
+            "speech": {
+                "mode": identity["mode"],
+                "video_sha256": identity["video"],
+                "srt_sha256": file_hash(final_srt),
+                "duration_seconds": duration,
+            },
+        }
+        if effective_tags is not None:
+            contract["document_tags"] = effective_tags
+        write_json(document_contract(out), contract)
+
+        windows = _visual_windows(duration, cues)
+        plan_payload = {
+            "plan": "visual_fast",
+            "duration_seconds": duration,
+            "source_sha256": contract["source_sha256"],
+            "remote_images": 0,
+            "windows": windows,
+            "video_name": video.name,
+            "backend": backend,
+            "model": model,
+            "effort": effort,
+            "output_language": output_language,
+            "tag_hint": resolved_hint,
+        }
+        plan_path = out / "plan.json"
+        write_json(plan_path, plan_payload)
+        progress("준비 완료")
+        return plan_path
+
+
+def _load_visual_inputs(run: Path) -> tuple[dict, dict, dict]:
+    """Load plan, contract settings, and real extracted scene_data (compatible with legacy fixtures)."""
+    plan = json.loads((run / "plan.json").read_text(encoding="utf-8"))
+    contract_path = document_contract(run)
+    contract = json.loads(contract_path.read_text(encoding="utf-8")) if contract_path.is_file() else {}
+    scene_data_path = run / "local/scene_data.json"
+    if scene_data_path.is_file():
+        local = json.loads(scene_data_path.read_text(encoding="utf-8"))
+    else:
+        local = json.loads((run / "local/local-input.json").read_text(encoding="utf-8"))
+    return plan, contract, local
+
+
+def _trim_visual_window_scenes(window_data: dict, *, max_scenes: int = 40) -> dict:
+    """Prefer non-camera material slides and cap to max_scenes for clean, fast Visual Study synthesis."""
+    scenes = window_data.get("scenes") or []
+    if not scenes:
+        return window_data
+    material = [sc for sc in scenes if not _scene_is_camera(sc)]
+    pool = material if material else scenes
+    if len(pool) <= max_scenes:
+        picked = pool
+    else:
+        step = (len(pool) - 1) / max(max_scenes - 1, 1)
+        picked = [pool[int(round(i * step))] for i in range(max_scenes)]
+    return {**window_data, "scenes": picked}
+
+
+def _visual_call_dir(visual_dir: Path, idx: int, prompt: str) -> Path:
+    """Return win-NNN, or a fresh preserved suffix if an earlier failed call used a different prompt."""
+    base = visual_dir / f"win-{idx:03d}"
+    prompt_hash = digest(prompt)
+    cand = base
+    rev = 2
+    while (cand / "request.json").is_file():
+        try:
+            req = json.loads((cand / "request.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            req = {}
+        if req.get("prompt") == prompt_hash:
+            return cand
+        # Previous prompt version differs: preserve old directory untouched and pick a new slot
+        cand = visual_dir / f"win-{idx:03d}-r{rev}"
+        rev += 1
+    return cand
+
+
 def finish_visual(run: Path, *, stage=None, call_fn=call_cli) -> Path:
     """Synthesize a Visual Study HTML document from prepared local evidence."""
     run = Path(run).resolve()
-    plan = json.loads((run / "plan.json").read_text(encoding="utf-8"))
-    local = json.loads((run / "local/local-input.json").read_text(encoding="utf-8"))
-    cues = local.get("cues", [])
-    scenes = local.get("scenes", [])
-    scenes_by_id = {sc["scene_id"]: sc for sc in scenes if "scene_id" in sc}
-    windows = plan.get("windows") or [{"start": 0.0, "stop": float(local.get("duration_seconds") or 0.0)}]
-    output_language = plan.get("output_language", DEFAULT_OUTPUT_LANGUAGE)
-    video_name = Path(local.get("video") or "video").name
-    duration = float(local.get("duration_seconds") or 0.0)
-    tag_hint = plan.get("tag_hint")
+    plan, contract, local = _load_visual_inputs(run)
+    cues = local.get("cues") or []
+    scenes = local.get("scenes") or []
+    scenes_by_id = {sc["scene_id"]: sc for sc in scenes if isinstance(sc, dict) and "scene_id" in sc}
+    scene_paths: dict[str, Path] = {}
+    for sid, sc in scenes_by_id.items():
+        img = _scene_image_path(run, sc)
+        if img is not None:
+            scene_paths[sid] = img
 
-    backend = plan.get("backend")
-    model = plan.get("model")
-    effort = plan.get("effort")
+    duration = float(
+        local.get("duration_seconds")
+        or contract.get("duration_seconds")
+        or plan.get("duration_seconds")
+        or 0.0
+    )
+    windows = plan.get("windows") or [{"start": 0.0, "stop": duration}]
+    output_language = (
+        contract.get("output_language")
+        or plan.get("output_language")
+        or DEFAULT_OUTPUT_LANGUAGE
+    )
+    video_name = Path(
+        contract.get("video_name")
+        or plan.get("video_name")
+        or local.get("video")
+        or "video"
+    ).name
+    tag_hint = contract.get("tag_hint") or plan.get("tag_hint")
+
+    model = contract.get("model") or plan.get("model")
+    effort = contract.get("effort") or plan.get("effort")
+    backend = contract.get("backend") or plan.get("backend") or ("codex" if model else None)
     if not (backend and model and effort):
         _, backend, model, effort = synthesis_model(plan.get("synthesis_profile", DEFAULT_SYNTHESIS))
+
+    raw_budget = contract.get("budget")
+    if isinstance(raw_budget, dict) and {"chars", "context_tokens", "output_tokens"} <= set(raw_budget):
+        budget = Budget(
+            int(raw_budget["chars"]),
+            int(raw_budget["context_tokens"]),
+            int(raw_budget["output_tokens"]),
+        )
+    else:
+        budget = Budget(
+            Budget.chars,
+            Budget.context_tokens if backend == "codex" else 200_000,
+            Budget.output_tokens,
+        )
 
     visual_dir = run / "visual"
     visual_dir.mkdir(parents=True, exist_ok=True)
     raw_parts: list[dict] = []
+    pending = [dict(w) for w in windows]
     stage_ctx = stage("시각화 문서 정리", "cloud") if stage else nullcontext(lambda done, total: None)
     with stage_ctx as report:
-        total = len(windows)
-        report(0, total)
-        for idx, win in enumerate(windows):
-            window_data = bounds_data(
-                local,
-                float(win.get("read_start", win["start"])),
-                float(win["stop"]),
+        idx = 0
+        while pending:
+            report(len(raw_parts), len(raw_parts) + len(pending))
+            win = pending.pop(0)
+            w_start = float(win["start"])
+            w_stop = float(win["stop"])
+            w_read = float(win.get("read_start", w_start))
+            window_data = _trim_visual_window_scenes(
+                bounds_data(local, w_read, w_stop)
             )
             evidence_text = representation(
-                window_data, plan.get("route", "g2"), output_language=output_language
+                window_data, win.get("route") or plan.get("route", "g2"), output_language=output_language
             )
             prompt = _visual_prompt(
                 evidence_text,
                 output_language=output_language,
                 window_index=idx,
-                window_count=total,
+                window_count=len(raw_parts) + len(pending) + 1,
                 video_name=video_name,
                 tag_hint=tag_hint,
             )
-            response = call_fn(
-                visual_dir / f"win-{idx:03d}",
-                prompt,
-                Budget(),
-                model,
-                effort,
-                backend=backend,
-            )
-            if not isinstance(response, dict):
-                raise ValueError("시각화 문서 응답이 JSON 객체 형식이 아닙니다")
+            call_dir = _visual_call_dir(visual_dir, idx, prompt)
+            try:
+                response = call_fn(
+                    call_dir,
+                    prompt,
+                    budget,
+                    model,
+                    effort,
+                    backend=backend,
+                )
+                if not isinstance(response, dict):
+                    raise ValueError("시각화 문서 응답이 JSON 객체 형식이 아닙니다")
+            except InputLimit:
+                if w_stop - w_start <= 120.0:
+                    raise
+                mid = (w_start + w_stop) / 2.0
+                pending = [
+                    {**win, "start": w_start, "stop": mid, "read_start": w_read, "part": True},
+                    {**win, "start": mid, "stop": w_stop, "read_start": max(w_start, mid - 60.0), "part": True},
+                    *pending,
+                ]
+                continue
+            except (json.JSONDecodeError, ValueError) as exc:
+                write_json(call_dir / "validation-error.json", {"error": str(exc)})
+                repair_note = (
+                    f"\nIMPORTANT JSON REPAIR: The previous response failed JSON/schema validation ({exc}). "
+                    "Return ONLY one strictly valid RFC 8259 JSON object. Every object property name must be in double quotes, "
+                    'every `table` block MUST have both `"headers": [...]` and `"rows": [[...]]`, '
+                    'escape any double quotes inside strings as \\" (or use single quotes), and include no trailing commas.'
+                )
+                repair_prompt = prompt + repair_note
+                repair_dir = call_dir / "repair"
+                attempt = 1
+                while (repair_dir / "validation-error.json").exists():
+                    attempt += 1
+                    repair_dir = call_dir / f"repair-{attempt}"
+                try:
+                    response = call_fn(
+                        repair_dir,
+                        repair_prompt,
+                        budget,
+                        model,
+                        effort,
+                        backend=backend,
+                    )
+                    if not isinstance(response, dict):
+                        raise ValueError("시각화 문서 응답이 JSON 객체 형식이 아닙니다")
+                except (json.JSONDecodeError, ValueError) as second:
+                    write_json(repair_dir / "validation-error.json", {"error": str(second)})
+                    raise
             raw_parts.append(response)
-            report(idx + 1, total)
+            idx += 1
+            report(len(raw_parts), len(raw_parts) + len(pending))
 
-    doc = _normalize_visual_doc(raw_parts, video_name=video_name, scenes_by_id=scenes_by_id)
+    doc = _normalize_visual_doc(
+        raw_parts,
+        video_name=video_name,
+        scenes_by_id=scenes_by_id,
+        scene_paths=scene_paths,
+    )
     cited_ids = []
     for sec in doc["sections"]:
         for blk in sec["blocks"]:
@@ -969,11 +1546,8 @@ def finish_visual(run: Path, *, stage=None, call_fn=call_cli) -> Path:
     image_rel_map: dict[str, str] = {}
     scene_sources: dict[str, str] = {}
     for sid in cited_ids:
-        src_rel = scenes_by_id[sid].get("image")
-        if not src_rel:
-            continue
-        src_path = (run / "local" / src_rel).resolve()
-        if src_path.is_file():
+        src_path = scene_paths.get(sid)
+        if src_path is not None and src_path.is_file():
             rel_out = f"images/{src_path.name}"
             image_rel_map[sid] = rel_out
             scene_sources[sid] = str(src_path)

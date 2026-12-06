@@ -616,13 +616,13 @@ def call_cli(directory, prompt, budget, model, effort, *, backend, previous=None
             write_json(
                 receipt,
                 {
-                    "status": "bad_json",
+                    "status": "invalid_json",
                     "input_characters": intent_chars,
                     "usage": [api_usage] if api_usage else [],
                     "answer_sha256": answer_hash,
                 },
             )
-            raise RuntimeError(f"{label} 응답 JSON 파싱 실패: {directory}")
+            raise
         write_json(
             receipt,
             {

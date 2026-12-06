@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertCircle, AudioLines, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Trash2 } from 'lucide-react'
+import { AlertCircle, AudioLines, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Trash2, Volume2, VolumeX } from 'lucide-react'
 import { Workspace } from './workspace'
 import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings } from './api'
 import { type Lang, LangProvider, UI_LANGUAGES, translateCliError, useLang } from './i18n'
+import { loadSoundEnabled, playCompletionChime, saveSoundEnabled, unlockAudioOnGesture } from './sound'
 import { Modal } from './ui'
 import './style.css'
 
@@ -273,9 +274,47 @@ function App() {
   const [onboardingChecked, setOnboardingChecked] = useState(false)
   const [testingCli, setTestingCli] = useState<string | null>(null)
   const [cliTestError, setCliTestError] = useState('')
+  const [soundOn, setSoundOn] = useState(() => loadSoundEnabled())
+  const prevJobStates = useRef<Map<string, string> | null>(null)
   const settings = useQuery({
     queryKey: ['settings'], queryFn: () => api<Settings>('/settings'), refetchInterval: 15000,
   })
+  const jobsWatch = useQuery({
+    queryKey: ['jobs'],
+    queryFn: () => api<{ id: string; state: string }[]>('/jobs'),
+    refetchInterval: 3000,
+  })
+  useEffect(() => {
+    const unlock = () => unlockAudioOnGesture()
+    window.addEventListener('pointerdown', unlock, { once: true })
+    window.addEventListener('keydown', unlock, { once: true })
+    return () => {
+      window.removeEventListener('pointerdown', unlock)
+      window.removeEventListener('keydown', unlock)
+    }
+  }, [])
+  useEffect(() => {
+    const list = jobsWatch.data
+    if (!list) return
+    const nextMap = new Map<string, string>()
+    for (const item of list) nextMap.set(item.id, item.state)
+    const prev = prevJobStates.current
+    prevJobStates.current = nextMap
+    if (!prev || !soundOn) return
+    const active = new Set(['queued', 'running', 'cloud_queued', 'export_queued'])
+    const done = new Set(['saved', 'prepared'])
+    const justCompleted = list.some(item => done.has(item.state) && active.has(prev.get(item.id) ?? ''))
+    if (justCompleted) {
+      playCompletionChime()
+    }
+  }, [jobsWatch.data, soundOn])
+
+  function toggleSound() {
+    const next = !soundOn
+    setSoundOn(next)
+    saveSoundEnabled(next)
+    if (next) playCompletionChime()
+  }
   const lastDocument = useRef('#documents')
   const job = new URLSearchParams(route.slice(1)).get('document')
   const reading = route === '#documents' || !!job
@@ -384,6 +423,13 @@ function App() {
               })()}
             </select>
           </label>
+          <button type="button" className={'button sound-toggle-btn' + (soundOn ? ' is-on' : '')}
+            title={soundOn ? t('soundNotifyOn') : t('soundNotifyOff')}
+            aria-label={soundOn ? t('soundNotifyOn') : t('soundNotifyOff')}
+            aria-pressed={soundOn}
+            onClick={toggleSound}>
+            {soundOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+          </button>
           <label className="lang-picker" title={t('interfaceLanguage')}>
             <Globe size={15} aria-hidden="true" />
             <select aria-label={t('interfaceLanguage')} value={lang}

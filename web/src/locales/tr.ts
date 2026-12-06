@@ -363,4 +363,6 @@ export const tr: Messages = {
   chatStageWriting: 'Yanıt yazılıyor…',
   customAiNameHint: 'Menüde görünecek serbest ad',
   customAiModelHint: 'Sağlayıcının resmi kimliği veya ollama list tam adı',
+  soundNotifyOn: 'Tamamlanma sesi: Açık (kapatmak için tıklayın)',
+  soundNotifyOff: 'Tamamlanma sesi: Kapalı (açmak için tıklayın)',
 }

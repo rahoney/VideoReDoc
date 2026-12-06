@@ -136,7 +136,98 @@ def _bundle_video_key(bundle_dir: Path, manifest: dict, data_path: Path) -> str:
     return f"name:{stem or bundle_dir.name.casefold()}"
 
 
-def _is_knowledge_bundle(path: Path) -> tuple[dict, Path] | None:
+_HTML_TAG_RE = re.compile(r"</?(?:em|mark|strong|b|code|span|br)\b[^>]*>", re.I)
+_TIME_PART_RE = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})")
+
+
+def _strip_inline_html(text: str) -> str:
+    return _HTML_TAG_RE.sub("", str(text or "")).strip()
+
+
+def _parse_visual_range(text: str) -> tuple[float, float]:
+    parts = _TIME_PART_RE.findall(str(text or ""))
+    if not parts:
+        return (0.0, 0.0)
+    vals = [(int(h) if h else 0) * 3600.0 + int(m) * 60.0 + int(s) for h, m, s in parts[:2]]
+    return (vals[0], vals[1] if len(vals) > 1 else vals[0])
+
+
+def _visual_sections_from_json(data: dict) -> list[tuple[str, str, float, float, str]]:
+    """Extract searchable (section_id, heading, start_sec, stop_sec, body) tuples from visual.json."""
+    out: list[tuple[str, str, float, float, str]] = []
+    overview_parts: list[str] = []
+    lead = _strip_inline_html(data.get("lead") or "")
+    if lead:
+        overview_parts.append(lead)
+    goals = [_strip_inline_html(g) for g in (data.get("goals") or []) if str(g).strip()]
+    if goals:
+        overview_parts.append("\n".join(f"- {g}" for g in goals))
+    prereq = data.get("prerequisites")
+    if isinstance(prereq, dict):
+        need = [str(x).strip() for x in (prereq.get("need") or []) if str(x).strip()]
+        rel = [str(x).strip() for x in (prereq.get("related") or []) if str(x).strip()]
+        if need or rel:
+            overview_parts.append(" · ".join([*need, *rel]))
+    terms = [
+        f"{_strip_inline_html(pair[0])}: {_strip_inline_html(pair[1])}"
+        for pair in (data.get("terms") or [])
+        if isinstance(pair, (list, tuple)) and len(pair) >= 2 and str(pair[0]).strip()
+    ]
+    if terms:
+        overview_parts.append("\n".join(terms))
+    final_lines = [_strip_inline_html(x) for x in (data.get("final") or []) if str(x).strip()]
+    if final_lines:
+        overview_parts.append("\n".join(final_lines))
+    if overview_parts:
+        title = _strip_inline_html(data.get("title") or "Overview") or "Overview"
+        out.append(("overview", title[:100], 0.0, 0.0, "\n\n".join(overview_parts)))
+
+    for idx, sec in enumerate(data.get("sections") or [], start=1):
+        if not isinstance(sec, dict):
+            continue
+        sec_id = str(sec.get("id") or f"s{idx}")
+        heading = _strip_inline_html(sec.get("heading") or f"Section {idx}")[:100]
+        start_sec, stop_sec = _parse_visual_range(str(sec.get("time_range") or ""))
+        chunks: list[str] = []
+        for blk in sec.get("blocks") or []:
+            if not isinstance(blk, dict):
+                continue
+            btype = str(blk.get("type") or "").lower()
+            if btype in {"p", "sm", "say", "vid", "key"}:
+                txt = _strip_inline_html(blk.get("text") or "")
+                lbl = _strip_inline_html(blk.get("label") or "")
+                if txt:
+                    chunks.append(f"{lbl}: {txt}" if lbl else txt)
+            elif btype == "pts":
+                items = [_strip_inline_html(x) for x in (blk.get("items") or []) if str(x).strip()]
+                if items:
+                    chunks.append("\n".join(f"- {i}" for i in items))
+            elif btype == "fig":
+                cap = _strip_inline_html(blk.get("caption") or "")
+                if cap:
+                    chunks.append(cap)
+            elif btype == "table":
+                headers = " | ".join(_strip_inline_html(c) for c in (blk.get("headers") or []))
+                rows = [
+                    " | ".join(_strip_inline_html(cell) for cell in r)
+                    for r in (blk.get("rows") or [])[:40]
+                    if isinstance(r, list) and r
+                ]
+                tbl_txt = "\n".join(x for x in (headers, *rows) if x)
+                if tbl_txt:
+                    chunks.append(tbl_txt)
+            elif btype == "eq":
+                tex = str(blk.get("tex") or "").strip()
+                cap = _strip_inline_html(blk.get("caption") or "")
+                if tex or cap:
+                    chunks.append(" — ".join(x for x in (tex, cap) if x))
+        body = "\n\n".join(c for c in chunks if c)
+        if heading or body:
+            out.append((sec_id, heading, start_sec, stop_sec, body))
+    return out
+
+
+def _is_searchable_bundle(path: Path) -> tuple[dict, Path, str] | None:
     manifest_path = path / "export_manifest.json"
     if not manifest_path.is_file():
         return None
@@ -147,6 +238,9 @@ def _is_knowledge_bundle(path: Path) -> tuple[dict, Path] | None:
     if not isinstance(manifest, dict) or manifest.get("status") != "final":
         return None
     if manifest.get("kind") == "visual":
+        vjson = path / "visual.json"
+        if vjson.is_file():
+            return manifest, vjson, "visual"
         return None
     roles = manifest_role_files(manifest)
     data_rel = roles.get("data.json") or ("data.json" if (path / "data.json").is_file() else None)
@@ -155,14 +249,14 @@ def _is_knowledge_bundle(path: Path) -> tuple[dict, Path] | None:
     data_path = path / data_rel
     if not data_path.is_file():
         return None
-    return manifest, data_path
+    return manifest, data_path, "document"
 
 
 def discover_latest_knowledge_docs(
     export_roots: list[Path],
     dest_to_job_id: dict[str, str],
 ) -> list[dict]:
-    """Scan export directories and return only the latest Knowledge Document per video."""
+    """Scan export directories and return the latest Knowledge & Visual Document per (kind, video)."""
     by_video: dict[str, dict] = {}
     seen_paths: set[str] = set()
     for parent in export_roots:
@@ -175,16 +269,17 @@ def discover_latest_knowledge_docs(
             if resolved in seen_paths:
                 continue
             seen_paths.add(resolved)
-            found = _is_knowledge_bundle(child)
+            found = _is_searchable_bundle(child)
             if found is None:
                 continue
-            manifest, data_path = found
+            manifest, data_path, doc_kind = found
             manifest_path = child / "export_manifest.json"
             try:
                 st = manifest_path.stat()
             except OSError:
                 continue
             vkey = _bundle_video_key(child, manifest, data_path)
+            dedup_key = f"{doc_kind}:{vkey}"
             doc_id = dest_to_job_id.get(str(child)) or dest_to_job_id.get(resolved) or (
                 "existing-" + sha256(str(child).encode()).hexdigest()[:24]
             )
@@ -192,16 +287,17 @@ def discover_latest_knowledge_docs(
             entry = {
                 "doc_path": resolved,
                 "doc_id": doc_id,
+                "doc_kind": doc_kind,
                 "title": title,
-                "video_key": vkey,
+                "video_key": dedup_key,
                 "mtime_ns": st.st_mtime_ns,
                 "manifest_size": st.st_size,
                 "data_path": data_path,
                 "output_language": str(manifest.get("output_language") or DEFAULT_OUTPUT_LANGUAGE),
             }
-            prev = by_video.get(vkey)
+            prev = by_video.get(dedup_key)
             if prev is None or entry["mtime_ns"] > prev["mtime_ns"]:
-                by_video[vkey] = entry
+                by_video[dedup_key] = entry
     docs = list(by_video.values())
     docs.sort(key=lambda item: item["mtime_ns"], reverse=True)
     return docs
@@ -553,6 +649,7 @@ class LibraryIndex:
             conn.execute("""CREATE TABLE IF NOT EXISTS docs (
                 doc_path TEXT PRIMARY KEY,
                 doc_id TEXT NOT NULL,
+                doc_kind TEXT NOT NULL DEFAULT 'document',
                 title TEXT NOT NULL,
                 video_key TEXT NOT NULL,
                 mtime_ns INTEGER NOT NULL,
@@ -564,6 +661,7 @@ class LibraryIndex:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 doc_path TEXT NOT NULL,
                 doc_id TEXT NOT NULL,
+                doc_kind TEXT NOT NULL DEFAULT 'document',
                 doc_title TEXT NOT NULL,
                 section_id TEXT NOT NULL,
                 heading TEXT NOT NULL,
@@ -571,6 +669,11 @@ class LibraryIndex:
                 stop_sec REAL NOT NULL,
                 body TEXT NOT NULL
             )""")
+            # Safe schema upgrade for existing search.sqlite databases created before visual indexing
+            for tbl in ("docs", "sections"):
+                cols = {r[1] for r in conn.execute(f"PRAGMA table_info({tbl})")}
+                if "doc_kind" not in cols:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN doc_kind TEXT NOT NULL DEFAULT 'document'")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sections_doc ON sections(doc_path)")
             conn.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS sections_fts USING fts5(
                 doc_title, heading, body,
@@ -602,6 +705,7 @@ class LibraryIndex:
                     and prev["mtime_ns"] == entry["mtime_ns"]
                     and prev["manifest_size"] == entry["manifest_size"]
                     and prev["doc_id"] == entry["doc_id"]
+                    and prev.get("doc_kind", "document") == entry.get("doc_kind", "document")
                 ):
                     continue
                 if prev is not None:
@@ -611,6 +715,7 @@ class LibraryIndex:
             rows = [
                 {
                     "doc_id": r["doc_id"],
+                    "doc_kind": r["doc_kind"] if "doc_kind" in r.keys() else "document",
                     "title": r["title"],
                     "section_count": r["section_count"],
                     "output_language": r["output_language"],
@@ -634,36 +739,49 @@ class LibraryIndex:
             data = json.loads(entry["data_path"].read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        sections = data.get("sections") or []
-        tables = data.get("tables") or []
+        doc_kind = entry.get("doc_kind", "document")
+        if doc_kind == "visual":
+            extracted = _visual_sections_from_json(data)
+        else:
+            tables = data.get("tables") or []
+            extracted = [
+                (
+                    str(sec.get("id") or ""),
+                    _section_heading(sec),
+                    float(sec.get("start") or 0.0),
+                    float(sec.get("stop") or 0.0),
+                    _section_plain_text(sec, tables),
+                )
+                for sec in (data.get("sections") or [])
+            ]
         conn.execute(
-            """INSERT INTO docs(doc_path, doc_id, title, video_key, mtime_ns, manifest_size, section_count, output_language)
-               VALUES(?,?,?,?,?,?,?,?)""",
+            """INSERT INTO docs(doc_path, doc_id, doc_kind, title, video_key, mtime_ns, manifest_size, section_count, output_language)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
             (
                 entry["doc_path"],
                 entry["doc_id"],
+                doc_kind,
                 entry["title"],
                 entry["video_key"],
                 entry["mtime_ns"],
                 entry["manifest_size"],
-                len(sections),
+                len(extracted),
                 entry["output_language"],
             ),
         )
-        for sec in sections:
-            heading = _section_heading(sec)
-            body = _section_plain_text(sec, tables)
+        for sec_id, heading, start_sec, stop_sec, body in extracted:
             cur = conn.execute(
-                """INSERT INTO sections(doc_path, doc_id, doc_title, section_id, heading, start_sec, stop_sec, body)
-                   VALUES(?,?,?,?,?,?,?,?)""",
+                """INSERT INTO sections(doc_path, doc_id, doc_kind, doc_title, section_id, heading, start_sec, stop_sec, body)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
                 (
                     entry["doc_path"],
                     entry["doc_id"],
+                    doc_kind,
                     entry["title"],
-                    str(sec.get("id") or ""),
+                    sec_id,
                     heading,
-                    float(sec.get("start") or 0.0),
-                    float(sec.get("stop") or 0.0),
+                    start_sec,
+                    stop_sec,
                     body,
                 ),
             )
@@ -753,6 +871,7 @@ class LibraryIndex:
         hits = [
             {
                 "doc_id": r["doc_id"],
+                "doc_kind": r.get("doc_kind", "document"),
                 "doc_title": r["doc_title"],
                 "section_id": r["section_id"],
                 "heading": r["heading"],
@@ -788,6 +907,7 @@ class LibraryIndex:
         return [
             {
                 "doc_id": r["doc_id"],
+                "doc_kind": r["doc_kind"] if "doc_kind" in r.keys() else "document",
                 "doc_title": r["doc_title"],
                 "section_id": r["section_id"],
                 "heading": r["heading"],
@@ -1208,6 +1328,7 @@ def stream_library_chat(
         {
             "index": idx,
             "doc_id": h["doc_id"],
+            "doc_kind": h.get("doc_kind", "document"),
             "doc_title": h["doc_title"],
             "section_id": h["section_id"],
             "heading": h["heading"],

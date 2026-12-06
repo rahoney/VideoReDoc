@@ -361,6 +361,8 @@ export const en = {
   chatStageWriting: 'Writing response…',
   customAiNameHint: 'Any label you want shown in the menu',
   customAiModelHint: 'Exact official provider ID or `ollama list` name',
+  soundNotifyOn: 'Completion chime: On (click to mute)',
+  soundNotifyOff: 'Completion chime: Off (click to enable)',
 } as const
 
 export type MessageKey = keyof typeof en

@@ -363,4 +363,6 @@ export const ko: Messages = {
   chatStageWriting: '답변을 작성 중…',
   customAiNameHint: '메뉴에 표시할 자유로운 별명 (임의 입력)',
   customAiModelHint: '공급자 공식 모델 ID 또는 ollama list의 정확한 이름',
+  soundNotifyOn: '작업 완료 알림음: 켜짐 (클릭해 끄기)',
+  soundNotifyOff: '작업 완료 알림음: 꺼짐 (클릭해 켜기 · 미리듣기)',
 }

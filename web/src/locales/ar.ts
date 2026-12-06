@@ -363,4 +363,6 @@ export const ar: Messages = {
   chatStageWriting: 'جارٍ كتابة الإجابة…',
   customAiNameHint: 'أي اسم اختياري للعرض في القائمة',
   customAiModelHint: 'المعرّف الرسمي للمزود أو الاسم الدقيق في ollama list',
+  soundNotifyOn: 'صوت اكتمال المهمة: مُفعّل (انقر للكتم)',
+  soundNotifyOff: 'صوت اكتمال المهمة: متوقف (انقر للتفعيل)',
 }

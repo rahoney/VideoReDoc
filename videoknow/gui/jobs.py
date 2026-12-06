@@ -33,7 +33,7 @@ from ..subtitles import (
     export_subtitle_file, finish_subtitle, needs_translation, prepare_subtitle,
     resolve_subtitle_export_path, verify_subtitle_export,
 )
-from ..visual import export_visual, finish_visual, verify_visual_export
+from ..visual import export_visual, finish_visual, prepare_visual, verify_visual_export
 
 _WINDOWS_RESERVED_NAME_RE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.IGNORECASE)
 _EXPORT_NAME_LENGTH = 100
@@ -54,8 +54,9 @@ OPTIONS = {
 }
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 LOCAL_STAGES = ("음성 전사", "화면 캡처", "OCR", "화면 분류", "화면 의미 분석")
+VISUAL_LOCAL_STAGES = ("음성 전사", "화면 캡처", "OCR", "화면 분류")
 DOCUMENT_STAGES = (*LOCAL_STAGES, "최종 문서 정리", "근거 확인", "최종 저장")
-VISUAL_STAGES = (*LOCAL_STAGES, "시각화 문서 정리", "최종 저장")
+VISUAL_STAGES = (*VISUAL_LOCAL_STAGES, "시각화 문서 정리", "최종 저장")
 SUBTITLE_LOCAL_STAGES = ("음성 전사", "최종 저장")
 SUBTITLE_TRANSLATE_STAGES = ("음성 전사", "자막 번역", "최종 저장")
 ACTIVE_STATES = frozenset({"queued", "running", "cloud_queued", "export_queued", "cleaning"})
@@ -894,13 +895,13 @@ def execute_job(jobs, row, slots):
                 video = checked_file(folder, read(folder / "video.json")["file"])
                 srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
                 doc_options = {k: v for k, v in options.items() if k != "output_mode"}
-                document(video, run, srt=srt, stage=stage, defer_synthesis=True,
-                         progress=engine_progress, **doc_options)
-                mark_finished(LOCAL_STAGES)
+                prepare_visual(video, run, srt=srt, stage=stage,
+                               progress=engine_progress, **doc_options)
+                mark_finished(VISUAL_LOCAL_STAGES)
                 jobs.update(key, state="cloud_queued")
                 return
             if row["state"] == "cloud_queued":
-                mark_finished(LOCAL_STAGES)
+                mark_finished(VISUAL_LOCAL_STAGES)
                 finish_visual(run, stage=stage)
             mark_finished(VISUAL_STAGES[:-1])
             progress("최종 저장")

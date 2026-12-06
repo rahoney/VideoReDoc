@@ -363,4 +363,6 @@ export const pt: Messages = {
   chatStageWriting: 'Escrevendo resposta…',
   customAiNameHint: 'Qualquer nome livre para exibir no menu',
   customAiModelHint: 'ID oficial do provedor ou nome exato de ollama list',
+  soundNotifyOn: 'Som ao concluir: Ativado (clique para silenciar)',
+  soundNotifyOff: 'Som ao concluir: Desativado (clique para ativar)',
 }

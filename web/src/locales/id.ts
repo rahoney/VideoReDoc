@@ -363,4 +363,6 @@ export const id: Messages = {
   chatStageWriting: 'Menulis jawaban…',
   customAiNameHint: 'Nama bebas untuk ditampilkan di menu',
   customAiModelHint: 'ID resmi penyedia atau nama persis dari ollama list',
+  soundNotifyOn: 'Bunyi selesai: Aktif (klik untuk bisukan)',
+  soundNotifyOff: 'Bunyi selesai: Nonaktif (klik untuk aktifkan)',
 }

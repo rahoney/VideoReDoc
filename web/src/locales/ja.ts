@@ -363,4 +363,6 @@ export const ja: Messages = {
   chatStageWriting: '回答を作成中…',
   customAiNameHint: 'メニューに表示する自由な名前',
   customAiModelHint: 'プロバイダー公式IDまたは ollama list の正確な名前',
+  soundNotifyOn: '完了通知音: オン（クリックでミュート）',
+  soundNotifyOff: '完了通知音: オフ（クリックでオン）',
 }
