@@ -4,7 +4,7 @@
 
 # VideoReDoc
 
-**Turn long videos into self-contained, source-verified knowledge documents — combining local GPU visual extraction with text-only LLM synthesis.**
+**Turn long videos into source-verified knowledge documents, visual study guides, subtitles, and an AI-searchable library — combining local GPU visual extraction with text-only LLM synthesis.**
 
 <p>
   <b>English</b> &nbsp;|&nbsp; <a href="README.ko.md">한국어 (Korean)</a>
@@ -16,11 +16,13 @@
   <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
   <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
   <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
+  <img src="https://img.shields.io/badge/Modes-Knowledge%20%C2%B7%20Visual%20%C2%B7%20Subtitle-0d9488?style=flat-square" alt="3 Modes" />
   <img src="https://img.shields.io/badge/Privacy-Zero%20Remote%20Image%20Upload-0f766e?style=flat-square" alt="Zero Remote Image Upload" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-1d5f9e?style=flat-square" alt="License: AGPL v3" /></a>
 </p>
 
 [About](#-about-videoredoc) ·
+[3 Output Modes & AI Chat](#-3-output-modes--built-in-ai-chat) ·
 [Key Features](#-key-features) ·
 [Why VideoReDoc?](#-why-videoredoc) ·
 [Architecture & Tech Stack](#-architecture--tech-stack) ·
@@ -40,8 +42,23 @@ Videos pack valuable information not only into spoken narration and dialogue, bu
 
 - **Understand without rewatching**: Capture the full flow, claims, numbers, and steps without omissions so you can read and grasp everything without opening the video again.
 - **Ask & learn with conversational AI**: Drop the generated files (`knowledge.md`, `data.json`, `evidence.jsonl`) into ChatGPT, Claude, Gemini, or any LLM to have accurate conversations and Q&A grounded in the video—especially effective for screen-critical topics like **stock/financial chart analysis, coding, and software tutorials**.
-- **Searchable, timestamped video archiving**: Archive videos as structured documents so you can instantly find *which video* and *exact timestamp* covered a specific topic, number, or explanation.
+- **Archive like a personal document DB**: Store completed videos as a **searchable, timestamped local document database**—find *which video* and *exact timestamp* covered a topic, figure, or decision without ever reopening the video files.
 - **Lossless-intent comprehensive summaries**: Ideal whenever you want a thorough, verifiable summary that leaves nothing important behind.
+
+---
+
+## 🧭 3 Output Modes & Built-in AI Chat
+
+![VideoReDoc 3-in-1 Local Video-to-Knowledge Workflow](assets/workflow-overview-en.png)
+
+Switch modes at the top of the **Workspace**, then search and converse with your entire library inside **Documents**:
+
+| Mode / Feature | Best For | Pipeline & Deliverables |
+|---|---|---|
+| 📘 **Knowledge Document** | Lossless-intent archiving, fact-checked study, and feeding grounded context to AI | Full local STT + dense change detection + GPU OCR + 2-stage local VLMs (`MiniCPM-V` → `LFM3-VL`) + 3-pass grounded synthesis (`Ledger → Draft → Audit`) + `verify.py` → `knowledge.md`, `data.json`, `evidence.jsonl`, `images/*.webp`, `graphs.html` |
+| 🎨 **Visual Study Document** | Fast, magazine-style reading for **study, briefing, and team sharing** with inline slides & lightbox zoom | Lightweight 6-stage pipeline: STT + ≤40 keyframes + pixel similarity dedup + GPU OCR + strict `MiniCPM-V` slide gate (drops presenter faces/ads/outros, **skips heavy `LFM3-VL`** for ~20–30× faster visual prep) → responsive `visual.html`, `visual.json`, `images/*.webp` |
+| 🎬 **Subtitle Generator (`.srt`)** | Standalone `.srt` extraction or 12-language timestamp-preserving translation | Local STT only (zero remote AI calls for original language) or chunked JSON translation with automatic retry/binary-split → `<video>.<lang>.srt` in export root |
+| 💬 **Library Search & AI Chat** | Asking questions, comparing multiple videos, fact-checking, and generating charts/files | SQLite FTS5 + Korean/CJK search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + universal DuckDuckGo/Tavily fallback; interactive SVG charts, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export |
 
 ---
 
@@ -50,12 +67,13 @@ Videos pack valuable information not only into spoken narration and dialogue, bu
 | Area | Highlights |
 |---|---|
 | 🔒 **Zero Remote Image Upload** | Videos, audio tracks, and captured frames stay 100% on your machine. Only structured transcripts, OCR text, and local visual observations leave the device. |
-| 🎯 **Smart 2-Stage Local Visual Gating** | Grayscale change blocks, corner PIP presenter-motion masking, and multi-angle camera/ad deduplication precede `MiniCPM-V` classification, so `LFM3-VL` analyzes **only distinct data slides** (charts, tables, UI, code). |
+| 🎯 **Smart 2-Stage Local Visual Gating** | Grayscale change blocks, corner PIP presenter-motion masking, perceptual dedup, and `MiniCPM-V` classification filter out presenter faces, ads, subtitles, and intros. Knowledge mode runs `LFM3-VL` on distinct data slides; Visual mode skips `LFM3-VL` for rapid ~1-minute visual prep. |
 | 🧩 **4 GiB+ VRAM Isolated GPU Workers** | RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before `llama-server` loads local VLMs sequentially. |
-| ⚡ **Lossless Packing & Prompt Caching** | Dictionary + bounded delta OCR compression trims token overhead, ≥30 min videos auto-split into ≤25 min overlapping windows, and shared window context is cached across 3-pass synthesis. |
-| ✅ **Source Citations & Automated Fact Checks** | 3-pass grounded synthesis (`Ledger → Draft → Audit`) attaches `cue_ids`/`scene_ids` to every block, table, and chart, followed by automated number/unit/date cross-checking (`verify.py`). |
-| 🎬 **Subtitle Generator & Translator (`.srt`)** | Switch between **Knowledge Document** and **Subtitle Generator** at the top of the Workspace to extract `.srt` files locally (with zero remote AI calls when keeping the original language) or translate into 12 languages with exact timestamp preservation, saved directly to your export folder root (`<video>.<lang>.srt`) with 1-click download. |
-| 🖥️ **12-Language Web GUI & Startup CLI Check** | Built-in React workspace & reader in 12 languages (English, Korean, Japanese, Simplified/Traditional Chinese, Spanish, French, German, Portuguese, Indonesian, Turkish, and Arabic RTL), parallel startup AI CLI check & model setup modal, 22 topic / 4 format / 9 screen tags with batch apply-to-all, real-time progress, and automatic Windows export folder sync. |
+| ⚡ **Prompt Caching & Token Efficiency** | Lossless OCR packing, auto-windowing (≤25m), `CACHE_BREAK` bit-identical static prefix KV caching (Claude 1h / Anthropic / OpenAI / Gemini), chat history observation masking, rolling episodic thread memory, and fast-path intent routing. |
+| ✅ **Source Citations, Auto-Repair & Fact Checks** | 3-pass grounded synthesis + `verify.py` for Knowledge docs; automatic `InputLimit` window splitting and JSON/schema repair across Knowledge, Visual, Subtitle, and Custom API jobs. |
+| 🔌 **Built-in CLIs + UI Custom API / Local LLM Setup** | Use signed-in **Codex** (`Sol / Terra / Luna`), **Antigravity** (`Carbon / Neon / Hydrogen`), and **Claude** (`Opus / Sonnet / Haiku`), OR add up to **3 Custom API / Local LLM slots** (OpenAI-compatible, Anthropic, Gemini, **Ollama / LM Studio**) directly from the **Model Setup** modal — `.env` is created/updated automatically with live connection tests. |
+| 🌐 **Native Web Search & Rich Visual Chat** | Built-in CLIs use native web search (`codex --search`, Claude `WebSearch/WebFetch`, Antigravity `search_web`); Custom/Local LLMs use server-side Tavily/Brave/DuckDuckGo/Wikipedia. Chat renders interactive SVG charts, KPI cards, step cards, Mermaid 12 diagrams, colored callouts, and saves generated HTML/SVG/code files directly to your export folder. |
+| 🖥️ **12-Language Web GUI & Completion Chime** | Full 12-language UI (incl. Arabic RTL), clean hash-free export folder names, mode filter pills, real-time CLI progress stages & elapsed timer, and a pleasant Web Audio completion chime with a header mute/unmute toggle. |
 
 ---
 
@@ -73,6 +91,17 @@ Videos pack valuable information not only into spoken narration and dialogue, bu
 | **Fact & Citation Verification** | ❌ Manual hallucination check | ❌ Weak traceability back to frames | ✅ Per-block `cue_ids`/`scene_ids` + automated verifier |
 | **Deliverables** | Plain summary text | Unstructured markdown | ✅ `knowledge.md` + `data.json` + `evidence.jsonl` + `.webp` + `graphs.html` |
 
+### Comparison with Commercial Services
+
+| Dimension | Subtitle / Transcription SaaS<br/>*(Vrew, Clova Note, Notta, etc.)* | YouTube Summarizers<br/>*(Lilys AI, Eightify, Glasp)* | Cloud Research Tools<br/>*(NotebookLM, etc.)* | **VideoReDoc (Open-Source Local-First)** |
+|---|---|---|---|---|
+| **Local / Private Videos** | ✅ Uploads audio/video to cloud | △ Mostly YouTube URLs or cloud upload | △ Cloud upload required; no local frame OCR | ✅ **Any local video** (`.mp4/.mkv/.mov`) processed 100% locally |
+| **On-Screen Charts, Code & UI** | ❌ Audio transcript only | ❌ Primarily transcript-based | ❌ Transcript/text-based | ✅ **Local OCR + VLM** preserves screen-only numbers, tables & slides |
+| **Privacy & File Ownership** | Cloud servers · usage limits | Cloud servers | Cloud servers | ✅ **Zero video/image uploads**; all files stay permanently on your PC |
+| **All-in-One Deliverables** | `.srt` / plain transcript | Web summary notes | Web Q&A / Audio overview | ✅ **3 modes + DB**: Knowledge Doc + Visual Briefing HTML + `.srt` + AI Chat |
+| **AI Model Freedom** | Fixed vendor engine | Fixed vendor models | Fixed vendor model | ✅ **Codex · Claude · Antigravity · Custom API · Local GPU LLM (Ollama)** |
+| **Cost & Limits** | Monthly subscription · minute caps | Monthly subscription · credit caps | Usage tiers · platform lock-in | Local GPU setup · **free open-source (AGPL v3)**, no minute/file limits |
+
 ---
 
 ## 🏗️ Architecture & Tech Stack
@@ -84,12 +113,12 @@ Videos pack valuable information not only into spoken narration and dialogue, bu
 | Layer | Languages, Frameworks & Models | Role & Design Notes |
 |---|---|---|
 | **Backend & Pipeline** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | Media probing, WebP frame extraction, persistent job queue, hash-verified resume |
-| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | Workspace mode switcher (**Knowledge Document** / **Subtitle Generator**), multi-video queue, live progress bars, TOC/citation reader, 12-language UI (incl. Arabic RTL), startup AI CLI onboarding & connection modal |
+| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12 | 3-mode Workspace (**Knowledge / Subtitle / Visual**), document & visual viewer, FTS5 search, multi-thread AI Chat with interactive SVG charts/KPI/steps/Mermaid, Custom API/Local LLM `.env` setup modal, 12-language UI (incl. Arabic RTL), Web Audio completion chime |
 | **Local Speech-to-Text** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | Local STT by default (32s chunked VAD + gap re-ASR across 11 languages) with optional external `.srt` or embedded text subtitle fallback |
 | **Visual Change Gating** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120s grayscale change blocks + 30s sweep, corner PIP motion masking, multi-angle camera & ad merging |
 | **Local GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | Auto-switches between Korean and 50-language multilingual recognition models inside an isolated `spawn` CUDA worker (2 GiB VRAM cap, 100% VRAM release on exit, CPU fallback) |
 | **2-Stage Local VLMs** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | Stage 1 classifies `camera` vs `material`; Stage 2 extracts structured JSON facts & speech links only for `material` |
-| **Remote Text Synthesis** | **Codex CLI** (`gpt-6.2-sol`, `gpt-6.1-terra`), **Claude Code** (`sonnet-5.5`, `opus-5.5`), **Antigravity CLI** (`gemini-4-hydrogen`, `gemini-4-neon`) | Lossless OCR packing, auto-windowing, 3-pass (`Ledger → Draft → Audit`), Claude 1h cache / Codex `seed + fork` |
+| **Remote & Custom LLMs** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **Custom API / Ollama** (`.env`, up to 3 slots) | Lossless OCR packing, auto-windowing, 3-pass synthesis, Claude 1h / Anthropic / Codex `seed + fork` prompt caching, native CLI web search + universal web fallback |
 | **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
 
 <details>
@@ -130,7 +159,9 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | `images/t*.webp` | Captured key visual slides referenced by the document |
 | `graphs.html` | Self-contained local interactive charts & value tables (generated when quantitative series are verified) |
 | `export_manifest.json` | File inventory, role mapping, and SHA-256 integrity hashes |
+| `visual.html` / `visual.json` | *(Visual Study mode)* Self-contained responsive editorial study page with sticky TOC, lightbox slides, tables, glossary, and collapsible transcript |
 | `<video>.<lang>.srt` | *(Subtitle Generator mode)* Standalone UTF-8 SRT subtitle file exported directly to the export folder root |
+| `<artifact>.html / .svg / ...` | *(AI Chat artifacts)* Standalone charts, web pages, SVG illustrations, or code files generated in AI Chat and saved to the export folder root |
 
 ### Local Web Workspace & Document Reader Preview
 
@@ -149,6 +180,20 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
       Time-indexed TOC, structured prose &amp; tables, interactive source citation drawer, and Markdown/JSON/JSONL downloads.
       <br/><br/>
       <img src="assets/gui-reader.png" alt="VideoReDoc Document Reader Preview" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>Visual Study Document (<code>visual.html</code>)</b><br/>
+      Magazine-style layout with sticky TOC, clean chart slides, key-takeaway callouts, and structured comparison tables.
+      <br/><br/>
+      <img src="assets/gui-visual-doc.svg" alt="VideoReDoc Visual Study Document Preview" />
+    </td>
+    <td width="50%" valign="top">
+      <b>Built-in AI Chat &amp; Interactive Charts</b><br/>
+      Multi-thread local DB Q&amp;A with KPI cards, interactive SVG charts, colored callouts, and clickable <code>[1]</code>/<code>[W1]</code> source chips.
+      <br/><br/>
+      <img src="assets/gui-chat.svg" alt="VideoReDoc Built-in AI Chat Preview" />
     </td>
   </tr>
 </table>
@@ -212,7 +257,11 @@ npm ci --prefix web && npm run build --prefix web
   ```bash
   vrd gui
   ```
-  Then open `http://localhost:8766` (the server checks Codex / Antigravity / Claude CLI connectivity in parallel at startup; defaults to **English**, with a 12-language selector in the top bar that syncs the default output language, and a top mode bar to switch between **Knowledge Document** and **Subtitle Generator**).
+  Then open `http://localhost:8766` (checks Codex / Antigravity / Claude / Custom APIs in parallel at startup; switch between **Knowledge Document**, **Subtitle Generator**, and **Visual Document** at the top of the Workspace; search & chat with all completed documents under **Documents**; add Custom APIs or local Ollama/LM Studio models anytime via the **Model Setup** button).
+
+### 2. Custom API & Local LLM Setup (Optional)
+
+Click **Model Setup** in the top bar (or edit `.env` using [.env.example](.env.example)) to add up to 3 custom endpoints — OpenAI-compatible APIs (DeepSeek, Qwen, OpenRouter, Groq, etc.), Anthropic, Gemini, or **Local LLMs (Ollama / LM Studio)** with no API key required. Optional `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` in `.env` upgrades server-side web search for Custom/Local models (DuckDuckGo + Wikipedia works out of the box with zero keys).
 
 ### 2. CLI Quick Start
 

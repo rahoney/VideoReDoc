@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "videoredoc"
-version = "1.2.0"
+version = "1.3.0"
 description = "Convert long videos into self-contained, source-verified knowledge documents via local GPU extraction and text-only LLM synthesis."
 readme = "README.md"
 license = { file = "LICENSE" }

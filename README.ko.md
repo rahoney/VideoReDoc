@@ -4,7 +4,7 @@
 
 # VideoReDoc
 
-**영상의 대사와 핵심 화면 근거를 결합해, 영상 없이도 완전히 이해하고 검증할 수 있는 지식 문서로 변환하는 하이브리드 AI 파이프라인**
+**영상의 대사와 핵심 화면 근거를 결합해 지식화 문서·시각화 학습 문서·다국어 자막으로 변환하고, 내장 자연어 검색 및 AI 대화로 탐색하는 하이브리드 AI 워크스페이스**
 
 <p>
   <a href="README.md">English</a> &nbsp;|&nbsp; <b>한국어 (Korean)</b>
@@ -16,11 +16,13 @@
   <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
   <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
   <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
+  <img src="https://img.shields.io/badge/Modes-%EC%A7%80%EC%8B%9D%ED%99%94%20%C2%B7%20%EC%8B%9C%EA%B0%81%ED%99%94%20%C2%B7%20%EC%9E%90%EB%A7%89-0d9488?style=flat-square" alt="3가지 모드" />
   <img src="https://img.shields.io/badge/Privacy-Zero%20Remote%20Image%20Upload-0f766e?style=flat-square" alt="Zero Remote Image Upload" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-1d5f9e?style=flat-square" alt="License: AGPL v3" /></a>
 </p>
 
 [소개](#-videoredoc-소개) ·
+[3가지 모드 & AI 대화](#-3가지-출력-모드-및-내장-ai-대화) ·
 [핵심 특징](#-핵심-특징) ·
 [기존 방식 대비 우위](#-기존-방식-대비-우위) ·
 [아키텍처 & 기술 스택](#-파이프라인-아키텍처-및-적용-기술) ·
@@ -41,7 +43,22 @@
 - **영상 없이도 전체 내용 파악**: 원본 영상을 다시 열어보지 않아도 설명의 흐름·조건·수치·결과를 문서만으로 온전히 이해하고, 모든 문장을 타임스탬프와 화면 근거로 즉시 검증할 수 있습니다.
 - **누락 없는 정밀 요약**: 핵심을 대충 줄이는 단발 요약이 아니라, 영상 속 중요한 논점과 세부 수치를 빠짐없이 구조화해 정리할 때 탁월합니다.
 - **대화형 AI와 함께하는 정확한 질문·학습**: 생성된 문서 파일(`knowledge.md`, `data.json`, `evidence.jsonl`)을 ChatGPT·Claude·Gemini 같은 대화형 AI에 전달하면, 원본 영상 없이도 정확한 내용에 대해 대화하고 질문·답변을 주고받을 수 있습니다. 특히 **주식·금융 차트, 코딩, 소프트웨어 실습**처럼 화면 내용이 중요한 영상을 공부하고 복습하는 데 매우 효과적입니다.
-- **시점 검색이 가능한 지식 아카이빙**: 여러 영상을 문서화해 아카이빙해 두면, *"어떤 내용이 어떤 영상의 어느 시점에 나왔는지"* 를 키워드와 출처 타임스탬프로 손쉽게 찾아볼 수 있습니다.
+- **영상 없이 문서 DB처럼 아카이빙**: 여러 영상을 문서화해 쌓아 두면 원본 영상을 다시 열지 않아도 **검색 가능한 나만의 로컬 문서 DB**처럼 *"어떤 내용이 어떤 영상의 어느 시점에 나왔는지"* 를 키워드와 타임스탬프로 즉시 찾아볼 수 있습니다.
+
+---
+
+## 🧭 3가지 출력 모드 및 내장 AI 대화
+
+![VideoReDoc 3-in-1 로컬 영상 지식화 워크플로우](assets/workflow-overview-ko.png)
+
+**작업 공간** 최상단에서 목적에 맞는 모드를 선택하고, 완료된 문서는 **문서 보기**에서 바로 열람·검색·AI 대화로 활용할 수 있습니다.
+
+| 모드 / 기능 | 추천 용도 | 처리 파이프라인 및 산출물 |
+|---|---|---|
+| 📘 **지식화 문서** | 누락 없는 정밀 아카이빙, 수치 검증, 대화형 AI에 근거 자료로 전달 | 로컬 STT + 밀집 변화 탐지 + GPU OCR + 2단계 로컬 VLM(`MiniCPM-V` → `LFM3-VL`) + 3-Pass(`Ledger → Draft → Audit`) + `verify.py` 자동 검증 → `knowledge.md`, `data.json`, `evidence.jsonl`, `images/*.webp`, `graphs.html` |
+| 🎨 **시각화 문서** | **학습·브리핑·팀 공유** 목적의 매거진형 시각화 문서 (핵심 슬라이드 확대 지원) | 전용 경량 6단계 파이프라인: STT + ≤40장 키프레임 + 픽셀 유사도 중복 제거 + GPU OCR + 엄격한 `MiniCPM-V` 자료 선별(인물·광고·오프닝/엔딩 제거, **무거운 `LFM3-VL` 생략**으로 약 20~30배 빠른 화면 분석) → 반응형 `visual.html`, `visual.json`, `images/*.webp` |
+| 🎬 **자막 생성 (`.srt`)** | 원문 `.srt` 단독 추출 또는 타임코드 100% 보존 12개 언어 번역 | 원문/동일 언어는 외부 AI 호출 없이 로컬 STT만 실행, 번역 시 청크 단위 JSON 번역 + 자동 재시도/이분 분할 → 추출 폴더 루트에 `<영상이름>.<언어>.srt` 저장 |
+| 💬 **자연어 검색 & AI 대화** | 완료된 여러 영상 문서를 넘나들며 질문·비교·팩트체크·차트/파일 생성 | 지식화·시각화 문서 최신본 SQLite FTS5 + 한국어/CJK 검색, 대화 목록 사이드바(이어하기·삭제), CLI 네이티브 웹 검색 + 범용 DuckDuckGo/Tavily 폴백, 인터랙티브 SVG 차트·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃·`artifact:*` 파일 자동 저장 |
 
 ---
 
@@ -49,13 +66,14 @@
 
 | 영역 | 주요 기능 |
 |---|---|
-| 🔒 **원본 이미지 0장 외부 전송** | 원본 영상·오디오·캡처 프레임은 100% 로컬에서 처리하며, 원격 LLM에는 구조화된 텍스트·OCR·화면 의미 JSON만 전달합니다. |
-| 🎯 **2단계 지능형 화면 선별** | 변화 탐지·코너 PIP 마스킹·다중 앵글 카메라/광고 중복 병합 후 `MiniCPM-V`가 발표자·자막·광고판을 걸러내고, **차트·표·UI·코드 등 자료 화면만** `LFM3-VL`로 정밀 해석합니다. |
+| 🔒 **원본 이미지 0장 외부 전송** | 원본 영상·오디오·캡처 프레임은 100% 로컬에서 처리하며, 원격 LLM에는 구조화된 텍스트·OCR·화면 관찰 JSON만 전달합니다. |
+| 🎯 **2단계 지능형 화면 선별** | 변화 탐지·코너 PIP 마스킹·픽셀 유사도 중복 제거 후 `MiniCPM-V`가 발표자·인터뷰 얼굴·자막·광고·엔딩을 걸러냅니다. 지식화 문서는 `LFM3-VL`로 자료 화면을 정밀 해석하고, 시각화 문서는 `LFM3-VL`을 생략해 빠르고 깔끔하게 핵심 슬라이드만 담습니다. |
 | 🧩 **4 GiB+ VRAM 격리 GPU 실행** | RapidOCR CUDA 워커를 별도 프로세스로 격리(2 GiB 상한)해 OCR 완료 즉시 VRAM을 100% 해제한 뒤 로컬 VLM을 순차 로드합니다. |
-| ⚡ **무손실 압축 & 프롬프트 캐싱** | OCR 사전·델타 압축 인코딩으로 토큰을 줄이고, 30분 이상 영상은 ≤25분 단위로 자동 분할(3~5분 겹침)하며 구간별 공유 근거를 프롬프트 캐싱으로 재사용합니다. |
-| ✅ **출처 ID 연결 & 자동 수치 검증** | 3-Pass(`Ledger → Draft → Audit`) 합성 후 `verify.py`가 문서 본문·표·그래프의 수치·단위·기간을 원본 발화·OCR과 자동 교차 대조합니다. |
-| 🎬 **자막 생성 및 다국어 번역 (`.srt`)** | 작업 공간 최상단에서 **지식화 문서 / 자막 생성** 모드를 즉시 전환할 수 있습니다. 원문 유지 또는 동일 언어일 때는 외부 AI 호출 없이 로컬 STT로 `.srt`만 생성하고, 다른 언어를 지정하면 타임코드를 100% 보존하며 12개 언어(중국어 간체·번체 포함)로 번역해 기본 추출 폴더 루트(`<영상이름>.<언어>.srt`)에 바로 저장합니다. |
-| 🖥️ **12개 언어 웹 GUI & 시작 CLI 점검** | React 기반 로컬 웹 GUI에서 12개 언어(한국어·영어·일본어·중국어 간체/번체·스페인어·프랑스어·독일어·포르투갈어·인도네시아어·튀르키예어·아랍어 RTL), 시작 시 병렬 AI CLI 연결 점검·모델 설정 모달, 22개 주제·4개 형식·9개 화면 태그(일괄 적용 포함), 실시간 진행률, Windows 폴더 자동 내보내기를 지원합니다. |
+| ⚡ **프롬프트 캐싱 & 최신 토큰 최적화** | 무손실 OCR 압축, ≤25분 자동 분할, `CACHE_BREAK` 정적 접두사 KV 캐싱(Claude 1시간·Anthropic·OpenAI·Gemini), 대화 기록 관측 마스킹, 롤링 에피소드 메모리 요약, 빠른 의도 라우팅을 적용했습니다. |
+| ✅ **출처 검증 & 자동 복구** | 3-Pass 합성 + `verify.py` 자동 수치 대조(지식화 문서)는 물론, 지식화·시각화·자막·커스텀 API 전반에 `InputLimit` 자동 분할과 JSON/스키마 오류 자동 보정 재시도를 지원합니다. |
+| 🔌 **기본 CLI + UI 커스텀 API / 로컬 LLM 관리** | 로그인된 **Codex**(`Sol / Terra / Luna`), **Antigravity**(`Carbon / Neon / Hydrogen`), **Claude**(`Opus / Sonnet / Haiku`)를 바로 쓰고, 상단 **모델 설정** 모달에서 **OpenAI 호환 API · Anthropic · Gemini · 로컬 LLM(Ollama / LM Studio)** 최대 3개를 입력하면 `.env`에 자동 저장·연결 테스트까지 완료됩니다. |
+| 🌐 **네이티브 웹 검색 & 리치 시각화 대화** | Codex(`--search`)·Claude(`WebSearch/WebFetch`)·Antigravity(`search_web`)는 자체 웹 검색을, 커스텀/로컬 모델은 서버 측 Tavily/Brave/DuckDuckGo/Wikipedia를 자동 사용합니다. 대화창에서 SVG 차트·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃을 렌더링하고 HTML/SVG/코드 산출물을 추출 폴더에 자동 저장합니다. |
+| 🖥️ **12개 언어 웹 GUI & 완료 알림음** | 12개 언어 UI(아랍어 RTL 포함), 해시 없는 깔끔한 폴더명, 모드별 태그·필터, 실시간 CLI 단계 진행바·경과 타이머, 그리고 어느 탭에 있든 작업 완료 시 울리는 부드러운 4음 벨 알림음(상단 켜기/끄기 버튼)을 제공합니다. |
 
 ---
 
@@ -73,6 +91,17 @@
 | **수치·근거 사후 검증** | ❌ 환각 여부 수동 확인 필요 | ❌ 출처 역추적 어려움 | ✅ 문단·표·그래프별 `cue_ids`/`scene_ids` + 자동 수치 대조 |
 | **최종 산출물** | 단발성 요약 텍스트 | 비구조화 마크다운 | ✅ `knowledge.md` + `data.json` + `evidence.jsonl` + `.webp` + `graphs.html` |
 
+### 유사 상업 서비스와의 비교
+
+| 비교 항목 | 자막·음성 전사 서비스<br/>*(Vrew, Clova Note, Notta 등)* | 유튜브 요약 서비스<br/>*(릴리스 AI, Eightify, Glasp 등)* | 클라우드 리서치 도구<br/>*(NotebookLM 등)* | **VideoReDoc (오픈소스 로컬 우선)** |
+|---|---|---|---|---|
+| **로컬·비공개 영상 지원** | ✅ 가능하나 클라우드 업로드 필수 | △ 주로 유튜브 링크 중심 또는 클라우드 업로드 | △ 클라우드 업로드 필요 · 화면 OCR 미지원 | ✅ **모든 로컬 영상**(`.mp4/.mkv/.mov`) 100% 로컬 처리 |
+| **화면 차트·표·코드·UI** | ❌ 음성 대사만 추출 | ❌ 대부분 자막/대사 기반 요약 | ❌ 텍스트/자막 기반 질의응답 | ✅ **로컬 OCR + VLM**으로 화면 속 수치·슬라이드·UI까지 보존 |
+| **보안 및 데이터 소유권** | 외부 서버 저장 · 시간 제한 | 외부 클라우드 서버 저장 | 외부 클라우드 서버 저장 | ✅ **영상·이미지 외부 전송 0장**, 내 PC에 문서 DB 영구 보관 |
+| **올인원 결과물** | `.srt` / 단순 텍스트 | 웹 요약 노트 | 웹 Q&A · 오디오 오버뷰 | ✅ **3모드+DB**: 지식화 문서 + 시각화 브리핑 HTML + `.srt` + AI 대화 |
+| **AI 모델 선택권** | 서비스 고정 엔진 | 서비스 고정 모델 | 단일 공급자 고정 모델 | ✅ **Codex · Claude · Antigravity · 커스텀 API · 로컬 GPU(Ollama)** |
+| **비용 및 사용 한도** | 월 구독 · 분/시간 단위 과금 | 월 구독 · 크레딧 제한 | 사용량 등급 · 플랫폼 종속 | 로컬 GPU 설치 · **무료 오픈소스(AGPL v3)**, 시간·파일 수 제한 없음 |
+
 ---
 
 ## 🏗️ 파이프라인 아키텍처 및 적용 기술
@@ -84,12 +113,12 @@
 | 계층 | 언어 · 프레임워크 · 모델 | 역할 및 설계 특징 |
 |---|---|---|
 | **백엔드 & 파이프라인** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | 미디어 분석·WebP 프레임 추출·작업 큐·상태 영속화·해시 검증 재개 |
-| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown` (GFM) | 상단 모드 전환(**지식화 문서 / 자막 생성**), 다중 영상 업로드, 실시간 진행률, 목차·출처 통합 리더, 12개 언어 UI(아랍어 RTL 포함), 시작 AI CLI 점검·설정 모달 |
+| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12 | 3모드 작업 공간(**지식화 / 자막 / 시각화**), 문서·시각화 뷰어, FTS5 검색, SVG 차트·KPI·단계 카드·Mermaid 지원 AI 대화, 커스텀 API/로컬 LLM `.env` 설정 모달, 12개 언어 UI(아랍어 RTL), Web Audio 완료 알림음 |
 | **로컬 음성 전사 (STT)** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | 로컬 STT 기본(11개 언어 지원 · 32초 청크 + VAD + 발화 누락 재인식), 선택 외부 `.srt` 첨부 및 영상 내장 자막 허용 모드 지원 |
 | **영상 변화 탐지 & 게이팅** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120초 블록 회색조 변화 탐지 + 30초 보강, 코너 PIP 움직임 마스킹, 다중 앵글 카메라 컷·광고판 병합 |
 | **로컬 GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | 영상 언어에 따라 한국어 전용 모델과 50개 언어 통합 모델을 자동 전환하며, 격리 `spawn` CUDA 워커(2 GiB VRAM 제한)로 실행 후 VRAM 100% 해제 (CPU 자동 폴백) |
 | **로컬 2단계 VLM** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | 1단계 `MiniCPM-V`가 `camera` vs `material` 분류 → 2단계 `LFM3-VL`이 선별 자료 화면만 JSON(`관찰·조건·결과·대사 관계`)으로 해석 |
-| **원격 텍스트 합성** | **Codex CLI** (`gpt-6.2-sol`, `gpt-6.1-terra`), **Claude Code** (`sonnet-5.5`, `opus-5.5`), **Antigravity CLI** (`gemini-4-hydrogen`, `gemini-4-neon`) | 무손실 OCR 압축 인코딩, 자동 윈도우 분할, 3-Pass(`Ledger → Draft → Audit`), Claude 1h 캐시 / Codex `seed + fork` 프롬프트 캐싱 |
+| **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
 | **자동 검증 & 내보내기** | `verify.py`, Node.js 20+ (`micromark` GFM 링크 변환기) | 본문·표·그래프 수치와 원본 발화·OCR 교차 대조, SHA-256 무결성 매니페스트 및 자동 내보내기 |
 
 <details>
@@ -130,7 +159,9 @@ flowchart TD
 | `images/t*.webp` | 문서에서 실제로 인용된 핵심 자료 화면 캡처 이미지 |
 | `graphs.html` | 수치 관계가 확인된 경우 생성되는 로컬 인터랙티브 차트 및 값 표 |
 | `export_manifest.json` | 산출물 목록, 역할 매핑, SHA-256 파일 무결성 해시 |
+| `visual.html` / `visual.json` | *(시각화 문서 모드)* 좌측 목차·라이트박스 이미지 확대·표·용어집·전체 대사 전문을 담은 자체 완결형 반응형 HTML 학습 문서 |
 | `<영상이름>.<언어>.srt` | *(자막 생성 모드)* 기본 추출 폴더 루트에 바로 저장되는 UTF-8 SRT 자막 파일 |
+| `<산출물>.html / .svg / ...` | *(AI 대화 산출물)* AI 대화에서 생성을 요청한 웹페이지·SVG·코드 파일이 추출 폴더 루트에 자동 저장 |
 
 ### 로컬 웹 워크스페이스 & 문서 리더 미리보기
 
@@ -149,6 +180,20 @@ flowchart TD
       시간 구간별 목차 탐색, 구조화 본문·표 렌더링, 발화·화면 출처 패널 조회 및 Markdown/JSON/JSONL 다운로드
       <br/><br/>
       <img src="assets/gui-reader.ko.png" alt="VideoReDoc 한국어 문서 리더 미리보기" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>시각화 학습 문서 (<code>visual.html</code>)</b><br/>
+      고정 목차(TOC), 핵심 차트 슬라이드, 브리핑 요약 콜아웃, 구조화 비교표를 담은 매거진형 학습·브리핑 문서
+      <br/><br/>
+      <img src="assets/gui-visual-doc.ko.svg" alt="VideoReDoc 시각화 문서 미리보기" />
+    </td>
+    <td width="50%" valign="top">
+      <b>내장 AI 대화 &amp; 인터랙티브 시각화</b><br/>
+      대화 목록 사이드바, KPI 카드, 인터랙티브 SVG 차트, 컬러 콜아웃, 클릭 가능한 <code>[1]</code>/<code>[W1]</code> 출처 칩 지원
+      <br/><br/>
+      <img src="assets/gui-chat.ko.svg" alt="VideoReDoc 내장 AI 대화 미리보기" />
     </td>
   </tr>
 </table>
@@ -212,7 +257,11 @@ npm ci --prefix web && npm run build --prefix web
   ```bash
   vrd gui
   ```
-  브라우저에서 `http://localhost:8766` 접속 (서버 시작 시 Codex / Antigravity / Claude CLI 연결을 병렬로 점검하며, 상단 언어 드롭다운에서 12개 언어 전환·기본 출력 언어 자동 연동 및 작업 공간 최상단의 **지식화 문서 / 자막 생성** 모드 전환 지원)
+  브라우저에서 `http://localhost:8766` 접속 (서버 시작 시 Codex / Antigravity / Claude / 커스텀 API 연결을 병렬 점검하며, 작업 공간 상단에서 **지식화 문서 / 자막 생성 / 시각화 문서** 전환, **문서 보기**에서 자연어 검색·AI 대화, 상단 **모델 설정** 버튼에서 커스텀 API·로컬 LLM 추가 지원)
+
+### 2. 커스텀 API 및 로컬 LLM 추가 (선택)
+
+상단 **모델 설정** 버튼(또는 [.env.example](.env.example) 참고해 `.env` 편집)에서 OpenAI 호환 API(DeepSeek, Qwen, OpenRouter, Groq, K-EXAONE 등), Anthropic, Gemini, **로컬 LLM(Ollama / LM Studio, API 키 불필요)**을 최대 3개까지 등록할 수 있습니다. `.env`에 `TAVILY_API_KEY` 또는 `BRAVE_SEARCH_API_KEY`를 추가하면 커스텀·로컬 모델의 웹 검색 품질이 더욱 높아집니다(미설정 시 DuckDuckGo + Wikipedia 자동 동작).
 
 ### 2. CLI 빠른 실행
 
