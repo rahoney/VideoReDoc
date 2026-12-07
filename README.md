@@ -4,65 +4,137 @@
 
 # VideoReDoc
 
-**Turn long videos into source-verified knowledge documents, visual study guides, subtitles, and an AI-searchable library — combining local GPU visual extraction with text-only LLM synthesis.**
+**Turn long videos into documents you can read instead of rewatching.**
 
 <p>
   <b>English</b> &nbsp;|&nbsp; <a href="README.ko.md">한국어 (Korean)</a>
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14" />
-  <img src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Vite-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript React" />
-  <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
   <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
   <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
-  <img src="https://img.shields.io/badge/Modes-Knowledge%20%C2%B7%20Visual%20%C2%B7%20Subtitle-0d9488?style=flat-square" alt="3 Modes" />
-  <img src="https://img.shields.io/badge/Privacy-Zero%20Remote%20Image%20Upload-0f766e?style=flat-square" alt="Zero Remote Image Upload" />
+  <img src="https://img.shields.io/badge/Privacy-Videos%20Stay%20on%20Your%20PC-0f766e?style=flat-square" alt="Videos stay on your PC" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-1d5f9e?style=flat-square" alt="License: AGPL v3" /></a>
 </p>
 
-[About](#-about-videoredoc) ·
-[3 Output Modes & AI Chat](#-3-output-modes--built-in-ai-chat) ·
-[Key Features](#-key-features) ·
-[Why VideoReDoc?](#-why-videoredoc) ·
-[Architecture & Tech Stack](#-architecture--tech-stack) ·
-[Outputs & Web UI](#-outputs--local-web-ui) ·
-[Installation](#-requirements--installation) ·
-[Usage](#-usage)
+[Outputs & Preview](#3-output-modes--built-in-ai-chat) ·
+[Features & Comparison](#key-features) ·
+[Architecture](#architecture--tech-stack) ·
+[Installation](#requirements--installation) ·
+[Usage](#usage)
 
 </div>
 
 ---
 
-## 📖 About VideoReDoc
+## About VideoReDoc
 
-Videos pack valuable information not only into spoken narration and dialogue, but also into **on-screen charts, tables, code, software UI settings, formulas, and diagrams**.
+VideoReDoc interprets a video's speech and on-screen information together and turns it into a **knowledge document** you can read without rewatching the video. It works across a wide range of video types and topics: lectures, interviews, storytelling, general talks, and screen-heavy technical sessions.
 
-**VideoReDoc** extracts and filters speech and visual evidence **locally on your GPU**, then sends **only compact structured text** (zero raw frames) to a terminal AI CLI to produce a **standalone knowledge package** (`knowledge.md`, `data.json`, `evidence.jsonl`, cited `.webp` frames, and interactive `graphs.html`). It works across **virtually any kind of video**—lectures, interviews, storytelling, general talks, and screen-heavy technical sessions—opening up flexible ways to use your video library:
+It also captures what appears only on screen: charts, tables, graphs, code, software UI, formulas, and diagrams.
 
-- **Understand without rewatching**: Capture the full flow, claims, numbers, and steps without omissions so you can read and grasp everything without opening the video again.
-- **Ask & learn with conversational AI**: Drop the generated files (`knowledge.md`, `data.json`, `evidence.jsonl`) into ChatGPT, Claude, Gemini, or any LLM to have accurate conversations and Q&A grounded in the video—especially effective for screen-critical topics like **stock/financial chart analysis, coding, and software tutorials**.
-- **Archive like a personal document DB**: Store completed videos as a **searchable, timestamped local document database**—find *which video* and *exact timestamp* covered a topic, figure, or decision without ever reopening the video files.
-- **Lossless-intent comprehensive summaries**: Ideal whenever you want a thorough, verifiable summary that leaves nothing important behind.
+> **Want to start right away?** See [Installation](#requirements--installation) and [Usage](#usage) at the bottom of this page. Requirements: NVIDIA GPU (CUDA 12+, 4 GiB+ VRAM) and Linux or WSL2.
+
+### Knowledge document: a record that replaces the video
+
+The document alone is enough to archive a video. Hand it to a conversational AI and you can find which video contains what information, ask questions, study, and more.
+
+### Visual study document: slide-style pages for people
+
+Important screens and content are organized into a layout that is easy to read and skim, so you get the key points without watching the whole video. It is made for people to read, not as evidence for an AI.
+
+### Subtitles: when you only need subtitles
+
+Generate only the subtitles (`.srt`), in the original language or translated into 12 languages.
+
+### Library search and AI chat: finding things as videos pile up
+
+Passing documents to an AI one by one gets hard to manage as videos accumulate. The built-in AI chat lets you ask which video contains what, then talk about that video directly.
+
+### Processed on your PC, with the AI you choose
+
+Videos, audio, and captured frames are processed only on your PC and are never uploaded to the cloud. Only compact text (transcripts, OCR text, short visual notes) is sent to the AI. Use signed-in AI CLIs (Codex, Claude, Antigravity), API models (OpenAI-compatible, Anthropic, Gemini), or local LLMs (Ollama, LM Studio).
 
 ---
 
-## 🧭 3 Output Modes & Built-in AI Chat
+## 3 Output Modes & Built-in AI Chat
 
 ![VideoReDoc 3-in-1 Local Video-to-Knowledge Workflow](assets/workflow-overview-en.png)
 
 Switch modes at the top of the **Workspace**, then search and converse with your entire library inside **Documents**:
 
-| Mode / Feature | Best For | Pipeline & Deliverables |
+| Mode / Feature | Best For | Deliverables |
 |---|---|---|
-| 📘 **Knowledge Document** | Lossless-intent archiving, fact-checked study, and feeding grounded context to AI | Full local STT + dense change detection + GPU OCR + 2-stage local VLMs (`MiniCPM-V` → `LFM3-VL`) + 3-pass grounded synthesis (`Ledger → Draft → Audit`) + `verify.py` → `knowledge.md`, `data.json`, `evidence.jsonl`, `images/*.webp`, `graphs.html` |
-| 🎨 **Visual Study Document** | Fast, magazine-style reading for **study, briefing, and team sharing** with inline slides & lightbox zoom | Lightweight 6-stage pipeline: STT + ≤40 keyframes + pixel similarity dedup + GPU OCR + strict `MiniCPM-V` slide gate (drops presenter faces/ads/outros, **skips heavy `LFM3-VL`** for ~20–30× faster visual prep) → responsive `visual.html`, `visual.json`, `images/*.webp` |
-| 🎬 **Subtitle Generator (`.srt`)** | Standalone `.srt` extraction or 12-language timestamp-preserving translation | Local STT only (zero remote AI calls for original language) or chunked JSON translation with automatic retry/binary-split → `<video>.<lang>.srt` in export root |
-| 💬 **Library Search & AI Chat** | Asking questions, comparing multiple videos, fact-checking, and generating charts/files | SQLite FTS5 + Korean/CJK search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + universal DuckDuckGo/Tavily fallback; interactive SVG charts, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export |
+| 📘 **Knowledge Document** | Lossless-intent archiving, fact-checked study, and feeding grounded context to AI | `knowledge.md`, `data.json`, `evidence.jsonl`, `images/*.webp`, `graphs.html` |
+| 🎨 **Visual Study Document** | Fast, magazine-style reading for **study, briefing, and team sharing** with inline slides & lightbox zoom | responsive `visual.html`, `visual.json`, `images/*.webp` |
+| 🎬 **Subtitle Generator (`.srt`)** | Standalone `.srt` extraction or 12-language timestamp-preserving translation | `<video>.<lang>.srt` in export root |
+| 💬 **Library Search & AI Chat** | Asking questions, comparing multiple videos, fact-checking, and generating charts/files | Chat answers with interactive charts, KPI cards, Mermaid diagrams, and `artifact:*` files saved to the export folder |
+
+How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode).
 
 ---
 
-## ✨ Key Features
+## Outputs & Local Web UI
+
+### From Video to Document (Sample)
+
+> A chart that appears only on screen becomes a cited, timestamped table in `knowledge.md`. All content in this image is synthetic sample data.
+
+![Sample: on-screen chart converted into a cited knowledge document table](assets/sample-before-after.svg)
+
+### Local Web Workspace & Document Reader Preview
+
+> The Workspace and Document Reader images are screenshots of the live VideoReDoc web app captured with **100% synthetic sample data**. The Visual Study Document and AI Chat images are sample illustrations.
+
+**Workspace (12-language switcher & model check in header)** — Drag-and-drop batch queue, verified synthesis model selector, live 8-stage progress bars, and disk capacity monitor.
+
+![VideoReDoc Web Workspace Preview](assets/gui-workspace.png)
+
+**Document Reader** — Time-indexed TOC, structured prose & tables, interactive source citation drawer, and Markdown/JSON/JSONL downloads.
+
+![VideoReDoc Document Reader Preview](assets/gui-reader.png)
+
+**Visual Study Document (`visual.html`)** — Magazine-style layout with sticky TOC, clean chart slides, key-takeaway callouts, and structured comparison tables.
+
+![VideoReDoc Visual Study Document Preview](assets/gui-visual-doc.svg)
+
+**Built-in AI Chat & Interactive Charts** — Multi-thread local DB Q&A with KPI cards, interactive SVG charts, colored callouts, and clickable `[1]`/`[W1]` source chips.
+
+![VideoReDoc Built-in AI Chat Preview](assets/gui-chat.svg)
+
+### Output Files
+
+Completed **Knowledge Document** jobs output a clean, reader-facing package separated from temporary logs/intermediate caches, and automatically sync to Windows `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` by default. **Subtitle Generator** jobs export a single `<video>.<lang>.srt` file directly into the export folder root (with automatic `-2`, `-3` collision safety and 1-click download in the queue).
+
+```text
+<export folder>/
+├── knowledge.md          # Knowledge Document
+├── data.json
+├── evidence.jsonl
+├── graphs.html
+├── export_manifest.json
+├── images/
+│   └── t*.webp           # cited key slides
+├── visual.html           # Visual Study mode (with visual.json)
+├── <video>.<lang>.srt    # Subtitle Generator mode
+└── <artifact>.html       # AI Chat artifacts (.svg, code files, ...)
+```
+
+| File | Purpose |
+|---|---|
+| `knowledge.md` | Standalone document with TOC, tables, and cited frame links (distinguishing observations, speaker claims, and verified steps) |
+| `data.json` | Structured sections (`sections[].blocks[]`), tables, chart definitions, citation IDs (`cue_ids`, `scene_ids`), and `evidence_checks` |
+| `evidence.jsonl` | Timestamped raw speech cues (`cue`), OCR/VLM observations (`scene`), and first-pass ASR records (`asr_first_pass`) |
+| `images/t*.webp` | Captured key visual slides referenced by the document |
+| `graphs.html` | Self-contained local interactive charts & value tables (generated when quantitative series are verified) |
+| `export_manifest.json` | File inventory, role mapping, and SHA-256 integrity hashes |
+| `visual.html` / `visual.json` | *(Visual Study mode)* Self-contained responsive editorial study page with sticky TOC, lightbox slides, tables, glossary, and collapsible transcript |
+| `<video>.<lang>.srt` | *(Subtitle Generator mode)* Standalone UTF-8 SRT subtitle file exported directly to the export folder root |
+| `<artifact>.html / .svg / ...` | *(AI Chat artifacts)* Standalone charts, web pages, SVG illustrations, or code files generated in AI Chat and saved to the export folder root |
+
+---
+
+## Key Features
 
 | Area | Highlights |
 |---|---|
@@ -77,7 +149,7 @@ Switch modes at the top of the **Workspace**, then search and converse with your
 
 ---
 
-## 🏆 Why VideoReDoc?
+## Why VideoReDoc?
 
 ![VideoReDoc vs Existing Video Summarization Approaches](assets/comparison.svg)
 
@@ -104,7 +176,7 @@ Switch modes at the top of the **Workspace**, then search and converse with your
 
 ---
 
-## 🏗️ Architecture & Tech Stack
+## Architecture & Tech Stack
 
 ![VideoReDoc Hybrid Architecture](assets/architecture.svg)
 
@@ -120,6 +192,15 @@ Switch modes at the top of the **Workspace**, then search and converse with your
 | **2-Stage Local VLMs** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | Stage 1 classifies `camera` vs `material`; Stage 2 extracts structured JSON facts & speech links only for `material` |
 | **Remote & Custom LLMs** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **Custom API / Ollama** (`.env`, up to 3 slots) | Lossless OCR packing, auto-windowing, 3-pass synthesis, Claude 1h / Anthropic / Codex `seed + fork` prompt caching, native CLI web search + universal web fallback |
 | **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
+
+### Pipeline by Mode
+
+| Mode / Feature | Pipeline |
+|---|---|
+| 📘 **Knowledge Document** | Full local STT + dense change detection + GPU OCR + 2-stage local VLMs (`MiniCPM-V` → `LFM3-VL`) + 3-pass grounded synthesis (`Ledger → Draft → Audit`) + `verify.py` |
+| 🎨 **Visual Study Document** | Lightweight 6-stage pipeline: STT + ≤40 keyframes + pixel similarity dedup + GPU OCR + strict `MiniCPM-V` slide gate (drops presenter faces/ads/outros, **skips heavy `LFM3-VL`** for ~20–30× faster visual prep) |
+| 🎬 **Subtitle Generator (`.srt`)** | Local STT only (zero remote AI calls for original language) or chunked JSON translation with automatic retry/binary-split |
+| 💬 **Library Search & AI Chat** | SQLite FTS5 + Korean/CJK search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + universal DuckDuckGo/Tavily fallback; interactive SVG charts, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export |
 
 <details>
 <summary><b>Compact Dataflow Diagram (Mermaid)</b></summary>
@@ -147,60 +228,7 @@ flowchart TD
 
 ---
 
-## 📦 Outputs & Local Web UI
-
-Completed **Knowledge Document** jobs output a clean, reader-facing package separated from temporary logs/intermediate caches, and automatically sync to Windows `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` by default. **Subtitle Generator** jobs export a single `<video>.<lang>.srt` file directly into the export folder root (with automatic `-2`, `-3` collision safety and 1-click download in the queue).
-
-| File | Purpose |
-|---|---|
-| `knowledge.md` | Standalone document with TOC, tables, and cited frame links (distinguishing observations, speaker claims, and verified steps) |
-| `data.json` | Structured sections (`sections[].blocks[]`), tables, chart definitions, citation IDs (`cue_ids`, `scene_ids`), and `evidence_checks` |
-| `evidence.jsonl` | Timestamped raw speech cues (`cue`), OCR/VLM observations (`scene`), and first-pass ASR records (`asr_first_pass`) |
-| `images/t*.webp` | Captured key visual slides referenced by the document |
-| `graphs.html` | Self-contained local interactive charts & value tables (generated when quantitative series are verified) |
-| `export_manifest.json` | File inventory, role mapping, and SHA-256 integrity hashes |
-| `visual.html` / `visual.json` | *(Visual Study mode)* Self-contained responsive editorial study page with sticky TOC, lightbox slides, tables, glossary, and collapsible transcript |
-| `<video>.<lang>.srt` | *(Subtitle Generator mode)* Standalone UTF-8 SRT subtitle file exported directly to the export folder root |
-| `<artifact>.html / .svg / ...` | *(AI Chat artifacts)* Standalone charts, web pages, SVG illustrations, or code files generated in AI Chat and saved to the export folder root |
-
-### Local Web Workspace & Document Reader Preview
-
-> Screenshots below were captured directly from the live VideoReDoc web app using **100% synthetic sample data**.
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <b>Workspace (12-language switcher &amp; model check in header)</b><br/>
-      Drag-and-drop batch queue, verified synthesis model selector, live 8-stage progress bars, and disk capacity monitor.
-      <br/><br/>
-      <img src="assets/gui-workspace.png" alt="VideoReDoc Web Workspace Preview" />
-    </td>
-    <td width="50%" valign="top">
-      <b>Document Reader</b><br/>
-      Time-indexed TOC, structured prose &amp; tables, interactive source citation drawer, and Markdown/JSON/JSONL downloads.
-      <br/><br/>
-      <img src="assets/gui-reader.png" alt="VideoReDoc Document Reader Preview" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <b>Visual Study Document (<code>visual.html</code>)</b><br/>
-      Magazine-style layout with sticky TOC, clean chart slides, key-takeaway callouts, and structured comparison tables.
-      <br/><br/>
-      <img src="assets/gui-visual-doc.svg" alt="VideoReDoc Visual Study Document Preview" />
-    </td>
-    <td width="50%" valign="top">
-      <b>Built-in AI Chat &amp; Interactive Charts</b><br/>
-      Multi-thread local DB Q&amp;A with KPI cards, interactive SVG charts, colored callouts, and clickable <code>[1]</code>/<code>[W1]</code> source chips.
-      <br/><br/>
-      <img src="assets/gui-chat.svg" alt="VideoReDoc Built-in AI Chat Preview" />
-    </td>
-  </tr>
-</table>
-
----
-
-## ⚙️ Requirements & Installation
+## Requirements & Installation
 
 ### System Requirements
 
@@ -246,9 +274,11 @@ npm ci --prefix web && npm run build --prefix web
 
 </details>
 
+Next: see [Usage](#usage) to run your first video.
+
 ---
 
-## 🚀 Usage
+## Usage
 
 ### 1. Local Web GUI (Recommended)
 
@@ -263,7 +293,7 @@ npm ci --prefix web && npm run build --prefix web
 
 Click **Model Setup** in the top bar (or edit `.env` using [.env.example](.env.example)) to add up to 3 custom endpoints — OpenAI-compatible APIs (DeepSeek, Qwen, OpenRouter, Groq, etc.), Anthropic, Gemini, or **Local LLMs (Ollama / LM Studio)** with no API key required. Optional `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` in `.env` upgrades server-side web search for Custom/Local models (DuckDuckGo + Wikipedia works out of the box with zero keys).
 
-### 2. CLI Quick Start
+### 3. CLI Quick Start
 
 Pass a video path directly to `vrd` — no subcommand required:
 
@@ -316,7 +346,7 @@ vrd search library/seminar "timeout"
 
 ---
 
-## 📄 License
+## License
 
 VideoReDoc is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
 

@@ -4,65 +4,137 @@
 
 # VideoReDoc
 
-**영상의 대사와 핵심 화면 근거를 결합해 지식화 문서·시각화 학습 문서·다국어 자막으로 변환하고, 내장 자연어 검색 및 AI 대화로 탐색하는 하이브리드 AI 워크스페이스**
+**긴 영상을 다시 보지 않아도 읽을 수 있는 문서로 바꿔 줍니다.**
 
 <p>
   <a href="README.md">English</a> &nbsp;|&nbsp; <b>한국어 (Korean)</b>
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14" />
-  <img src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Vite-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript React" />
-  <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
   <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
   <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
-  <img src="https://img.shields.io/badge/Modes-%EC%A7%80%EC%8B%9D%ED%99%94%20%C2%B7%20%EC%8B%9C%EA%B0%81%ED%99%94%20%C2%B7%20%EC%9E%90%EB%A7%89-0d9488?style=flat-square" alt="3가지 모드" />
-  <img src="https://img.shields.io/badge/Privacy-Zero%20Remote%20Image%20Upload-0f766e?style=flat-square" alt="Zero Remote Image Upload" />
+  <img src="https://img.shields.io/badge/Privacy-%EC%98%81%EC%83%81%EC%9D%80%20%EB%82%B4%20PC%EC%97%90%EB%A7%8C-0f766e?style=flat-square" alt="영상은 내 PC에만 보관" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-1d5f9e?style=flat-square" alt="License: AGPL v3" /></a>
 </p>
 
-[소개](#-videoredoc-소개) ·
-[3가지 모드 & AI 대화](#-3가지-출력-모드-및-내장-ai-대화) ·
-[핵심 특징](#-핵심-특징) ·
-[기존 방식 대비 우위](#-기존-방식-대비-우위) ·
-[아키텍처 & 기술 스택](#-파이프라인-아키텍처-및-적용-기술) ·
-[결과물 & 웹 UI](#-생성되는-결과물-및-로컬-웹-ui) ·
-[설치 방법](#-개발-환경-및-설치-방법) ·
-[사용 방법](#-사용-방법)
+[출력 모드 및 미리보기](#3가지-출력-모드-및-내장-ai-대화) ·
+[핵심 특징 및 비교](#핵심-특징) ·
+[아키텍처 및 기술](#파이프라인-아키텍처-및-적용-기술) ·
+[설치 방법](#개발-환경-및-설치-방법) ·
+[사용 방법](#사용-방법)
 
 </div>
 
 ---
 
-## 📖 VideoReDoc 소개
+## VideoReDoc 소개
 
-영상에는 말로 전달되는 맥락과 이야기뿐만 아니라 **화면 속 차트, 표, 코드, 소프트웨어 설정, 수식, 다이어그램**처럼 눈으로 봐야 알 수 있는 핵심 정보가 함께 담겨 있습니다.
+VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 다시 보지 않아도 되는 **지식화 문서**로 만들어 줍니다. 강의, 인터뷰, 이야기형 영상, 일반 대담, 화면 중심의 기술 영상까지 **영상의 유형과 주제를 가리지 않고** 폭넓게 문서화할 수 있습니다.
 
-**VideoReDoc**은 영상의 음성과 화면을 **로컬 GPU에서 먼저 선별·구조화**하고, 정제된 텍스트 근거만으로 원격 터미널 AI CLI와 협업해 **독립적인 지식 문서 패키지(`knowledge.md`, `data.json`, `evidence.jsonl`, 인용 이미지, `graphs.html`)**를 생성합니다. 강의·실습은 물론 **인터뷰, 이야기가 있는 영상, 일반 영상까지 모든 유형의 영상**에 폭넓게 사용할 수 있으며, 목적에 따라 다양하게 활용할 수 있습니다.
+화면에만 나오는 차트, 표, 그래프, 코드, 소프트웨어 UI, 수식, 다이어그램도 빠뜨리지 않고 담습니다.
 
-- **영상 없이도 전체 내용 파악**: 원본 영상을 다시 열어보지 않아도 설명의 흐름·조건·수치·결과를 문서만으로 온전히 이해하고, 모든 문장을 타임스탬프와 화면 근거로 즉시 검증할 수 있습니다.
-- **누락 없는 정밀 요약**: 핵심을 대충 줄이는 단발 요약이 아니라, 영상 속 중요한 논점과 세부 수치를 빠짐없이 구조화해 정리할 때 탁월합니다.
-- **대화형 AI와 함께하는 정확한 질문·학습**: 생성된 문서 파일(`knowledge.md`, `data.json`, `evidence.jsonl`)을 ChatGPT·Claude·Gemini 같은 대화형 AI에 전달하면, 원본 영상 없이도 정확한 내용에 대해 대화하고 질문·답변을 주고받을 수 있습니다. 특히 **주식·금융 차트, 코딩, 소프트웨어 실습**처럼 화면 내용이 중요한 영상을 공부하고 복습하는 데 매우 효과적입니다.
-- **영상 없이 문서 DB처럼 아카이빙**: 여러 영상을 문서화해 쌓아 두면 원본 영상을 다시 열지 않아도 **검색 가능한 나만의 로컬 문서 DB**처럼 *"어떤 내용이 어떤 영상의 어느 시점에 나왔는지"* 를 키워드와 타임스탬프로 즉시 찾아볼 수 있습니다.
+> **바로 시작하려면?** 문서 맨 아래의 [설치 방법](#개발-환경-및-설치-방법)과 [사용 방법](#사용-방법)을 보세요. 요구 사항: NVIDIA GPU(CUDA 12+, VRAM 4 GiB 이상), Linux 또는 WSL2.
+
+### 지식화 문서: 영상 대신 남기는 기록
+
+영상이 없어도 문서만으로 내용을 보관할 수 있습니다. 이 문서를 대화형 AI에 전달하면 어떤 영상에 어떤 정보가 있는지 찾고, 질문하고, 학습하는 등 다양하게 활용할 수 있습니다.
+
+### 시각화 문서: 사람이 바로 보는 슬라이드형 정리
+
+영상을 끝까지 보지 않아도 중요한 화면과 내용을 보기 좋게 정리해 줍니다. AI에게 줄 근거가 아니라 **사람이 읽고 훑어보기 위한** 형태입니다.
+
+### 자막: 자막만 필요할 때
+
+문서 없이 자막(`.srt`)만 따로 생성할 수 있고, 12개 언어로 번역도 가능합니다.
+
+### 라이브러리 검색 및 AI 대화: 영상이 많아져도 쉽게 찾기
+
+문서를 하나씩 AI에 전달하는 방식은 영상이 늘수록 관리하기 어려워집니다. 내장 AI 대화 메뉴에서는 "어떤 영상에 무엇이 있는지" 검색을 요청하고, 찾은 영상을 두고 바로 대화할 수 있습니다.
+
+### 내 PC에서 처리, 내가 고르는 AI
+
+영상, 오디오, 화면 이미지는 모두 PC에서만 처리되며 클라우드로 올라가지 않습니다. AI에는 정리된 텍스트(대사, 화면 글자, 짧은 시각 메모)만 전달됩니다. AI는 로그인된 AI CLI(Codex·Claude·Antigravity)뿐 아니라 API 모델(OpenAI 호환·Anthropic·Gemini)과 로컬 LLM(Ollama·LM Studio)도 쓸 수 있습니다.
 
 ---
 
-## 🧭 3가지 출력 모드 및 내장 AI 대화
+## 3가지 출력 모드 및 내장 AI 대화
 
 ![VideoReDoc 3-in-1 로컬 영상 지식화 워크플로우](assets/workflow-overview-ko.png)
 
 **작업 공간** 최상단에서 목적에 맞는 모드를 선택하고, 완료된 문서는 **문서 보기**에서 바로 열람·검색·AI 대화로 활용할 수 있습니다.
 
-| 모드 / 기능 | 추천 용도 | 처리 파이프라인 및 산출물 |
+| 모드 / 기능 | 추천 용도 | 산출물 |
 |---|---|---|
-| 📘 **지식화 문서** | 누락 없는 정밀 아카이빙, 수치 검증, 대화형 AI에 근거 자료로 전달 | 로컬 STT + 밀집 변화 탐지 + GPU OCR + 2단계 로컬 VLM(`MiniCPM-V` → `LFM3-VL`) + 3-Pass(`Ledger → Draft → Audit`) + `verify.py` 자동 검증 → `knowledge.md`, `data.json`, `evidence.jsonl`, `images/*.webp`, `graphs.html` |
-| 🎨 **시각화 문서** | **학습·브리핑·팀 공유** 목적의 매거진형 시각화 문서 (핵심 슬라이드 확대 지원) | 전용 경량 6단계 파이프라인: STT + ≤40장 키프레임 + 픽셀 유사도 중복 제거 + GPU OCR + 엄격한 `MiniCPM-V` 자료 선별(인물·광고·오프닝/엔딩 제거, **무거운 `LFM3-VL` 생략**으로 약 20~30배 빠른 화면 분석) → 반응형 `visual.html`, `visual.json`, `images/*.webp` |
-| 🎬 **자막 생성 (`.srt`)** | 원문 `.srt` 단독 추출 또는 타임코드 100% 보존 12개 언어 번역 | 원문/동일 언어는 외부 AI 호출 없이 로컬 STT만 실행, 번역 시 청크 단위 JSON 번역 + 자동 재시도/이분 분할 → 추출 폴더 루트에 `<영상이름>.<언어>.srt` 저장 |
-| 💬 **자연어 검색 & AI 대화** | 완료된 여러 영상 문서를 넘나들며 질문·비교·팩트체크·차트/파일 생성 | 지식화·시각화 문서 최신본 SQLite FTS5 + 한국어/CJK 검색, 대화 목록 사이드바(이어하기·삭제), CLI 네이티브 웹 검색 + 범용 DuckDuckGo/Tavily 폴백, 인터랙티브 SVG 차트·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃·`artifact:*` 파일 자동 저장 |
+| 📘 **지식화 문서** | 누락 없는 정밀 아카이빙, 수치 검증, 대화형 AI에 근거 자료로 전달 | `knowledge.md`, `data.json`, `evidence.jsonl`, `images/*.webp`, `graphs.html` |
+| 🎨 **시각화 문서** | **학습·브리핑·팀 공유** 목적의 매거진형 시각화 문서 (핵심 슬라이드 확대 지원) | 반응형 `visual.html`, `visual.json`, `images/*.webp` |
+| 🎬 **자막 생성 (`.srt`)** | 원문 `.srt` 단독 추출 또는 타임코드 100% 보존 12개 언어 번역 | 추출 폴더 루트에 `<영상이름>.<언어>.srt` 저장 |
+| 💬 **자연어 검색 & AI 대화** | 완료된 여러 영상 문서를 넘나들며 질문·비교·팩트체크·차트/파일 생성 | 인터랙티브 차트·KPI 카드·Mermaid 다이어그램이 포함된 대화 답변, 추출 폴더에 자동 저장되는 `artifact:*` 파일 |
+
+각 모드의 처리 방식은 [모드별 처리 파이프라인](#모드별-처리-파이프라인)에 정리되어 있습니다.
 
 ---
 
-## ✨ 핵심 특징
+## 생성되는 결과물 및 로컬 웹 UI
+
+### 영상에서 문서로 (샘플)
+
+> 화면에만 나오는 차트가 `knowledge.md`에서는 출처가 달린 시점별 표가 됩니다. 이 이미지의 모든 내용은 합성 샘플 데이터입니다.
+
+![샘플: 화면 속 차트가 출처가 달린 지식화 문서 표로 변환되는 예](assets/sample-before-after.ko.svg)
+
+### 로컬 웹 워크스페이스 & 문서 리더 미리보기
+
+> 작업 공간과 문서 리더 이미지는 실제 VideoReDoc 웹 애플리케이션을 **100% 합성 샘플 데이터**로 실행해 캡처한 화면입니다. (상단 언어 선택기에서 12개 언어로 즉시 전환 가능) 시각화 학습 문서와 AI 대화 이미지는 샘플 일러스트입니다.
+
+**작업 공간 (Workspace)** — 드래그 앤 드롭 다중 영상 추가, 정리 모델 선택, 8단계 실시간 진행률 및 디스크 여유 공간 확인
+
+![VideoReDoc 한국어 작업 공간 미리보기](assets/gui-workspace.ko.png)
+
+**문서 리더 (Document Reader)** — 시간 구간별 목차 탐색, 구조화 본문·표 렌더링, 발화·화면 출처 패널 조회 및 Markdown/JSON/JSONL 다운로드
+
+![VideoReDoc 한국어 문서 리더 미리보기](assets/gui-reader.ko.png)
+
+**시각화 학습 문서 (`visual.html`)** — 고정 목차(TOC), 핵심 차트 슬라이드, 브리핑 요약 콜아웃, 구조화 비교표를 담은 매거진형 학습·브리핑 문서
+
+![VideoReDoc 시각화 문서 미리보기](assets/gui-visual-doc.ko.svg)
+
+**내장 AI 대화 & 인터랙티브 시각화** — 대화 목록 사이드바, KPI 카드, 인터랙티브 SVG 차트, 컬러 콜아웃, 클릭 가능한 `[1]`/`[W1]` 출처 칩 지원
+
+![VideoReDoc 내장 AI 대화 미리보기](assets/gui-chat.ko.svg)
+
+### 산출 파일
+
+**지식화 문서** 작업이 완료되면 실행 중간물·로그와 분리된 **독자용 지식 패키지**가 생성되며, 기본 설정 시 Windows의 `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` 폴더로 자동 내보내기됩니다. **자막 생성** 작업은 기본 추출 폴더 루트에 `<영상이름>.<언어>.srt` 단일 파일로 바로 저장되며(동일 파일명 충돌 시 `-2`, `-3` 자동 부여) 작업 목록에서 원클릭 다운로드할 수 있습니다.
+
+```text
+<추출 폴더>/
+├── knowledge.md          # 지식화 문서
+├── data.json
+├── evidence.jsonl
+├── graphs.html
+├── export_manifest.json
+├── images/
+│   └── t*.webp           # 인용된 핵심 화면
+├── visual.html           # 시각화 문서 모드 (visual.json 포함)
+├── <영상이름>.<언어>.srt  # 자막 생성 모드
+└── <산출물>.html          # AI 대화 산출물 (.svg, 코드 파일 등)
+```
+
+| 파일 | 설명 |
+|---|---|
+| `knowledge.md` | 목차·문단·표·인용 이미지 링크가 포함된 완결형 지식 문서 (단발 관측·화자 주장·확인된 조작 구분) |
+| `data.json` | 구간별 블록(`sections[].blocks[]`), 표, 그래프 정의, 출처 ID(`cue_ids`, `scene_ids`), 자동 검증 결과(`evidence_checks`) |
+| `evidence.jsonl` | 타임스탬프가 포함된 발화(`cue`), 화면 OCR·로컬 의미(`scene`), 첫 전사(`asr_first_pass`) 원본 근거 라인 |
+| `images/t*.webp` | 문서에서 실제로 인용된 핵심 자료 화면 캡처 이미지 |
+| `graphs.html` | 수치 관계가 확인된 경우 생성되는 로컬 인터랙티브 차트 및 값 표 |
+| `export_manifest.json` | 산출물 목록, 역할 매핑, SHA-256 파일 무결성 해시 |
+| `visual.html` / `visual.json` | *(시각화 문서 모드)* 좌측 목차·라이트박스 이미지 확대·표·용어집·전체 대사 전문을 담은 자체 완결형 반응형 HTML 학습 문서 |
+| `<영상이름>.<언어>.srt` | *(자막 생성 모드)* 기본 추출 폴더 루트에 바로 저장되는 UTF-8 SRT 자막 파일 |
+| `<산출물>.html / .svg / ...` | *(AI 대화 산출물)* AI 대화에서 생성을 요청한 웹페이지·SVG·코드 파일이 추출 폴더 루트에 자동 저장 |
+
+---
+
+## 핵심 특징
 
 | 영역 | 주요 기능 |
 |---|---|
@@ -77,7 +149,7 @@
 
 ---
 
-## 🏆 기존 방식 대비 우위
+## 기존 방식 대비 우위
 
 ![기존 영상 요약 방식 대비 VideoReDoc의 구조적 강점](assets/comparison.ko.svg)
 
@@ -104,7 +176,7 @@
 
 ---
 
-## 🏗️ 파이프라인 아키텍처 및 적용 기술
+## 파이프라인 아키텍처 및 적용 기술
 
 ![VideoReDoc 하이브리드 아키텍처](assets/architecture.ko.svg)
 
@@ -120,6 +192,15 @@
 | **로컬 2단계 VLM** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | 1단계 `MiniCPM-V`가 `camera` vs `material` 분류 → 2단계 `LFM3-VL`이 선별 자료 화면만 JSON(`관찰·조건·결과·대사 관계`)으로 해석 |
 | **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
 | **자동 검증 & 내보내기** | `verify.py`, Node.js 20+ (`micromark` GFM 링크 변환기) | 본문·표·그래프 수치와 원본 발화·OCR 교차 대조, SHA-256 무결성 매니페스트 및 자동 내보내기 |
+
+### 모드별 처리 파이프라인
+
+| 모드 / 기능 | 처리 파이프라인 |
+|---|---|
+| 📘 **지식화 문서** | 로컬 STT + 밀집 변화 탐지 + GPU OCR + 2단계 로컬 VLM(`MiniCPM-V` → `LFM3-VL`) + 3-Pass(`Ledger → Draft → Audit`) + `verify.py` 자동 검증 |
+| 🎨 **시각화 문서** | 전용 경량 6단계 파이프라인: STT + ≤40장 키프레임 + 픽셀 유사도 중복 제거 + GPU OCR + 엄격한 `MiniCPM-V` 자료 선별(인물·광고·오프닝/엔딩 제거, **무거운 `LFM3-VL` 생략**으로 약 20~30배 빠른 화면 분석) |
+| 🎬 **자막 생성 (`.srt`)** | 원문/동일 언어는 외부 AI 호출 없이 로컬 STT만 실행, 번역 시 청크 단위 JSON 번역 + 자동 재시도/이분 분할 |
+| 💬 **자연어 검색 & AI 대화** | 지식화·시각화 문서 최신본 SQLite FTS5 + 한국어/CJK 검색, 대화 목록 사이드바(이어하기·삭제), CLI 네이티브 웹 검색 + 범용 DuckDuckGo/Tavily 폴백, 인터랙티브 SVG 차트·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃·`artifact:*` 파일 자동 저장 |
 
 <details>
 <summary><b>세부 데이터 흐름 보기 (Mermaid 다이어그램)</b></summary>
@@ -147,60 +228,7 @@ flowchart TD
 
 ---
 
-## 📦 생성되는 결과물 및 로컬 웹 UI
-
-**지식화 문서** 작업이 완료되면 실행 중간물·로그와 분리된 **독자용 지식 패키지**가 생성되며, 기본 설정 시 Windows의 `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` 폴더로 자동 내보내기됩니다. **자막 생성** 작업은 기본 추출 폴더 루트에 `<영상이름>.<언어>.srt` 단일 파일로 바로 저장되며(동일 파일명 충돌 시 `-2`, `-3` 자동 부여) 작업 목록에서 원클릭 다운로드할 수 있습니다.
-
-| 파일 | 설명 |
-|---|---|
-| `knowledge.md` | 목차·문단·표·인용 이미지 링크가 포함된 완결형 지식 문서 (단발 관측·화자 주장·확인된 조작 구분) |
-| `data.json` | 구간별 블록(`sections[].blocks[]`), 표, 그래프 정의, 출처 ID(`cue_ids`, `scene_ids`), 자동 검증 결과(`evidence_checks`) |
-| `evidence.jsonl` | 타임스탬프가 포함된 발화(`cue`), 화면 OCR·로컬 의미(`scene`), 첫 전사(`asr_first_pass`) 원본 근거 라인 |
-| `images/t*.webp` | 문서에서 실제로 인용된 핵심 자료 화면 캡처 이미지 |
-| `graphs.html` | 수치 관계가 확인된 경우 생성되는 로컬 인터랙티브 차트 및 값 표 |
-| `export_manifest.json` | 산출물 목록, 역할 매핑, SHA-256 파일 무결성 해시 |
-| `visual.html` / `visual.json` | *(시각화 문서 모드)* 좌측 목차·라이트박스 이미지 확대·표·용어집·전체 대사 전문을 담은 자체 완결형 반응형 HTML 학습 문서 |
-| `<영상이름>.<언어>.srt` | *(자막 생성 모드)* 기본 추출 폴더 루트에 바로 저장되는 UTF-8 SRT 자막 파일 |
-| `<산출물>.html / .svg / ...` | *(AI 대화 산출물)* AI 대화에서 생성을 요청한 웹페이지·SVG·코드 파일이 추출 폴더 루트에 자동 저장 |
-
-### 로컬 웹 워크스페이스 & 문서 리더 미리보기
-
-> 아래 화면은 실제 VideoReDoc 웹 애플리케이션을 **100% 합성 샘플 데이터**로 실행해 캡처한 미리보기입니다. (상단 언어 선택기에서 12개 언어로 즉시 전환 가능)
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <b>작업 공간 (Workspace)</b><br/>
-      드래그 앤 드롭 다중 영상 추가, 정리 모델 선택, 8단계 실시간 진행률 및 디스크 여유 공간 확인
-      <br/><br/>
-      <img src="assets/gui-workspace.ko.png" alt="VideoReDoc 한국어 작업 공간 미리보기" />
-    </td>
-    <td width="50%" valign="top">
-      <b>문서 리더 (Document Reader)</b><br/>
-      시간 구간별 목차 탐색, 구조화 본문·표 렌더링, 발화·화면 출처 패널 조회 및 Markdown/JSON/JSONL 다운로드
-      <br/><br/>
-      <img src="assets/gui-reader.ko.png" alt="VideoReDoc 한국어 문서 리더 미리보기" />
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <b>시각화 학습 문서 (<code>visual.html</code>)</b><br/>
-      고정 목차(TOC), 핵심 차트 슬라이드, 브리핑 요약 콜아웃, 구조화 비교표를 담은 매거진형 학습·브리핑 문서
-      <br/><br/>
-      <img src="assets/gui-visual-doc.ko.svg" alt="VideoReDoc 시각화 문서 미리보기" />
-    </td>
-    <td width="50%" valign="top">
-      <b>내장 AI 대화 &amp; 인터랙티브 시각화</b><br/>
-      대화 목록 사이드바, KPI 카드, 인터랙티브 SVG 차트, 컬러 콜아웃, 클릭 가능한 <code>[1]</code>/<code>[W1]</code> 출처 칩 지원
-      <br/><br/>
-      <img src="assets/gui-chat.ko.svg" alt="VideoReDoc 내장 AI 대화 미리보기" />
-    </td>
-  </tr>
-</table>
-
----
-
-## ⚙️ 개발 환경 및 설치 방법
+## 개발 환경 및 설치 방법
 
 ### 시스템 요구 사항
 
@@ -246,9 +274,11 @@ npm ci --prefix web && npm run build --prefix web
 
 </details>
 
+다음 단계: [사용 방법](#사용-방법)에서 첫 영상을 실행해 보세요.
+
 ---
 
-## 🚀 사용 방법
+## 사용 방법
 
 ### 1. 로컬 웹 GUI 실행 (권장)
 
@@ -263,7 +293,7 @@ npm ci --prefix web && npm run build --prefix web
 
 상단 **모델 설정** 버튼(또는 [.env.example](.env.example) 참고해 `.env` 편집)에서 OpenAI 호환 API(DeepSeek, Qwen, OpenRouter, Groq, K-EXAONE 등), Anthropic, Gemini, **로컬 LLM(Ollama / LM Studio, API 키 불필요)**을 최대 3개까지 등록할 수 있습니다. `.env`에 `TAVILY_API_KEY` 또는 `BRAVE_SEARCH_API_KEY`를 추가하면 커스텀·로컬 모델의 웹 검색 품질이 더욱 높아집니다(미설정 시 DuckDuckGo + Wikipedia 자동 동작).
 
-### 2. CLI 빠른 실행
+### 3. CLI 빠른 실행
 
 서브커맨드 없이 `vrd` 뒤에 바로 영상 경로를 넘겨 실행할 수 있습니다.
 
@@ -316,7 +346,7 @@ vrd search library/seminar "타임아웃"
 
 ---
 
-## 📄 라이선스
+## 라이선스
 
 VideoReDoc은 **GNU Affero General Public License v3.0 (AGPL-3.0)** 을 따릅니다. 전문은 [LICENSE](LICENSE)를 참고하세요.
 

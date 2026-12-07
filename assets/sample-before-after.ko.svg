@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 500" width="1120" height="500" font-family="'Pretendard', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+<rect width="1120" height="500" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="32" y="40" fill="#0f172a" font-size="14" font-weight="700">1  영상: 수치는 화면에만 나옵니다</text>
+<text x="608" y="40" fill="#0f172a" font-size="14" font-weight="700">2  knowledge.md: 수치·시점·출처를 한곳에</text>
+<rect x="32" y="56" width="480" height="388" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<path d="M32 68 Q32 56 44 56 L500 56 Q512 56 512 68 L512 84 L32 84 Z" fill="#0f172a"/>
+<text x="48" y="75" fill="#e2e8f0" font-size="11.5" font-weight="600">lecture.mp4  ·  12:34</text>
+<text x="60" y="118" fill="#0f172a" font-size="16" font-weight="700">분기별 매출 (억 원)</text>
+<line x1="60" y1="372" x2="484" y2="372" stroke="#94a3b8"/>
+<rect x="84" y="246" width="64" height="126" rx="4" fill="#94a3b8"/>
+<text x="116" y="238" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">42</text>
+<text x="116" y="392" text-anchor="middle" fill="#475569" font-size="12">1분기</text>
+<rect x="184" y="207" width="64" height="165" rx="4" fill="#94a3b8"/>
+<text x="216" y="199" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">55</text>
+<text x="216" y="392" text-anchor="middle" fill="#475569" font-size="12">2분기</text>
+<rect x="284" y="159" width="64" height="213" rx="4" fill="#0d9488"/>
+<text x="316" y="151" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">71</text>
+<text x="316" y="392" text-anchor="middle" fill="#475569" font-size="12">3분기</text>
+<rect x="384" y="168" width="64" height="204" rx="4" fill="#94a3b8"/>
+<text x="416" y="160" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">68</text>
+<text x="416" y="392" text-anchor="middle" fill="#475569" font-size="12">4분기</text>
+<rect x="48" y="402" width="448" height="30" rx="8" fill="#0f172a" fill-opacity="0.88"/>
+<text x="272" y="422" text-anchor="middle" fill="#ffffff" font-size="12.5">화자: “3분기가 가장 좋았습니다.”</text>
+<rect x="526" y="214" width="68" height="26" rx="13" fill="#0d9488"/>
+<text x="560" y="231" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="700">VideoReDoc</text>
+<path d="M522 262 L590 262" stroke="#0d9488" stroke-width="3" stroke-linecap="round"/>
+<path d="M580 252 L592 262 L580 272" fill="none" stroke="#0d9488" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="608" y="56" width="480" height="388" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<path d="M608 68 Q608 56 620 56 L1076 56 Q1088 56 1088 68 L1088 84 L608 84 Z" fill="#0f172a"/>
+<text x="624" y="75" fill="#e2e8f0" font-size="11.5" font-weight="600">knowledge.md</text>
+<text x="636" y="122" fill="#0f172a" font-size="18" font-weight="800">3. 분기별 매출</text>
+<text x="636" y="152" fill="#334155" font-size="12.5">12:34에 화자가 3분기가 가장 좋았다고 말합니다.</text>
+<text x="636" y="172" fill="#334155" font-size="12.5">화면의 슬라이드에는 다음 수치가 나옵니다.</text>
+<rect x="636" y="188" width="360" height="30" fill="#f1f5f9" stroke="#cbd5e1"/>
+<text x="652" y="208" fill="#0f172a" font-size="12.5" font-weight="700">분기</text>
+<text x="980" y="208" text-anchor="end" fill="#0f172a" font-size="12.5" font-weight="700">매출 (억 원)</text>
+<rect x="636" y="218" width="360" height="30" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="652" y="238" fill="#0f172a" font-size="12.5" font-weight="400">1분기</text>
+<text x="980" y="238" text-anchor="end" fill="#0f172a" font-size="12.5" font-weight="400">42</text>
+<rect x="636" y="248" width="360" height="30" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="652" y="268" fill="#0f172a" font-size="12.5" font-weight="400">2분기</text>
+<text x="980" y="268" text-anchor="end" fill="#0f172a" font-size="12.5" font-weight="400">55</text>
+<rect x="636" y="278" width="360" height="30" fill="#ccfbf1" stroke="#cbd5e1"/>
+<text x="652" y="298" fill="#0f172a" font-size="12.5" font-weight="700">3분기</text>
+<text x="980" y="298" text-anchor="end" fill="#0f172a" font-size="12.5" font-weight="700">71</text>
+<rect x="636" y="308" width="360" height="30" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="652" y="328" fill="#0f172a" font-size="12.5" font-weight="400">4분기</text>
+<text x="980" y="328" text-anchor="end" fill="#0f172a" font-size="12.5" font-weight="400">68</text>
+<rect x="636" y="354" width="128" height="26" rx="13" fill="#f0fdfa" stroke="#0d9488"/>
+<text x="700" y="371" text-anchor="middle" fill="#0f766e" font-size="11.5" font-weight="600">발화 · 12:34</text>
+<rect x="772" y="354" width="216" height="26" rx="13" fill="#f0fdfa" stroke="#0d9488"/>
+<text x="880" y="371" text-anchor="middle" fill="#0f766e" font-size="11.5" font-weight="600">화면 · images/t0754.webp</text>
+<text x="636" y="418" fill="#64748b" font-size="12">모든 문장이 출처로 연결됩니다.</text>
+<text x="1088" y="480" text-anchor="end" fill="#94a3b8" font-size="11.5">합성 데이터 샘플</text>
+</svg>
