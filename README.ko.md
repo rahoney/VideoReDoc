@@ -11,8 +11,12 @@
 </p>
 
 <p>
+  <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14" />
+  <img src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Vite-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript React" />
+  <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
   <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
   <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
+  <img src="https://img.shields.io/badge/Modes-%EC%A7%80%EC%8B%9D%ED%99%94%20%C2%B7%20%EC%8B%9C%EA%B0%81%ED%99%94%20%C2%B7%20%EC%9E%90%EB%A7%89-0d9488?style=flat-square" alt="3가지 모드" />
   <img src="https://img.shields.io/badge/Privacy-%EC%98%81%EC%83%81%EC%9D%80%20%EB%82%B4%20PC%EC%97%90%EB%A7%8C-0f766e?style=flat-square" alt="영상은 내 PC에만 보관" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-1d5f9e?style=flat-square" alt="License: AGPL v3" /></a>
 </p>
@@ -136,16 +140,48 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 
 ## 핵심 특징
 
-| 영역 | 주요 기능 |
-|---|---|
-| 🔒 **원본 이미지 0장 외부 전송** | 원본 영상·오디오·캡처 프레임은 100% 로컬에서 처리하며, 원격 LLM에는 구조화된 텍스트·OCR·화면 관찰 JSON만 전달합니다. |
-| 🎯 **2단계 지능형 화면 선별** | 변화 탐지·코너 PIP 마스킹·픽셀 유사도 중복 제거 후 `MiniCPM-V`가 발표자·인터뷰 얼굴·자막·광고·엔딩을 걸러냅니다. 지식화 문서는 `LFM3-VL`로 자료 화면을 정밀 해석하고, 시각화 문서는 `LFM3-VL`을 생략해 빠르고 깔끔하게 핵심 슬라이드만 담습니다. |
-| 🧩 **4 GiB+ VRAM 격리 GPU 실행** | RapidOCR CUDA 워커를 별도 프로세스로 격리(2 GiB 상한)해 OCR 완료 즉시 VRAM을 100% 해제한 뒤 로컬 VLM을 순차 로드합니다. |
-| ⚡ **프롬프트 캐싱 & 최신 토큰 최적화** | 무손실 OCR 압축, ≤25분 자동 분할, `CACHE_BREAK` 정적 접두사 KV 캐싱(Claude 1시간·Anthropic·OpenAI·Gemini), 대화 기록 관측 마스킹, 롤링 에피소드 메모리 요약, 빠른 의도 라우팅을 적용했습니다. |
-| ✅ **출처 검증 & 자동 복구** | 3-Pass 합성 + `verify.py` 자동 수치 대조(지식화 문서)는 물론, 지식화·시각화·자막·커스텀 API 전반에 `InputLimit` 자동 분할과 JSON/스키마 오류 자동 보정 재시도를 지원합니다. |
-| 🔌 **기본 CLI + UI 커스텀 API / 로컬 LLM 관리** | 로그인된 **Codex**(`Sol / Terra / Luna`), **Antigravity**(`Carbon / Neon / Hydrogen`), **Claude**(`Opus / Sonnet / Haiku`)를 바로 쓰고, 상단 **모델 설정** 모달에서 **OpenAI 호환 API · Anthropic · Gemini · 로컬 LLM(Ollama / LM Studio)** 최대 3개를 입력하면 `.env`에 자동 저장·연결 테스트까지 완료됩니다. |
-| 🌐 **네이티브 웹 검색 & 리치 시각화 대화** | Codex(`--search`)·Claude(`WebSearch/WebFetch`)·Antigravity(`search_web`)는 자체 웹 검색을, 커스텀/로컬 모델은 서버 측 Tavily/Brave/DuckDuckGo/Wikipedia를 자동 사용합니다. 대화창에서 SVG 차트·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃을 렌더링하고 HTML/SVG/코드 산출물을 추출 폴더에 자동 저장합니다. |
-| 🖥️ **12개 언어 웹 GUI & 완료 알림음** | 12개 언어 UI(아랍어 RTL 포함), 해시 없는 깔끔한 폴더명, 모드별 태그·필터, 실시간 CLI 단계 진행바·경과 타이머, 그리고 어느 탭에 있든 작업 완료 시 울리는 부드러운 4음 벨 알림음(상단 켜기/끄기 버튼)을 제공합니다. |
+<table>
+  <thead>
+    <tr>
+      <th width="28%" align="left">영역</th>
+      <th width="72%" align="left">주요 기능</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>🔒 <b>원본 이미지 0장 외부 전송</b></td>
+      <td>원본 영상·오디오·캡처 프레임은 100% 로컬에서 처리하며, 원격 LLM에는 구조화된 텍스트·OCR·화면 관찰 JSON만 전달합니다.</td>
+    </tr>
+    <tr>
+      <td>🎯 <b>2단계 지능형 화면 선별</b></td>
+      <td>변화 탐지·코너 PIP 마스킹·픽셀 유사도 중복 제거 후 <code>MiniCPM-V</code>가 발표자·인터뷰 얼굴·자막·광고·엔딩을 걸러냅니다. 지식화 문서는 <code>LFM3-VL</code>로 자료 화면을 정밀 해석하고, 시각화 문서는 <code>LFM3-VL</code>을 생략해 빠르고 깔끔하게 핵심 슬라이드만 담습니다.</td>
+    </tr>
+    <tr>
+      <td>🧩 <b>4 GiB+ VRAM 격리 GPU 실행</b></td>
+      <td>RapidOCR CUDA 워커를 별도 프로세스로 격리(2 GiB 상한)해 OCR 완료 즉시 VRAM을 100% 해제한 뒤 로컬 VLM을 순차 로드합니다.</td>
+    </tr>
+    <tr>
+      <td>⚡ <b>프롬프트 캐싱 &amp; 최신 토큰 최적화</b></td>
+      <td>무손실 OCR 압축, ≤25분 자동 분할, <code>CACHE_BREAK</code> 정적 접두사 KV 캐싱(Claude 1시간·Anthropic·OpenAI·Gemini), 대화 기록 관측 마스킹, 롤링 에피소드 메모리 요약, 빠른 의도 라우팅을 적용했습니다.</td>
+    </tr>
+    <tr>
+      <td>✅ <b>출처 검증 &amp; 자동 복구</b></td>
+      <td>3-Pass 합성 + <code>verify.py</code> 자동 수치 대조(지식화 문서)는 물론, 지식화·시각화·자막·커스텀 API 전반에 <code>InputLimit</code> 자동 분할과 JSON/스키마 오류 자동 보정 재시도를 지원합니다.</td>
+    </tr>
+    <tr>
+      <td>🔌 <b>기본 CLI + UI 커스텀 API / 로컬 LLM 관리</b></td>
+      <td>로그인된 <b>Codex</b>(<code>Sol / Terra / Luna</code>), <b>Antigravity</b>(<code>Carbon / Neon / Hydrogen</code>), <b>Claude</b>(<code>Opus / Sonnet / Haiku</code>)를 바로 쓰고, 상단 <b>모델 설정</b> 모달에서 <b>OpenAI 호환 API · Anthropic · Gemini · 로컬 LLM(Ollama / LM Studio)</b> 최대 3개를 입력하면 <code>.env</code>에 자동 저장·연결 테스트까지 완료됩니다.</td>
+    </tr>
+    <tr>
+      <td>🌐 <b>네이티브 웹 검색 &amp; 리치 시각화 대화</b></td>
+      <td>Codex(<code>--search</code>)·Claude(<code>WebSearch/WebFetch</code>)·Antigravity(<code>search_web</code>)는 자체 웹 검색을, 커스텀/로컬 모델은 서버 측 Tavily/Brave/DuckDuckGo/Wikipedia를 자동 사용합니다. 대화창에서 SVG 차트·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃을 렌더링하고 HTML/SVG/코드 산출물을 추출 폴더에 자동 저장합니다.</td>
+    </tr>
+    <tr>
+      <td>🖥️ <b>12개 언어 웹 GUI &amp; 완료 알림음</b></td>
+      <td>12개 언어 UI(아랍어 RTL 포함), 해시 없는 깔끔한 폴더명, 모드별 태그·필터, 실시간 CLI 단계 진행바·경과 타이머, 그리고 어느 탭에 있든 작업 완료 시 울리는 부드러운 4음 벨 알림음(상단 켜기/끄기 버튼)을 제공합니다.</td>
+    </tr>
+  </tbody>
+</table>
 
 ---
 

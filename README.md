@@ -11,8 +11,12 @@
 </p>
 
 <p>
+  <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14" />
+  <img src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Vite-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript React" />
+  <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
   <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
   <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
+  <img src="https://img.shields.io/badge/Modes-Knowledge%20%C2%B7%20Visual%20%C2%B7%20Subtitle-0d9488?style=flat-square" alt="3 Modes" />
   <img src="https://img.shields.io/badge/Privacy-Videos%20Stay%20on%20Your%20PC-0f766e?style=flat-square" alt="Videos stay on your PC" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-1d5f9e?style=flat-square" alt="License: AGPL v3" /></a>
 </p>
@@ -136,16 +140,19 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 
 ## Key Features
 
-| Area | Highlights |
-|---|---|
-| 🔒 **Zero Remote Image Upload** | Videos, audio tracks, and captured frames stay 100% on your machine. Only structured transcripts, OCR text, and local visual observations leave the device. |
-| 🎯 **Smart 2-Stage Local Visual Gating** | Grayscale change blocks, corner PIP presenter-motion masking, perceptual dedup, and `MiniCPM-V` classification filter out presenter faces, ads, subtitles, and intros. Knowledge mode runs `LFM3-VL` on distinct data slides; Visual mode skips `LFM3-VL` for rapid ~1-minute visual prep. |
-| 🧩 **4 GiB+ VRAM Isolated GPU Workers** | RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before `llama-server` loads local VLMs sequentially. |
-| ⚡ **Prompt Caching & Token Efficiency** | Lossless OCR packing, auto-windowing (≤25m), `CACHE_BREAK` bit-identical static prefix KV caching (Claude 1h / Anthropic / OpenAI / Gemini), chat history observation masking, rolling episodic thread memory, and fast-path intent routing. |
-| ✅ **Source Citations, Auto-Repair & Fact Checks** | 3-pass grounded synthesis + `verify.py` for Knowledge docs; automatic `InputLimit` window splitting and JSON/schema repair across Knowledge, Visual, Subtitle, and Custom API jobs. |
-| 🔌 **Built-in CLIs + UI Custom API / Local LLM Setup** | Use signed-in **Codex** (`Sol / Terra / Luna`), **Antigravity** (`Carbon / Neon / Hydrogen`), and **Claude** (`Opus / Sonnet / Haiku`), OR add up to **3 Custom API / Local LLM slots** (OpenAI-compatible, Anthropic, Gemini, **Ollama / LM Studio**) directly from the **Model Setup** modal — `.env` is created/updated automatically with live connection tests. |
-| 🌐 **Native Web Search & Rich Visual Chat** | Built-in CLIs use native web search (`codex --search`, Claude `WebSearch/WebFetch`, Antigravity `search_web`); Custom/Local LLMs use server-side Tavily/Brave/DuckDuckGo/Wikipedia. Chat renders interactive SVG charts, KPI cards, step cards, Mermaid 12 diagrams, colored callouts, and saves generated HTML/SVG/code files directly to your export folder. |
-| 🖥️ **12-Language Web GUI & Completion Chime** | Full 12-language UI (incl. Arabic RTL), clean hash-free export folder names, mode filter pills, real-time CLI progress stages & elapsed timer, and a pleasant Web Audio completion chime with a header mute/unmute toggle. |
+<table>
+<thead><tr><th width="28%" align="left">Area</th><th width="72%" align="left">Highlights</th></tr></thead>
+<tbody>
+<tr><td>🔒 <b>Zero Remote Image Upload</b></td><td>Videos, audio tracks, and captured frames stay 100% on your machine. Only structured transcripts, OCR text, and local visual observations leave the device.</td></tr>
+<tr><td>🎯 <b>Smart 2-Stage Local Visual Gating</b></td><td>Grayscale change blocks, corner PIP presenter-motion masking, perceptual dedup, and <code>MiniCPM-V</code> classification filter out presenter faces, ads, subtitles, and intros. Knowledge mode runs <code>LFM3-VL</code> on distinct data slides; Visual mode skips <code>LFM3-VL</code> for rapid ~1-minute visual prep.</td></tr>
+<tr><td>🧩 <b>4 GiB+ VRAM Isolated GPU Workers</b></td><td>RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before <code>llama-server</code> loads local VLMs sequentially.</td></tr>
+<tr><td>⚡ <b>Prompt Caching &amp; Token Efficiency</b></td><td>Lossless OCR packing, auto-windowing (≤25m), <code>CACHE_BREAK</code> bit-identical static prefix KV caching (Claude 1h / Anthropic / OpenAI / Gemini), chat history observation masking, rolling episodic thread memory, and fast-path intent routing.</td></tr>
+<tr><td>✅ <b>Source Citations, Auto-Repair &amp; Fact Checks</b></td><td>3-pass grounded synthesis + <code>verify.py</code> for Knowledge docs; automatic <code>InputLimit</code> window splitting and JSON/schema repair across Knowledge, Visual, Subtitle, and Custom API jobs.</td></tr>
+<tr><td>🔌 <b>Built-in CLIs + UI Custom API / Local LLM Setup</b></td><td>Use signed-in <b>Codex</b> (<code>Sol / Terra / Luna</code>), <b>Antigravity</b> (<code>Carbon / Neon / Hydrogen</code>), and <b>Claude</b> (<code>Opus / Sonnet / Haiku</code>), OR add up to <b>3 Custom API / Local LLM slots</b> (OpenAI-compatible, Anthropic, Gemini, <b>Ollama / LM Studio</b>) directly from the <b>Model Setup</b> modal — <code>.env</code> is created/updated automatically with live connection tests.</td></tr>
+<tr><td>🌐 <b>Native Web Search &amp; Rich Visual Chat</b></td><td>Built-in CLIs use native web search (<code>codex --search</code>, Claude <code>WebSearch/WebFetch</code>, Antigravity <code>search_web</code>); Custom/Local LLMs use server-side Tavily/Brave/DuckDuckGo/Wikipedia. Chat renders interactive SVG charts, KPI cards, step cards, Mermaid 12 diagrams, colored callouts, and saves generated HTML/SVG/code files directly to your export folder.</td></tr>
+<tr><td>🖥️ <b>12-Language Web GUI &amp; Completion Chime</b></td><td>Full 12-language UI (incl. Arabic RTL), clean hash-free export folder names, mode filter pills, real-time CLI progress stages &amp; elapsed timer, and a pleasant Web Audio completion chime with a header mute/unmute toggle.</td></tr>
+</tbody>
+</table>
 
 ---
 
