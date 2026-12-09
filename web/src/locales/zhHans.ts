@@ -336,6 +336,8 @@ export const zhHans: Messages = {
   chatWebOn: '开启',
   chatWebOff: '关闭',
   chatWebSourcesLabel: '网页来源',
+  peekOpenSection: '点击打开此片段',
+  peekOpenWeb: '点击在新标签页中打开',
   chatArtifactsLabel: '已保存到导出目录',
   chatPreview: '预览',
   chatRouteDocs: '文档检索',
@@ -377,4 +379,6 @@ export const zhHans: Messages = {
   customAiModelHint: '提供方官方模型 ID 或 ollama list 中的准确名称',
   soundNotifyOn: '完成提示音：已开启（点击静音）',
   soundNotifyOff: '完成提示音：已关闭（点击开启）',
+  openOutputFolder: '打开输出文件夹',
+  downloadBundle: '下载文档 (.zip)',
 }

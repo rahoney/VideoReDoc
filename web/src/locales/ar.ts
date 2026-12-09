@@ -336,6 +336,8 @@ export const ar: Messages = {
   chatWebOn: 'تشغيل',
   chatWebOff: 'إيقاف',
   chatWebSourcesLabel: 'مصادر الويب',
+  peekOpenSection: 'انقر لفتح هذا القسم',
+  peekOpenWeb: 'انقر للفتح في علامة تبويب جديدة',
   chatArtifactsLabel: 'محفوظ في مجلد التصدير',
   chatPreview: 'معاينة',
   chatRouteDocs: 'المستندات',
@@ -377,4 +379,6 @@ export const ar: Messages = {
   customAiModelHint: 'المعرّف الرسمي للمزود أو الاسم الدقيق في ollama list',
   soundNotifyOn: 'صوت اكتمال المهمة: مُفعّل (انقر للكتم)',
   soundNotifyOff: 'صوت اكتمال المهمة: متوقف (انقر للتفعيل)',
+  openOutputFolder: 'فتح مجلد المخرجات',
+  downloadBundle: 'تنزيل المستندات (.zip)',
 }

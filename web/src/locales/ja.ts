@@ -336,6 +336,8 @@ export const ja: Messages = {
   chatWebOn: 'オン',
   chatWebOff: 'オフ',
   chatWebSourcesLabel: 'Web出典',
+  peekOpenSection: 'クリックするとこの区間を開きます',
+  peekOpenWeb: 'クリックすると新しいタブで開きます',
   chatArtifactsLabel: '書き出しフォルダーに保存済み',
   chatPreview: 'プレビュー',
   chatRouteDocs: '文書検索',
@@ -377,4 +379,6 @@ export const ja: Messages = {
   customAiModelHint: 'プロバイダー公式IDまたは ollama list の正確な名前',
   soundNotifyOn: '完了通知音: オン（クリックでミュート）',
   soundNotifyOff: '完了通知音: オフ（クリックでオン）',
+  openOutputFolder: '出力フォルダを開く',
+  downloadBundle: '文書をダウンロード (.zip)',
 }

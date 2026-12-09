@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { CitedText } from './cite'
 import { useLang } from './i18n'
 
 export type ChartValue = number | number[] | null
@@ -133,7 +134,7 @@ export function ChatChart({ code, streaming = false }: { code: string; streaming
     {(spec.title || spec.subtitle || legend.length > 0) && <figcaption className="chat-chart-head">
       <div>
         {spec.title && <strong className="chat-chart-title">{spec.title}</strong>}
-        {spec.subtitle && <span className="chat-chart-sub">{spec.subtitle}</span>}
+        {spec.subtitle && <span className="chat-chart-sub"><CitedText text={spec.subtitle} /></span>}
       </div>
       {legend.length > 0 && <div className="chat-chart-legend">
         {legend.map((item, i) => <span key={item.label + i} className="chat-legend-item">
@@ -272,7 +273,7 @@ export function KpiCards({ code, streaming = false }: { code: string; streaming?
           <strong className="kpi-value">{item.value}</strong>
           {item.delta && <span className={'kpi-delta ' + deltaClass}>{item.delta}</span>}
         </div>
-        {item.note && <small className="kpi-note">{item.note}</small>}
+        {item.note && <small className="kpi-note"><CitedText text={item.note} /></small>}
       </div>
     })}
   </div>

@@ -315,15 +315,10 @@ function App() {
     saveSoundEnabled(next)
     if (next) playCompletionChime()
   }
-  const lastDocument = useRef('#documents')
   const job = new URLSearchParams(route.slice(1)).get('document')
   const reading = route === '#documents' || !!job
   useEffect(() => {
-    const change = () => {
-      const hash = location.hash
-      if (new URLSearchParams(hash.slice(1)).has('document')) lastDocument.current = hash
-      setRoute(hash)
-    }
+    const change = () => setRoute(location.hash)
     change()
     window.addEventListener('hashchange', change)
     return () => window.removeEventListener('hashchange', change)
@@ -391,7 +386,8 @@ function App() {
         <a href="#" className="brand"><span className="brand-icon"><AudioLines size={23} /></span><span>VideoReDoc</span></a>
         <nav aria-label={t('navMain')} className="nav-items">
           <a href="#" className={!reading ? 'current' : ''}><Layers3 size={17} /> {t('navWorkspace')}</a>
-          <a href={job ? route : lastDocument.current} className={reading ? 'current' : ''}><BookOpen size={17} /> {t('navDocuments')}</a>
+          <a href="#documents" className={reading ? 'current' : ''}
+            onClick={() => window.scrollTo({ top: 0 })}><BookOpen size={17} /> {t('navDocuments')}</a>
         </nav>
         <div className="header-controls">
           <button type="button" className="button cli-check-btn" disabled={!settings.data}

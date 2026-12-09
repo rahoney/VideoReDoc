@@ -336,6 +336,8 @@ export const tr: Messages = {
   chatWebOn: 'Açık',
   chatWebOff: 'Kapalı',
   chatWebSourcesLabel: 'Web kaynakları',
+  peekOpenSection: 'Bu bölümü açmak için tıklayın',
+  peekOpenWeb: 'Yeni sekmede açmak için tıklayın',
   chatArtifactsLabel: 'Dışa aktarma klasörüne kaydedildi',
   chatPreview: 'Önizle',
   chatRouteDocs: 'Belgeler',
@@ -377,4 +379,6 @@ export const tr: Messages = {
   customAiModelHint: 'Sağlayıcının resmi kimliği veya ollama list tam adı',
   soundNotifyOn: 'Tamamlanma sesi: Açık (kapatmak için tıklayın)',
   soundNotifyOff: 'Tamamlanma sesi: Kapalı (açmak için tıklayın)',
+  openOutputFolder: 'Çıktı Klasörünü Aç',
+  downloadBundle: 'Belgeleri İndir (.zip)',
 }

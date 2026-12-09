@@ -336,6 +336,8 @@ export const pt: Messages = {
   chatWebOn: 'Ligado',
   chatWebOff: 'Desligado',
   chatWebSourcesLabel: 'Fontes da web',
+  peekOpenSection: 'Clique para abrir esta seção',
+  peekOpenWeb: 'Clique para abrir em uma nova aba',
   chatArtifactsLabel: 'Salvo na pasta de exportação',
   chatPreview: 'Visualizar',
   chatRouteDocs: 'Documentos',
@@ -377,4 +379,6 @@ export const pt: Messages = {
   customAiModelHint: 'ID oficial do provedor ou nome exato de ollama list',
   soundNotifyOn: 'Som ao concluir: Ativado (clique para silenciar)',
   soundNotifyOff: 'Som ao concluir: Desativado (clique para ativar)',
+  openOutputFolder: 'Abrir pasta de saída',
+  downloadBundle: 'Baixar docs (.zip)',
 }

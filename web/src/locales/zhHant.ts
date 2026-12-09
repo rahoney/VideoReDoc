@@ -336,6 +336,8 @@ export const zhHant: Messages = {
   chatWebOn: '開啟',
   chatWebOff: '關閉',
   chatWebSourcesLabel: '網頁來源',
+  peekOpenSection: '點擊開啟此片段',
+  peekOpenWeb: '點擊在新分頁中開啟',
   chatArtifactsLabel: '已儲存至匯出資料夾',
   chatPreview: '預覽',
   chatRouteDocs: '文件檢索',
@@ -377,4 +379,6 @@ export const zhHant: Messages = {
   customAiModelHint: '提供者官方模型 ID 或 ollama list 中的準確名稱',
   soundNotifyOn: '完成提示音：已開啟（點擊靜音）',
   soundNotifyOff: '完成提示音：已關閉（點擊開啟）',
+  openOutputFolder: '開啟輸出資料夾',
+  downloadBundle: '下載文件 (.zip)',
 }

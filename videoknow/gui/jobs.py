@@ -536,6 +536,12 @@ class Jobs:
             stem = stem.strip(" .") or "video"
             if _windows_reserved_name(stem):
                 stem = "_" + stem
+            try:
+                mode = json.loads(row["options"] or "{}").get("output_mode")
+            except (TypeError, ValueError):
+                mode = None
+            prefix = "[시각화 문서] " if mode == "visual" else "[지식화 문서] "
+            base_stem = stem if stem.startswith(prefix) else f"{prefix}{stem}"
 
             def _fit(base: str, suffix: str = "") -> str:
                 max_chars = max(1, _EXPORT_NAME_LENGTH - len(suffix))
@@ -559,15 +565,15 @@ class Jobs:
                     )
                     if Path(r["destination"]).parent == directory
                 }
-            candidate_name = _fit(stem)
+            candidate_name = _fit(base_stem)
             if not (directory / candidate_name).exists() and candidate_name.casefold() not in taken:
                 name = candidate_name
             else:
                 stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
-                candidate_name = _fit(stem, f" ({stamp})")
+                candidate_name = _fit(base_stem, f" ({stamp})")
                 idx = 2
                 while (directory / candidate_name).exists() or candidate_name.casefold() in taken:
-                    candidate_name = _fit(stem, f" ({stamp}-{idx})")
+                    candidate_name = _fit(base_stem, f" ({stamp}-{idx})")
                     idx += 1
                 name = candidate_name
         if (

@@ -334,6 +334,8 @@ export const en = {
   chatWebOn: 'On',
   chatWebOff: 'Off',
   chatWebSourcesLabel: 'Web sources',
+  peekOpenSection: 'Click to open this section',
+  peekOpenWeb: 'Click to open in a new tab',
   chatArtifactsLabel: 'Saved to export folder',
   chatPreview: 'Preview',
   chatRouteDocs: 'Docs',
@@ -375,6 +377,8 @@ export const en = {
   customAiModelHint: 'Exact official provider ID or `ollama list` name',
   soundNotifyOn: 'Completion chime: On (click to mute)',
   soundNotifyOff: 'Completion chime: Off (click to enable)',
+  openOutputFolder: 'Open Output Folder',
+  downloadBundle: 'Download Docs (.zip)',
 } as const
 
 export type MessageKey = keyof typeof en

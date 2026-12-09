@@ -336,6 +336,8 @@ export const ko: Messages = {
   chatWebOn: '사용',
   chatWebOff: '끄기',
   chatWebSourcesLabel: '웹 검색 출처',
+  peekOpenSection: '클릭하면 이 구간을 엽니다',
+  peekOpenWeb: '클릭하면 새 탭에서 엽니다',
   chatArtifactsLabel: '추출 폴더에 저장됨',
   chatPreview: '미리보기',
   chatRouteDocs: '문서 검색',
@@ -377,4 +379,6 @@ export const ko: Messages = {
   customAiModelHint: '공급자 공식 모델 ID 또는 ollama list의 정확한 이름',
   soundNotifyOn: '작업 완료 알림음: 켜짐 (클릭해 끄기)',
   soundNotifyOff: '작업 완료 알림음: 꺼짐 (클릭해 켜기 · 미리듣기)',
+  openOutputFolder: '결과물 폴더 열기',
+  downloadBundle: '문서 다운로드 (.zip)',
 }

@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronDown, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, Globe, Image as ImageIcon, Info, LayoutTemplate, Lightbulb, List, Loader2, MessageSquare, Plus, Quote, Search, Send, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronDown, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderOpen, Globe, Image as ImageIcon, Info, LayoutTemplate, Lightbulb, List, Loader2, MessageSquare, Plus, Quote, Search, Send, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react'
 import { Children, cloneElement, createContext, isValidElement, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
 import { api, clock, streamLibraryChat, type ChatArtifact, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type LibrarySearchResponse, type Settings } from './api'
 import { ChatChart, KpiCards, StepsFlow, visualsAsText } from './charts'
+import { CiteContext, CiteMark, SourcePeek, rehypeCitations } from './cite'
 import { translateCheckStatus, translateMeaningLabel, useLang } from './i18n'
 import { Modal } from './ui'
 
@@ -351,6 +352,7 @@ const richComponents: Components = {
     return /language-(mermaid|chart|kpi|steps|svg|artifact:)/.test(cls) ? <>{children}</> : <pre>{children}</pre>
   },
   code: RichCode,
+  cite: CiteMark,
 }
 
 /** Bring the ways models write formulas to the $$ form, leaving code and prices like $120 alone. */
@@ -407,7 +409,7 @@ function RichMarkdown({ text, streaming }: { text: string; streaming: boolean })
   return <Streaming value={streaming}>
     <ReactMarkdown skipHtml components={richComponents}
       remarkPlugins={[gfm, remarkCjkFriendly, ...(math?.remark ?? [])]}
-      rehypePlugins={[rehypeNumericColumns, ...(math?.rehype ?? []), ...(code?.rehype ?? [])]}>{source}</ReactMarkdown>
+      rehypePlugins={[rehypeCitations, rehypeNumericColumns, ...(math?.rehype ?? []), ...(code?.rehype ?? [])]}>{source}</ReactMarkdown>
   </Streaming>
 }
 
@@ -427,6 +429,7 @@ export default function Documents({ id, settings }: { id: string | null; setting
   const revealed = useRef<string | null>(null)
   useEffect(() => { if (!id) revealed.current = null }, [id])
   const [expanded, setExpanded] = useState(true)
+  const [openingDir, setOpeningDir] = useState(false)
   const [filter, setFilter] = useState<'all' | 'document' | 'visual'>('all')
   const [page, setPage] = useState(0)
   const [searchText, setSearchText] = useState('')
@@ -483,7 +486,16 @@ export default function Documents({ id, settings }: { id: string | null; setting
             <button type="button" aria-pressed={filter === 'document'} onClick={() => { setFilter('document'); setPage(0) }}>{t('tagModeDocument')}</button>
             <button type="button" aria-pressed={filter === 'visual'} onClick={() => { setFilter('visual'); setPage(0) }}>{t('tagModeVisual')}</button>
           </div>
-          <button className="button secondary ms-auto" aria-expanded={expanded} aria-controls="document-list"
+          <button type="button" className="button secondary ms-auto" disabled={openingDir}
+            onClick={() => {
+              setOpeningDir(true)
+              void api('/open-export-dir', { job_id: id ?? '' })
+                .catch(err => window.alert(String(err)))
+                .finally(() => window.setTimeout(() => setOpeningDir(false), 500))
+            }}>
+            {openingDir ? <Loader2 size={16} className="spin" /> : <FolderOpen size={16} />}{t('openOutputFolder')}
+          </button>
+          <button className="button secondary" aria-expanded={expanded} aria-controls="document-list"
             onClick={() => setExpanded(!expanded)}><ChevronDown size={16} />{expanded ? t('collapse') : t('expand')}</button>
         </div>
         <div id="document-list" hidden={!expanded}>
@@ -539,9 +551,11 @@ export default function Documents({ id, settings }: { id: string | null; setting
         </div>
       </div>}
     </section>
-    {subTab === 'browse' && id && (selectedJob?.output_mode === 'visual'
-      ? <VisualViewer key={id} id={id} name={selectedJob.name} revealed={revealed} />
-      : <Reader key={id} id={id} revealed={revealed} />)}
+    {subTab === 'browse' && id && (list.isPending
+      ? <main className="page">{t('loadingDocument')}</main>
+      : selectedJob?.output_mode === 'visual'
+        ? <VisualViewer key={id} id={id} name={selectedJob.name} revealed={revealed} />
+        : <Reader key={id} id={id} revealed={revealed} />)}
   </>
 }
 
@@ -911,7 +925,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
             <h3>{t('chatEmptyTitle')}</h3>
             <p>{t('chatEmptySubtitle')}</p>
           </div> : messages.map(msg => <div key={msg.id} className={'chat-turn ' + msg.role}><div className={'chat-bubble ' + msg.role}>
-            {msg.role === 'user' ? <p>{msg.content}</p> : <>
+            {msg.role === 'user' ? <p>{msg.content}</p> : <CiteContext value={{ sources: msg.sources ?? [], web: msg.web_sources ?? [], open: onOpenSource }}>
               {msg.route && <div className="chat-bubble-meta">{routeBadge(msg.route)}</div>}
               {msg.content ? <>
                 <div className="markdown"><RichMarkdown text={msg.content} streaming={!!msg.streaming} /></div>
@@ -940,25 +954,22 @@ function LibraryChat({ settings, documents, onOpenSource }: {
               {!!msg.sources?.length && <div className="chat-sources">
                 <small>{t('chatSourcesLabel')}</small>
                 <div className="chat-source-chips">
-                  {msg.sources.slice(0, 6).map(src => <button key={src.index + ':' + src.doc_id + ':' + src.section_id}
-                    type="button" className="source-button"
-                    title={src.heading}
-                    onClick={() => onOpenSource(src.doc_id, src.section_id)}>
+                  {msg.sources.slice(0, 6).map(src => <SourcePeek key={src.index + ':' + src.doc_id + ':' + src.section_id}
+                    target={{ web: false, source: src }} className="source-button">
                     [{src.index}] {src.doc_title} · {src.time_label}
-                  </button>)}
+                  </SourcePeek>)}
                 </div>
               </div>}
               {!!msg.web_sources?.length && <div className="chat-sources">
                 <small>{t('chatWebSourcesLabel')}</small>
                 <div className="chat-source-chips">
-                  {msg.web_sources.map(ws => <a key={ws.index + ':' + ws.url}
-                    className="source-button web-chip"
-                    href={ws.url} target="_blank" rel="noreferrer" title={ws.snippet}>
+                  {msg.web_sources.map(ws => <SourcePeek key={ws.index + ':' + ws.url}
+                    target={{ web: true, source: ws }} className="source-button web-chip">
                     <Globe size={13} /> [W{ws.index}] {ws.title} ({ws.domain})
-                  </a>)}
+                  </SourcePeek>)}
                 </div>
               </div>}
-            </>}
+            </CiteContext>}
           </div>
             {!msg.streaming && <div className="chat-actions">
               {msg.content && <CopyButton text={() => msg.role === 'user' ? msg.content : answerText(msg, t('chatSourcesLabel'))} />}
@@ -1097,9 +1108,7 @@ function Reader({ id, revealed }: { id: string; revealed: RefObject<string | nul
       <div><a href="#" className="back-link"><ArrowLeft size={15} className="rtl:rotate-180" /> {t('jobQueue')}</a><h1>{response.data.name}</h1></div>
       <div className="reader-actions">
         <button type="button" className="button secondary toc-toggle" aria-expanded={nav} onClick={() => setNav(!nav)}><List size={17} /> {t('contents')}</button>
-        <a className="button secondary" href={'/api' + base + '/files/knowledge.md'}><Download size={17} /> Markdown</a>
-        <a className="button secondary" href={'/api' + base + '/files/data.json'}><Download size={17} /> JSON</a>
-        <a className="button secondary" href={'/api' + base + '/files/evidence.jsonl'}><Download size={17} /> {t('evidenceJsonl')}</a>
+        <a className="button secondary" href={'/api' + base + '/bundle.zip'}><Download size={17} /> {t('downloadBundle')}</a>
         {response.data.review && <a className="button secondary" href={'/api' + base + '/files/review.md'}><FileText size={17} /> {t('reviewNotes')}</a>}
       </div>
     </div>

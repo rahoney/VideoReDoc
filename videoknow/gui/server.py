@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import mimetypes
 import os
@@ -15,6 +16,144 @@ import sys
 from threading import Lock, Thread
 import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
+import zipfile
+
+
+_WSL_FOCUS_CS = r"""
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+static class Program {
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int n);
+    [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    [STAThread]
+    static void Main(string[] args) {
+        if (args.Length < 1 || string.IsNullOrWhiteSpace(args[0])) return;
+        string target = args[0];
+        Process.Start(new ProcessStartInfo("explorer.exe", "\"" + target + "\"") { UseShellExecute = true });
+        string norm = target.TrimEnd('\\').ToLowerInvariant();
+        Type shType = Type.GetTypeFromProgID("Shell.Application");
+        if (shType == null) return;
+        dynamic sh = Activator.CreateInstance(shType);
+        for (int i = 0; i < 40; i++) {
+            try {
+                foreach (dynamic w in sh.Windows()) {
+                    try {
+                        string loc = w.Document.Folder.Self.Path;
+                        if (!string.IsNullOrEmpty(loc) && loc.TrimEnd('\\').ToLowerInvariant() == norm) {
+                            IntPtr h = new IntPtr((long)w.HWND);
+                            keybd_event(0x12, 0, 0, UIntPtr.Zero);
+                            ShowWindowAsync(h, 9);
+                            SetForegroundWindow(h);
+                            keybd_event(0x12, 0, 2, UIntPtr.Zero);
+                            return;
+                        }
+                    } catch {}
+                }
+            } catch {}
+            Thread.Sleep(25);
+        }
+    }
+}
+"""
+
+
+def _to_windows_path(path: Path, wslpath: str) -> str:
+    """Convert a WSL path to a Windows path without spawning wslpath for /mnt/<drive> paths."""
+    raw = str(path)
+    m = re.fullmatch(r"/mnt/([a-zA-Z])(?:/(.*))?", raw)
+    if m:
+        drive = m.group(1).upper()
+        rest = (m.group(2) or "").replace("/", "\\")
+        return f"{drive}:\\{rest}"
+    return subprocess.check_output([wslpath, "-w", raw], text=True).strip()
+
+
+def _wsl_native_temp_dir() -> Path | None:
+    """Return a native Windows NTFS temp directory under /mnt/c/Users/*/AppData/Local/Temp if available."""
+    users = Path("/mnt/c/Users")
+    if not users.is_dir():
+        return None
+    for entry in users.iterdir():
+        if entry.name in {"Public", "Default", "Default User", "All Users"}:
+            continue
+        cand = entry / "AppData/Local/Temp"
+        if cand.is_dir() and os.access(cand, os.W_OK):
+            return cand
+    return None
+
+
+@lru_cache(maxsize=1)
+def _ensure_wsl_focus_helper(wslpath: str) -> Path | None:
+    """Compile a tiny windowless .NET helper once on native NTFS so Explorer pops instantly."""
+    native_dir = _wsl_native_temp_dir() or (ROOT / "logs")
+    exe = native_dir / "vrd-focus-v2.exe"
+    if exe.is_file():
+        if not os.access(exe, os.X_OK):
+            try:
+                exe.chmod(0o755)
+            except OSError:
+                pass
+        return exe
+    csc = Path("/mnt/c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
+    if not csc.is_file():
+        return None
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    src = exe.parent / "vrd-focus-v2.cs"
+    src.write_text(_WSL_FOCUS_CS, encoding="utf-8")
+    win_src = _to_windows_path(src, wslpath)
+    win_exe = _to_windows_path(exe, wslpath)
+    res = subprocess.run(
+        [str(csc), "/nologo", "/target:winexe", "/r:Microsoft.CSharp.dll", f"/out:{win_exe}", win_src],
+        cwd=str(csc.parent),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if res.returncode == 0 and exe.is_file():
+        try:
+            exe.chmod(0o755)
+        except OSError:
+            pass
+        return exe
+    return None
+
+
+def _open_local_directory(path: Path) -> None:
+    """Open a local directory in Windows Explorer (under WSL) or the OS file manager."""
+    target = path.resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    wslpath = shutil.which("wslpath")
+    explorer = shutil.which("explorer.exe")
+    if wslpath and explorer:
+        win_path = _to_windows_path(target, wslpath)
+        explorer_dir = str(Path(explorer).parent)
+        helper = _ensure_wsl_focus_helper(wslpath)
+        if helper is not None:
+            subprocess.Popen(
+                [str(helper), win_path],
+                cwd=explorer_dir,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return
+        subprocess.Popen(
+            [explorer, win_path],
+            cwd=explorer_dir,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return
+    if sys.platform == "darwin" and shutil.which("open"):
+        subprocess.Popen(["open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    if shutil.which("xdg-open"):
+        subprocess.Popen(["xdg-open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    raise RuntimeError(f"폴더를 열 수 있는 파일 관리자를 찾지 못했습니다: {target}")
 
 from ..config import (
     DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_PROFILE_UPDATES, all_chat_models,
@@ -673,6 +812,20 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("저장 위치 또는 최종 정리 모델을 지정하세요")
             self.send_json(ws.settings())
+        elif method == "POST" and parts == ["open-export-dir"]:
+            body = self.read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+            target = export_directory(queue.config, create_default=True)
+            job_id = str(body.get("job_id") or "").strip()
+            if job_id:
+                try:
+                    row = next((r for r in ws.rows() if r["id"] == job_id), None)
+                    dest = Path(row["destination"]) if row and row.get("destination") else None
+                    if dest and dest.is_dir():
+                        target = dest
+                except (OSError, KeyError, TypeError):
+                    pass
+            _open_local_directory(target)
+            self.send_json({"ok": True, "path": str(target)})
         elif method == "POST" and parts == ["cli", "test"]:
             self.send_json(ws.check_cli(self.read_json().get("backend")))
         elif method == "POST" and parts == ["custom-ai", "save"]:
@@ -859,6 +1012,22 @@ class Handler(BaseHTTPRequestHandler):
             result["uncertainties"] = [reader_note(note) for note in result.get("uncertainties", [])]
             name = root.name if key.startswith("existing-") else self.server.workspace.queue.get(key)["name"]
             self.send_json(dict(data=result, graphs="graphs.html" in files, review="review.md" in files, name=name))
+        elif parts == ["bundle.zip"]:
+            name = root.name if key.startswith("existing-") else self.server.workspace.queue.get(key)["name"]
+            stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(name).stem).strip(" .") or "document"
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for fname in ("knowledge.md", "data.json", "evidence.jsonl"):
+                    rel = files.get(fname)
+                    if not rel:
+                        continue
+                    fp = checked_file(root, rel)
+                    if fp.is_file():
+                        zf.write(fp, arcname=fp.name)
+            payload = buf.getvalue()
+            zip_name = f"{stem}.zip"
+            self.headers_for(200, "application/zip", len(payload), download=zip_name)
+            self.wfile.write(payload)
         elif parts == ["evidence"]:
             path = checked_file(root, files["evidence.jsonl"])
             rows = evidence_rows(path, path.stat().st_mtime_ns)

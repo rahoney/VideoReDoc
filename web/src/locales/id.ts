@@ -336,6 +336,8 @@ export const id: Messages = {
   chatWebOn: 'Aktif',
   chatWebOff: 'Mati',
   chatWebSourcesLabel: 'Sumber web',
+  peekOpenSection: 'Klik untuk membuka bagian ini',
+  peekOpenWeb: 'Klik untuk membuka di tab baru',
   chatArtifactsLabel: 'Disimpan ke folder ekspor',
   chatPreview: 'Pratinjau',
   chatRouteDocs: 'Dokumen',
@@ -377,4 +379,6 @@ export const id: Messages = {
   customAiModelHint: 'ID resmi penyedia atau nama persis dari ollama list',
   soundNotifyOn: 'Bunyi selesai: Aktif (klik untuk bisukan)',
   soundNotifyOff: 'Bunyi selesai: Nonaktif (klik untuk aktifkan)',
+  openOutputFolder: 'Buka Folder Output',
+  downloadBundle: 'Unduh Dokumen (.zip)',
 }

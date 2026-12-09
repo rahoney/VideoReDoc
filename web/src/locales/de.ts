@@ -336,6 +336,8 @@ export const de: Messages = {
   chatWebOn: 'Ein',
   chatWebOff: 'Aus',
   chatWebSourcesLabel: 'Webquellen',
+  peekOpenSection: 'Klicken, um diesen Abschnitt zu öffnen',
+  peekOpenWeb: 'Klicken, um in neuem Tab zu öffnen',
   chatArtifactsLabel: 'Im Exportordner gespeichert',
   chatPreview: 'Vorschau',
   chatRouteDocs: 'Dokumente',
@@ -377,4 +379,6 @@ export const de: Messages = {
   customAiModelHint: 'Offizielle Anbieter-ID oder exakter Name aus ollama list',
   soundNotifyOn: 'Abschlusston: Ein (Klicken zum Stummschalten)',
   soundNotifyOff: 'Abschlusston: Aus (Klicken zum Aktivieren)',
+  openOutputFolder: 'Ausgabeordner öffnen',
+  downloadBundle: 'Dokumente (.zip)',
 }
