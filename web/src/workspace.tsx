@@ -140,6 +140,8 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
   const [editDestination, setEditDestination] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [intakeError, setIntakeError] = useState('')
+  const intakeAlert = useRef<HTMLParagraphElement>(null)
   const [copy, setCopy] = useState<{ id: string; done: number; total: number; registered?: boolean }>()
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -178,9 +180,10 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
     const pending = drafts.filter(row => row.video || row.srt || !known.has(row.id))
     if (pending.length !== drafts.length) saveDrafts(pending)
   }, [queue.data, busy, drafts])
+  useEffect(() => { if (intakeError) intakeAlert.current?.scrollIntoView({ block: 'nearest' }) }, [intakeError])
   function filesAdded(files: File[]) {
     const videos = files.filter(file => extensions.test(file.name))
-    setError(files.length === videos.length ? '' : t('errSelectVideo'))
+    setIntakeError(files.length === videos.length ? '' : t('errSelectVideo'))
     saveDrafts([...drafts, ...videos.map(video => ({
       id: crypto.randomUUID().replaceAll('-', ''),
       name: video.name,
@@ -214,19 +217,20 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
     try {
       if (!registeredDraft(row)) await api('/inputs/discard', { id: row.id })
       saveDrafts(drafts.filter(draft => draft.id !== row.id))
-    } catch (err) { setError(String(err)) }
+    } catch (err) { setIntakeError(String(err)) }
   }
   async function clearSubtitle(row: Draft) {
     try {
       if (!registeredDraft(row)) await api('/inputs/discard', { id: row.id })
       attach(row.id, { srt: undefined, srtName: undefined })
-    } catch (err) { setError(String(err)) }
+    } catch (err) { setIntakeError(String(err)) }
   }
   async function launch() {
     const profileId = model?.id ?? settings?.synthesis_profile ?? 'codex'
     setBusy(true)
     setConfirm(null)
     setError('')
+    setIntakeError('')
     let remaining = [...drafts]
     try {
       const readyToCheck = drafts.filter(draft => draft.video && (!draft.srtName || draft.srt))
@@ -245,7 +249,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           }),
         })
         if (preflight.warnings.length > 0) {
-          setError(preflight.warnings.join('\n'))
+          setIntakeError(preflight.warnings.join('\n'))
         }
       }
       for (const draft of drafts) {
@@ -277,7 +281,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
         }
       }
     } catch (err) {
-      setError(String(err))
+      setIntakeError(String(err))
     } finally {
       setBusy(false)
       setCopy(undefined)
@@ -393,11 +397,12 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           <strong>{t('dropTitle')}</strong>
           <p>{t('dropSubtitle')}</p>
         </div>
-        <button className="button outline" disabled={busy} onClick={() => fileInput.current?.click()}><FolderOpen size={18} /> {t('browseVideos')}</button>
+        <button className="button secondary" disabled={busy} onClick={() => fileInput.current?.click()}><FolderOpen size={18} /> {t('browseVideos')}</button>
         <input ref={fileInput} type="file" multiple accept="video/*,.mkv,.mts,.m2ts" hidden onChange={event => {
           filesAdded(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''
         }} />
       </div>
+      {intakeError && <p ref={intakeAlert} className="alert error whitespace-pre-wrap" role="alert">{intakeError}</p>}
       {drafts.length > 0 && <ul className="draft-list">{drafts.map((row, idx) => {
         const rowOptions = normalizedDrafts[idx]
         const complete = isOptionsComplete(rowOptions)
@@ -411,9 +416,9 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           {row.error && <p role="alert" className="error">{row.error}</p>}
           {copy?.id === row.id && <div className="copy-progress"><progress value={copy.done} max={copy.total} /> {sizeLabel(copy.done)} / {sizeLabel(copy.total)}</div>}
         </div>
-        {!row.video && <label className="button outline pick-label">{t('reselectVideo')}<input type="file" accept="video/*,.mkv,.mts,.m2ts" disabled={busy}
-          onChange={event => { const video = event.currentTarget.files?.[0]; if (video?.name === row.name) attach(row.id, { video }); else setError(t('errSameVideo')) }} /></label>}
-        <button className={complete ? 'button ghost' : 'button outline'} disabled={busy} aria-expanded={editing === row.id}
+        {!row.video && <label className="button secondary pick-label">{t('reselectVideo')}<input type="file" accept="video/*,.mkv,.mts,.m2ts" disabled={busy}
+          onChange={event => { const video = event.currentTarget.files?.[0]; if (video?.name === row.name) { setIntakeError(''); attach(row.id, { video }) } else setIntakeError(t('errSameVideo')) }} /></label>}
+        <button className={complete ? 'button ghost' : 'button secondary'} disabled={busy} aria-expanded={editing === row.id}
           onClick={() => { setAppliedAll(false); setEditing(editing === row.id ? undefined : row.id) }}>{t('optionsBtn')}</button>
         <button aria-label={t('removeItem', { name: row.name })} className="icon-button" disabled={busy} onClick={() => void discard(row)}><X size={18} /></button>
         {editing === row.id && <div className="w-full"><Preferences options={rowOptions} busy={busy} srt={row.srt} srtName={row.srtName}
@@ -440,7 +445,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
         <span className="count">
           {pending > 0 ? t('jobsCountActive', { count: jobs.length, active: pending }) : t('jobsCount', { count: jobs.length })}
         </span>
-        {finishedRemovable.length > 0 && <button className="button outline danger ms-auto" disabled={busy}
+        {finishedRemovable.length > 0 && <button className="button secondary danger ms-auto" disabled={busy}
           onClick={() => setDeleteTargets(finishedRemovable)}>
           {t('clearCompleted', { count: finishedRemovable.length })}
         </button>}
@@ -478,17 +483,17 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
             {job.cleaned ? <small>{t('tempCleaned')}</small> : job.state === 'existing' && <small>{t('existingExport')}</small>}
           </td>
           <td><div className="row-actions">
-            {canOpenDocument(job) && <a className="button outline" href={'#document=' + job.id}>{t('openDocument')}</a>}
-            {canDownloadSubtitle(job) && <a className="button outline" href={'/api/jobs/' + job.id + '/subtitle'}><Download size={15} /> {t('downloadSrt')}</a>}
-            {['prepared', 'failed', 'interrupted', 'quota', 'cloud_wait'].includes(job.state) && <button className="button outline" disabled={busy} onClick={() => setAction({ job, type: 'resume' })}><RotateCcw size={15} />{job.state === 'prepared' ? t('startSynthesis') : t('resume')}</button>}
-            {['export_failed', 'document'].includes(job.state) && <button className="button outline" disabled={busy} onClick={() => { setExportName(''); setAction({ job, type: 'export' }) }}>{t('retryExport')}</button>}
+            {canOpenDocument(job) && <a className="button secondary" href={'#document=' + job.id}>{t('openDocument')}</a>}
+            {canDownloadSubtitle(job) && <a className="button secondary" href={'/api/jobs/' + job.id + '/subtitle'}><Download size={15} /> {t('downloadSrt')}</a>}
+            {['prepared', 'failed', 'interrupted', 'quota', 'cloud_wait'].includes(job.state) && <button className="button secondary" disabled={busy} onClick={() => setAction({ job, type: 'resume' })}><RotateCcw size={15} />{job.state === 'prepared' ? t('startSynthesis') : t('resume')}</button>}
+            {['export_failed', 'document'].includes(job.state) && <button className="button secondary" disabled={busy} onClick={() => { setExportName(''); setAction({ job, type: 'export' }) }}>{t('retryExport')}</button>}
             {canDelete(job) && <button className="button ghost danger" disabled={busy} onClick={() => setDeleteTargets([job])}>{t('remove')}</button>}
           </div></td>
         </tr>})}</tbody>
       </table></div> : <div className="empty">{queue.isPending ? t('loadingJobs') : t('noJobs')}</div>}
       <footer className="path-strip"><FolderOpen size={16} /><span>{t('exportDirectory')}</span>
         <button className="path-copy" title={t('copyPath')} onClick={() => void navigator.clipboard.writeText(path)}>{path}</button>
-        <button className="button outline ms-auto" disabled={busy || !settings} onClick={() => { setError(''); setEditDestination(path) }}>{t('changeFolder')}</button>
+        <button className="button secondary ms-auto" disabled={busy || !settings} onClick={() => { setError(''); setEditDestination(path) }}>{t('changeFolder')}</button>
       </footer>
     </section>
 
@@ -496,7 +501,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
       <div className="panel-title jobs-title">
         <div className="section-icon"><Trash2 size={19} /></div><h2 id="cleanup-title">{t('workspaceCleanup')}</h2>
         {eligible.length > 0 && <span className="count">{t('videosCount', { count: eligible.length })}</span>}
-        <button className="button outline danger ms-auto" disabled={busy || !picked.length} onClick={() => setConfirm('cleanup')}>
+        <button className="button secondary danger ms-auto" disabled={busy || !picked.length} onClick={() => setConfirm('cleanup')}>
           {picked.length > 0 ? t('deleteTempFilesCount', { count: picked.length }) : t('deleteTempFiles')}
         </button>
       </div>
@@ -550,19 +555,19 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           {t('modalRunSendPrefix', { count: drafts.length })}<strong>{model?.label}</strong>{t('modalRunSendMid')}<strong>{outputLabels}</strong>{t('modalRunSendSuffix')}
         </p>
       })()}
-      <div className="dialog-actions"><button className="button outline" onClick={() => setConfirm(null)}>{t('cancel')}</button><button className="button primary" onClick={() => void launch()}>{t('startJobs')}</button></div>
+      <div className="dialog-actions"><button className="button secondary" onClick={() => setConfirm(null)}>{t('cancel')}</button><button className="button primary" onClick={() => void launch()}>{t('startJobs')}</button></div>
     </Modal>}
     {confirm === 'cleanup' && <Modal title={t('modalCleanupTitle')} onClose={() => setConfirm(null)}>
       <p>{t('modalCleanupDesc', { count: picked.length, size: sizeLabel(totalSize) })}</p>
       <ul className="confirm-list">{picked.map(job => <li key={job.id}><strong>{job.name}</strong><small>{windowsPath(job.work_directory)}</small></li>)}</ul>
-      <div className="dialog-actions"><button className="button outline" onClick={() => setConfirm(null)}>{t('cancel')}</button><button className="button danger-fill" onClick={() => void clean()}>{t('deleteTempFiles')}</button></div>
+      <div className="dialog-actions"><button className="button secondary" onClick={() => setConfirm(null)}>{t('cancel')}</button><button className="button danger-fill" onClick={() => void clean()}>{t('deleteTempFiles')}</button></div>
     </Modal>}
     {deleteTargets && <Modal title={deleteTargets.length === 1 ? t('modalRemoveOneTitle') : t('modalClearCompletedTitle')} onClose={() => !busy && setDeleteTargets(null)}>
       <p>{t('modalDeleteDesc', { count: deleteTargets.length })}</p>
       {deleteTargets.some(job => Boolean(job.work_directory) || !['saved', 'existing'].includes(job.state)) &&
         <p>{t('modalDeleteTempNote')}</p>}
       <ul className="confirm-list">{deleteTargets.map(job => <li key={job.id}><strong>{job.name}</strong>{job.destination && <small>{windowsPath(job.destination)}</small>}</li>)}</ul>
-      <div className="dialog-actions"><button className="button outline" disabled={busy} onClick={() => setDeleteTargets(null)}>{t('cancel')}</button><button className="button danger-fill" disabled={busy} onClick={() => void deleteJobs()}>{t('remove')}</button></div>
+      <div className="dialog-actions"><button className="button secondary" disabled={busy} onClick={() => setDeleteTargets(null)}>{t('cancel')}</button><button className="button danger-fill" disabled={busy} onClick={() => void deleteJobs()}>{t('remove')}</button></div>
     </Modal>}
     {editDestination !== null && <Modal title={t('modalExportDirTitle')} onClose={() => !busy && setEditDestination(null)}>
       <form onSubmit={saveDestination}>
@@ -572,7 +577,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
         </label>
         <p>{t('modalExportDirHint')}</p>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="dialog-actions"><button type="button" className="button outline" disabled={busy} onClick={() => setEditDestination(null)}>{t('cancel')}</button>
+        <div className="dialog-actions"><button type="button" className="button secondary" disabled={busy} onClick={() => setEditDestination(null)}>{t('cancel')}</button>
           <button className="button primary" disabled={busy}>{t('save')}</button></div>
       </form>
     </Modal>}
@@ -585,7 +590,7 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           <p>{t('modalResumeSendPrefix')}<strong>{action.job.synthesis_label}</strong>{t('modalResumeSendSuffix')}</p> :
         <label className="settings-label">{action.job.output_mode === 'subtitle' ? t('modalSubtitleFilenameLabel') : t('modalSubfolderLabel')}<input value={exportName} onChange={e => setExportName(e.target.value)} /></label>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="dialog-actions"><button className="button outline" disabled={busy} onClick={() => setAction(null)}>{t('cancel')}</button>
+      <div className="dialog-actions"><button className="button secondary" disabled={busy} onClick={() => setAction(null)}>{t('cancel')}</button>
         <button className="button primary" disabled={busy} onClick={() => void runAction()}>{action.type === 'export' ? t('exportBtn') : t('runBtn')}</button></div>
     </Modal>}
   </main>
@@ -666,7 +671,7 @@ function Preferences({ options, busy, srt, srtName, onPickSrt, onClearSrt, catal
         <span className="tag-label">{t('speechSettings')}</span>
         <div className="speech-row">
           <small>{t('attachSrtOptional')}</small>
-          <label className="button outline pick-label">
+          <label className="button secondary pick-label">
             <Subtitles size={16} />
             {srt ? t('changeSrt') : srtName ? t('reselectSrt') : t('addSrt')}
             <input type="file" accept=".srt" disabled={busy} onChange={event => {
@@ -735,7 +740,7 @@ function Preferences({ options, busy, srt, srtName, onPickSrt, onClearSrt, catal
     </div>}
     {multiDraft && onApplyAll && <div className="tag-section">
       <div className="speech-row">
-        <button type="button" className="button outline" disabled={busy} onClick={onApplyAll}>
+        <button type="button" className="button secondary" disabled={busy} onClick={onApplyAll}>
           {t('applyAllBtn')}
         </button>
         {appliedAll && <small>{t('appliedAllMsg')}</small>}

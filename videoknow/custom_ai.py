@@ -32,6 +32,7 @@ _INPUT_LIMIT_RE = re.compile(
     r"context_length_exceeded|maximum context length|prompt is too long|input_too_large|context window",
     re.I,
 )
+_TOOL_ERROR_RE = re.compile(r"\btools?\b|tool_choice|function.call|jinja", re.I)
 
 
 class CustomApiError(RuntimeError):
@@ -304,6 +305,7 @@ def _build_request(
     effort: str | None = None,
     stream: bool = False,
     max_tokens: int | None = None,
+    tools: list[dict] | None = None,
 ) -> Request:
     eff = effort if effort in _VALID_EFFORTS else (provider.effort or "")
     if provider.api_format == "anthropic":
@@ -373,6 +375,8 @@ def _build_request(
         payload["max_tokens"] = max_tokens
     if eff:
         payload["reasoning_effort"] = eff
+    if tools:
+        payload["tools"] = tools
     headers = {"Content-Type": "application/json"}
     if provider.api_key:
         headers["Authorization"] = f"Bearer {provider.api_key}"
@@ -474,6 +478,68 @@ def call_custom_api_text(
     return text, usage
 
 
+def _open_stream(
+    provider: CustomProvider,
+    messages: list[dict],
+    *,
+    system: str,
+    effort: str | None,
+    tools: list[dict] | None,
+    timeout: int,
+):
+    while True:
+        req = _build_request(provider, messages, system=system, effort=effort, stream=True, tools=tools)
+        try:
+            return urlopen(req, timeout=timeout)
+        except HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            # Retry once without reasoning_effort if the provider rejects the parameter.
+            if exc.code == 400 and effort and provider.api_format == "openai" and "reasoning_effort" in body:
+                effort = None
+                continue
+            error = _extract_error(exc.code, body)
+            if tools and error.kind == "error" and (exc.code in (400, 404, 422) or _TOOL_ERROR_RE.search(body)):
+                error.kind = "tools"
+            raise error from exc
+        except TimeoutError as exc:
+            raise CustomApiError("응답 시간이 초과되었습니다.", kind="timeout") from exc
+        except URLError as exc:
+            raise CustomApiError(f"API 연결 실패: {exc.reason}", kind="error") from exc
+
+
+class _ThinkTagSplitter:
+    """Separate a leading <think>…</think> block, which many local models write into the answer text."""
+
+    def __init__(self) -> None:
+        self._buffer = ""
+        self._state = "start"
+
+    def feed(self, text: str) -> tuple[str, str]:
+        """Return (reasoning, answer) text that is now certain."""
+        if self._state == "answer":
+            return "", text
+        self._buffer += text
+        if self._state == "start":
+            head = self._buffer.lstrip()
+            if head.startswith("<think>"):
+                self._state, self._buffer = "think", head[len("<think>"):]
+            elif "<think>".startswith(head):
+                return "", ""
+            else:
+                self._state, answer, self._buffer = "answer", self._buffer, ""
+                return "", answer
+        thought, closed, answer = self._buffer.partition("</think>")
+        if closed:
+            self._state, self._buffer = "answer", ""
+            return thought, answer.lstrip()
+        keep = len("</think>") - 1
+        self._buffer = thought[-keep:]
+        return thought[:-keep], ""
+
+    def flush(self) -> str:
+        return self._buffer if self._state == "start" else ""
+
+
 def stream_custom_api_text(
     provider: CustomProvider,
     messages: list[dict],
@@ -481,27 +547,18 @@ def stream_custom_api_text(
     system: str = "",
     effort: str | None = None,
     timeout: int = 300,
-) -> Iterator[str]:
-    """Stream text deltas from a custom API provider over SSE."""
-    req = _build_request(provider, messages, system=system, effort=effort, stream=True)
-    try:
-        resp = urlopen(req, timeout=timeout)
-    except HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
-        if exc.code == 400 and effort and provider.api_format == "openai" and "reasoning_effort" in body:
-            req = _build_request(provider, messages, system=system, effort=None, stream=True)
-            try:
-                resp = urlopen(req, timeout=timeout)
-            except HTTPError as exc2:
-                body2 = exc2.read().decode("utf-8", errors="replace") if exc2.fp else ""
-                raise _extract_error(exc2.code, body2) from exc2
-        else:
-            raise _extract_error(exc.code, body) from exc
-    except TimeoutError as exc:
-        raise CustomApiError("응답 시간이 초과되었습니다.", kind="timeout") from exc
-    except URLError as exc:
-        raise CustomApiError(f"API 연결 실패: {exc.reason}", kind="error") from exc
+    tools: list[dict] | None = None,
+    events: bool = False,
+) -> Iterator[str | dict]:
+    """Stream answer text as strings.
 
+    With ``events`` it also yields ``{"type": "reasoning", "chars": n}`` while the model thinks and a final
+    ``{"type": "tool_calls", "calls": [{"name": ..., "arguments": "<json>"}]}``. A provider that refuses
+    ``tools`` raises CustomApiError with kind "tools". Tools are for OpenAI-compatible providers only.
+    """
+    resp = _open_stream(provider, messages, system=system, effort=effort, tools=tools, timeout=timeout)
+    splitter = _ThinkTagSplitter()
+    calls: dict[int, dict] = {}
     with resp:
         for raw_line in resp:
             line = raw_line.decode("utf-8", errors="replace").strip()
@@ -514,22 +571,48 @@ def stream_custom_api_text(
                 event = json.loads(payload)
             except json.JSONDecodeError:
                 continue
+            thought = answer = ""
             if provider.api_format == "anthropic":
                 if event.get("type") == "content_block_delta":
-                    delta = (event.get("delta") or {}).get("text")
-                    if delta:
-                        yield str(delta)
+                    delta = event.get("delta") or {}
+                    thought, answer = str(delta.get("thinking") or ""), str(delta.get("text") or "")
             elif provider.api_format == "gemini":
                 cands = event.get("candidates") or []
-                parts = cands[0].get("content", {}).get("parts", []) if cands else []
-                for p in parts:
-                    if isinstance(p, dict) and p.get("text"):
-                        yield str(p["text"])
+                for part in (cands[0].get("content", {}).get("parts", []) if cands else []):
+                    if isinstance(part, dict) and part.get("text"):
+                        if part.get("thought"):
+                            thought += str(part["text"])
+                        else:
+                            answer += str(part["text"])
             else:
+                if event.get("error"):
+                    raise _extract_error(200, json.dumps(event["error"], ensure_ascii=False))
                 choices = event.get("choices") or []
-                delta = choices[0].get("delta", {}).get("content") if choices else None
-                if delta:
-                    yield str(delta)
+                delta = (choices[0].get("delta") or {}) if choices else {}
+                thought = str(delta.get("reasoning_content") or delta.get("reasoning") or "")
+                inline_thought, answer = splitter.feed(str(delta.get("content") or ""))
+                thought += inline_thought
+                for part in delta.get("tool_calls") or []:
+                    # Some servers send whole calls without an index; a new id then starts a new call.
+                    index = part.get("index")
+                    if index is None:
+                        index = len(calls) if part.get("id") or not calls else len(calls) - 1
+                    call = calls.setdefault(index, {"name": "", "arguments": ""})
+                    function = part.get("function") or {}
+                    arguments = function.get("arguments") or ""
+                    if not isinstance(arguments, str):
+                        arguments = json.dumps(arguments, ensure_ascii=False)
+                    call["name"] += function.get("name") or ""
+                    call["arguments"] += arguments
+            if thought and events:
+                yield {"type": "reasoning", "chars": len(thought)}
+            if answer:
+                yield answer
+    rest = splitter.flush()
+    if rest:
+        yield rest
+    if events and calls:
+        yield {"type": "tool_calls", "calls": list(calls.values())}
 
 
 def ping_custom_provider(provider: CustomProvider, *, timeout: int = 25) -> dict:

@@ -27,9 +27,10 @@ from ..custom_ai import (
 )
 from ..delivery import MarkdownExportUnavailable, _document_files, check_markdown_export_runtime, manifest_role_files
 from ..document_notes import reader_note
-from ..library_search import ChatStore, LibraryIndex, sanitize_artifact_name, stream_library_chat
+from ..embedding import Embedder
+from ..library_search import ChatStore, LibraryIndex, ask_chat_model, sanitize_artifact_name, stream_library_chat
 from ..media import executable
-from ..plan_o.local import ocr_files, runtime_files
+from ..plan_o.local import ocr_cuda_available, ocr_files, runtime_files
 from ..plan_o.synthesis import CLI_HEALTH_PROBES, ping_cli
 from .jobs import (
     Jobs, checked_file, progress_bars, read, stage_records, submission_options,
@@ -166,7 +167,9 @@ class Workspace:
         self._cli_lock = Lock()
         self._cli_checked = False
         self._cli_status: dict[str, dict] = {}
-        self.search_index = LibraryIndex(queue.root / "search.sqlite")
+        self.embedder = Embedder()
+        self.gpu_embedder = Embedder(gpu=True) if self.embedder.installed and ocr_cuda_available() else None
+        self.search_index = LibraryIndex(queue.root / "search.sqlite", self.embedder)
         self.chat_store = ChatStore(queue.root / "chats.sqlite")
 
     def _dest_to_job_id(self):
@@ -278,6 +281,51 @@ class Workspace:
                     self.kick()
             first = False
             time.sleep(2)
+
+    def index_library(self):
+        """Keep the library searchable by meaning: finished documents are indexed here, not while someone asks."""
+        failed = None
+        while True:
+            try:
+                self.search_index.sync(self.queue.export_roots(), self._dest_to_job_id())
+                gpu = self.gpu_embedder
+                if gpu is not None and not self.processing_videos():
+                    try:
+                        self.search_index.embed_missing(gpu, stop=self.processing_videos)
+                    except Exception as exc:  # the CPU makes the same vectors
+                        self.gpu_embedder = None
+                        print(f"GPU로 문서를 색인하지 못해 CPU를 사용합니다: {exc}", file=sys.stderr, flush=True)
+                    finally:
+                        gpu.unload()  # its memory goes back to video processing at once
+                # The rest, and everything while videos are processed, on the CPU.
+                self.search_index.embed_missing()
+                self.embedder.rest()
+                failed = None
+            except Exception as exc:  # the chat still finds documents by words
+                if str(exc) != failed:
+                    failed = str(exc)
+                    print(f"문서 의미 색인 실패: {exc}", file=sys.stderr, flush=True)
+            time.sleep(20)
+
+    def processing_videos(self):
+        return any(row["state"] in {"queued", "cloud_queued", "export_queued", "running"} for row in self.queue.all())
+
+    def describe_videos_after(self, events, profile):
+        """Pass on a chat's events. If it used the library, let the same AI describe videos that have no note yet."""
+        used = finished = False
+        for event in events:
+            if event["type"] == "route":
+                used = "docs" in event["route"]
+            finished = finished or event["type"] == "done"
+            yield event
+        if used and finished:
+            Thread(target=self._describe_videos, args=(profile,), daemon=True).start()
+
+    def _describe_videos(self, profile):
+        try:
+            self.search_index.write_missing_notes(lambda system, text: ask_chat_model(profile, system, text))
+        except Exception as exc:  # the chat works without notes
+            print(f"영상 정보표 작성 실패: {exc}", file=sys.stderr, flush=True)
 
     def exports(self):
         return {
@@ -642,6 +690,9 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "delete":
             ws.chat_store.delete_thread(parts[2])
             self.send_json({"ok": True})
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "undo":
+            kept = ws.chat_store.undo_question(parts[2], str(self.read_json().get("message_id") or ""))
+            self.send_json({"thread_exists": kept})
         elif method == "GET" and len(parts) == 3 and parts[:2] == ["library", "artifacts"]:
             safe = sanitize_artifact_name(parts[2])
             if not safe:
@@ -668,23 +719,23 @@ class Handler(BaseHTTPRequestHandler):
             doc_ids = body.get("doc_ids") if isinstance(body.get("doc_ids"), list) else None
             output_language = str(body.get("output_language") or "en")
             export_dir = export_directory(queue.config, create_default=True)
-            self.send_sse(
-                stream_library_chat(
-                    ws.search_index,
-                    query=q,
-                    export_roots=queue.export_roots(),
-                    dest_to_job_id=ws._dest_to_job_id(),
-                    export_dir=export_dir,
-                    chat_store=ws.chat_store,
-                    thread_id=thread_id,
-                    history=history,
-                    profile=profile,
-                    effort=effort,
-                    doc_ids=doc_ids,
-                    web_mode=web_mode,
-                    output_language=output_language,
-                )
+            events = stream_library_chat(
+                ws.search_index,
+                query=q,
+                export_roots=queue.export_roots(),
+                dest_to_job_id=ws._dest_to_job_id(),
+                export_dir=export_dir,
+                chat_store=ws.chat_store,
+                thread_id=thread_id,
+                history=history,
+                profile=profile,
+                effort=effort,
+                doc_ids=doc_ids,
+                web_mode=web_mode,
+                output_language=output_language,
             )
+            # A chat about chosen documents must not send the others to the AI.
+            self.send_sse(events if doc_ids else ws.describe_videos_after(events, profile))
         elif method == "POST" and parts == ["preflight"]:
             self.send_json(ws.preflight(self.read_json().get("items")))
         elif method == "GET" and parts == ["jobs"]:
@@ -869,7 +920,7 @@ class Handler(BaseHTTPRequestHandler):
             if visual else
             "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
             if graph else
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'"
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'"
         )
         self.send_header("Content-Security-Policy", csp)
         if download:
@@ -908,6 +959,10 @@ def serve(port, state, config):
         print(f"  - {info['label']} ({backend}): {summary}", file=sys.stderr, flush=True)
     with Server(("127.0.0.1", port), workspace, assets) as server:
         Thread(target=workspace.watch, daemon=True).start()
+        Thread(target=workspace.index_library, daemon=True).start()
+        if not workspace.embedder.installed:
+            print("문서 의미 검색 모델이 없어 낱말 검색만 사용합니다. "
+                  "python3 scripts/setup_assets.py로 설치할 수 있습니다.", file=sys.stderr, flush=True)
         print(f"http://localhost:{server.server_port}", flush=True)
         try:
             server.serve_forever()

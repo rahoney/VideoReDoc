@@ -88,12 +88,15 @@ export type ChatThreadDetail = ChatThreadSummary & {
   }[]
 }
 export type ChatStreamEvent =
-  | { type: 'thread'; thread: ChatThreadSummary }
+  | { type: 'thread'; thread: ChatThreadSummary; message_id?: string }
   | { type: 'status'; stage: string }
   | { type: 'route'; route: string; doc_count: number }
   | { type: 'sources'; sources: ChatSource[]; doc_count: number }
   | { type: 'web_sources'; web_sources: ChatWebSource[] }
+  | { type: 'reasoning'; chars: number }
+  | { type: 'notice'; code: 'web_failed' }
   | { type: 'delta'; text: string }
+  | { type: 'replace'; text: string }
   | { type: 'artifacts'; files: ChatArtifact[] }
   | { type: 'done' }
   | { type: 'error'; error: string }

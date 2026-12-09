@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download and verify local runtime assets (VLM GGUFs, RapidOCR ONNX, llama-server, Whisper STT)."""
+"""Download and verify local runtime assets (VLM GGUFs, library search model, RapidOCR ONNX, llama-server, Whisper STT)."""
 
 from __future__ import annotations
 
@@ -48,6 +48,7 @@ class UrlAsset:
     also_copy_to_models: bool = False
 
 
+# Models in <assets>/models: four for reading the screen, then the one that searches the document library by meaning.
 VLM_ASSETS: tuple[HfAsset, ...] = (
     HfAsset(
         repo_id="openbmb/MiniCPM-V-4.7-1B-gguf",
@@ -72,6 +73,24 @@ VLM_ASSETS: tuple[HfAsset, ...] = (
         remote_name="mmproj-LFM3-VL-2B-F16.gguf",
         local_name="lfm-mmproj-F16.gguf",
         sha256="1d8e6e58eefc093e09d6332f081516e1ddbd5b35cfca7f35463fb270db230b1e",
+    ),
+    HfAsset(
+        repo_id="onnx-community/embeddinggemma-2-ONNX",
+        remote_name="onnx/model_q4.onnx",
+        local_name="embeddinggemma-2/model_q4.onnx",
+        sha256="f9eeba97acddf139b8ee2ddf04bc30dceafa88de93fadf74d7644e0d61a477a9",
+    ),
+    HfAsset(
+        repo_id="onnx-community/embeddinggemma-2-ONNX",
+        remote_name="onnx/model_q4.onnx_data",
+        local_name="embeddinggemma-2/model_q4.onnx_data",
+        sha256="c3975f2d1ab7a1878ae31a7d7a9b7804a827aff3800b60dfceafce21cac3df49",
+    ),
+    HfAsset(
+        repo_id="onnx-community/embeddinggemma-2-ONNX",
+        remote_name="tokenizer.json",
+        local_name="embeddinggemma-2/tokenizer.json",
+        sha256="4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4",
     ),
 )
 
@@ -215,16 +234,16 @@ def ensure_vlm_models(assets: Path, *, check_only: bool = False, force: bool = F
     for item in VLM_ASSETS:
         dest = models_dir / item.local_name
         if not force and dest.is_file() and sha256_file(dest) == item.sha256:
-            print(f"[OK] VLM: {dest}")
+            print(f"[OK] 모델: {dest}")
             continue
         if check_only:
             status = "해시 불일치" if dest.is_file() else "누락"
-            issues.append(f"VLM {status}: {dest}")
+            issues.append(f"모델 {status}: {dest}")
             continue
         from huggingface_hub import hf_hub_download
 
-        print(f"[DL] VLM: {item.repo_id}/{item.remote_name} -> {dest}")
-        models_dir.mkdir(parents=True, exist_ok=True)
+        print(f"[DL] 모델: {item.repo_id}/{item.remote_name} -> {dest}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
         cached = Path(hf_hub_download(repo_id=item.repo_id, filename=item.remote_name))
         fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".part", dir=models_dir)
         tmp_path = Path(tmp_name)
@@ -240,7 +259,7 @@ def ensure_vlm_models(assets: Path, *, check_only: bool = False, force: bool = F
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
-        print(f"[OK] VLM: {dest}")
+        print(f"[OK] 모델: {dest}")
     return issues
 
 
@@ -400,7 +419,7 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
         default="auto",
         help="llama-server Linux x86_64 배포본 선택 (기본: auto)",
     )
-    parser.add_argument("--skip-vlm", action="store_true", help="로컬 VLM GGUF 4종 건너뛰기")
+    parser.add_argument("--skip-vlm", action="store_true", help="화면 분석 모델(GGUF 4종)과 문서 의미 검색 모델 건너뛰기")
     parser.add_argument("--skip-ocr", action="store_true", help="RapidOCR ONNX 3종 건너뛰기")
     parser.add_argument("--skip-llama", action="store_true", help="llama-server 바이너리 건너뛰기")
     parser.add_argument("--skip-stt", action="store_true", help="Whisper large-v3 사전 다운로드 건너뛰기")

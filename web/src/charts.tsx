@@ -1,21 +1,29 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLang } from './i18n'
 
+export type ChartValue = number | number[] | null
 export type ChartSeries = {
   name: string
-  values: number[]
+  values: ChartValue[]
   color?: string
+  /** The model named this color, so it must not be replaced by per-bar colors. */
+  ownColor?: boolean
+  line?: boolean
+  right?: boolean
 }
 
 export type ChartSpec = {
-  type?: 'bar' | 'grouped-bar' | 'horizontal-bar' | 'line' | 'area' | 'donut' | 'pie'
-  title?: string
-  subtitle?: string
-  unit?: string
+  type: string
+  title: string
+  subtitle: string
+  unit: string
   labels: string[]
   series: ChartSeries[]
+  /** What the axes, the bubble size or a waterfall's last bar stand for, when the model named them. */
+  names: { x: string; y: string; size: string; total: string }
 }
 
-const PALETTE = [
+export const PALETTE = [
   '#0d9488', // deep teal
   '#4f46e5', // editorial indigo
   '#d97706', // warm amber
@@ -26,7 +34,7 @@ const PALETTE = [
   '#475569', // slate
 ]
 
-function formatNum(value: number, unit?: string): string {
+export function formatNum(value: number, unit?: string): string {
   if (!Number.isFinite(value)) return '0'
   const abs = Math.abs(value)
   let formatted: string
@@ -38,265 +46,130 @@ function formatNum(value: number, unit?: string): string {
   return unit ? `${formatted}${unit}` : formatted
 }
 
-function niceTicks(minVal: number, maxVal: number, count = 4): number[] {
-  const lo = Math.min(0, minVal)
-  const hi = Math.max(0, maxVal)
-  const span = hi - lo || 1
-  const rough = span / count
-  const mag = Math.pow(10, Math.floor(Math.log10(rough)))
-  const norm = rough / mag
-  const step = (norm <= 1.5 ? 1 : norm <= 3 ? 2 : norm <= 7 ? 5 : 10) * mag
-  const start = Math.floor(lo / step) * step
-  const end = Math.ceil(hi / step) * step
-  const ticks: number[] = []
-  for (let v = start; v <= end + step * 0.001; v += step) {
-    ticks.push(Number(v.toFixed(6)))
+/** Parse a model's JSON block, forgiving comments and trailing commas. Throws when it is still not JSON. */
+function parseBlock(raw: string) {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    const strings = /"(?:[^"\\]|\\.)*"/g
+    const kept: string[] = []
+    const bare = raw.replace(strings, text => `"${kept.push(text) - 1}"`)
+      .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '').replace(/,(\s*[\]}])/g, '$1')
+    return JSON.parse(bare.replace(/"(\d+)"/g, (_, index) => kept[Number(index)]))
   }
-  return ticks.length >= 2 ? ticks : [0, hi || 1]
 }
+
+/** A missing or unreadable value stays missing: it must never be drawn as zero. */
+function toNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  const text = String(value ?? '').replace(/[,%\s]/g, '')
+  return text && Number.isFinite(Number(text)) ? Number(text) : null
+}
+
+/** The card tones, so that a chart can use the same colors with the same meaning. */
+const TONE_COLORS: Record<string, string> = {
+  teal: '#0d9488', indigo: '#4f46e5', amber: '#d97706', rose: '#e11d48', emerald: '#059669', slate: '#475569',
+}
+
+/** Types whose values are points with several numbers: [x, y] or [open, close, low, high]. */
+const POINT_SIZE: Record<string, number> = { scatter: 2, bubble: 3, candlestick: 4 }
 
 export function parseChartSpec(raw: string): ChartSpec | null {
   try {
-    const obj = JSON.parse(raw)
+    const obj = parseBlock(raw)
     if (!obj || typeof obj !== 'object') return null
-    const labels = Array.isArray(obj.labels) ? obj.labels.map((x: unknown) => String(x ?? '')) : []
-    const rawSeries = Array.isArray(obj.series) ? obj.series : []
+    const type = String(obj.type ?? 'bar').toLowerCase()
+    const size = POINT_SIZE[type] ?? 1
     const series: ChartSeries[] = []
-    for (let i = 0; i < rawSeries.length; i++) {
-      const s = rawSeries[i]
-      if (!s || typeof s !== 'object' || !Array.isArray(s.values)) continue
-      const values = s.values.map((v: unknown) => {
-        const n = typeof v === 'number' ? v : Number(String(v ?? '').replace(/[,%\s]/g, ''))
-        return Number.isFinite(n) ? n : 0
+    for (const item of Array.isArray(obj.series) ? obj.series : []) {
+      if (!item || typeof item !== 'object' || !Array.isArray(item.values) || !item.values.length) continue
+      const values: ChartValue[] = item.values.map((value: unknown) => {
+        if (size === 1) return Array.isArray(value) ? null : toNumber(value)
+        const point = Array.isArray(value) ? value.slice(0, size).map(toNumber) : []
+        return point.length === size && point.every(n => n !== null) ? point as number[] : null
       })
-      if (!values.length) continue
-      const color = typeof s.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(s.color.trim())
-        ? s.color.trim()
-        : PALETTE[i % PALETTE.length]
-      series.push({ name: String(s.name ?? `Series ${i + 1}`), values, color })
+      if (values.every(value => value === null)) continue
+      // The model may name a tone, as on the cards, or give a color code.
+      const named = TONE_COLORS[String(item.color ?? '').trim().toLowerCase()]
+      const ownColor = Boolean(named) || typeof item.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(item.color.trim())
+      series.push({
+        name: String(item.name ?? `Series ${series.length + 1}`),
+        values,
+        color: named || (ownColor ? item.color.trim() : PALETTE[series.length % PALETTE.length]),
+        ownColor,
+        line: item.type === 'line',
+        right: item.axis === 'right',
+      })
     }
-    if (!labels.length || !series.length) return null
-    return {
-      type: obj.type || 'bar',
-      title: typeof obj.title === 'string' ? obj.title : '',
-      subtitle: typeof obj.subtitle === 'string' ? obj.subtitle : '',
-      unit: typeof obj.unit === 'string' ? obj.unit : '',
-      labels,
-      series,
-    }
+    if (!series.length) return null
+    let labels: string[] = Array.isArray(obj.labels) ? obj.labels.map((x: unknown) => String(x ?? '')) : []
+    if (!labels.length && size > 1) labels = series[0].values.map((_, i) => String(i + 1))
+    if (!labels.length) return null
+    const text = (value: unknown) => typeof value === 'string' ? value : ''
+    const names = { x: text(obj.x), y: text(obj.y), size: text(obj.size), total: text(obj.total) }
+    return { type, title: text(obj.title), subtitle: text(obj.subtitle), unit: text(obj.unit), labels, series, names }
   } catch {
     return null
   }
 }
 
+function VisualPending() {
+  const { t } = useLang()
+  return <div className="visual-pending">{t('chatVisualPending')}</div>
+}
+
 export function ChatChart({ code, streaming = false }: { code: string; streaming?: boolean }) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
   const spec = parseChartSpec(code.trim())
+  if (!spec) return streaming ? <VisualPending /> : <pre><code>{code}</code></pre>
 
-  if (!spec) {
-    if (streaming) {
-      return <div className="visual-pending">차트 생성 중…</div>
-    }
-    return <pre><code>{code}</code></pre>
-  }
-
-  const kind = spec.type ?? 'bar'
-  const labels = spec.labels
-  const series = spec.series
-  const unit = spec.unit || ''
+  const { labels, series } = spec
+  const round = spec.type === 'donut' || spec.type === 'pie'
+  // Treemaps, funnels and waterfalls write their names on the shapes; a heatmap's rows are its names.
+  const named = ['treemap', 'funnel', 'heatmap', 'waterfall'].includes(spec.type)
+  const legend = round ? labels.map((label, i) => ({ label, color: PALETTE[i % PALETTE.length] }))
+    : series.length > 1 && !named ? series.map(s => ({ label: s.name, color: s.color })) : []
 
   return <figure className="chat-chart-card">
-    {(spec.title || spec.subtitle || series.length > 1) && <figcaption className="chat-chart-head">
+    {(spec.title || spec.subtitle || legend.length > 0) && <figcaption className="chat-chart-head">
       <div>
         {spec.title && <strong className="chat-chart-title">{spec.title}</strong>}
         {spec.subtitle && <span className="chat-chart-sub">{spec.subtitle}</span>}
       </div>
-      {(series.length > 1 || kind === 'donut' || kind === 'pie') && (
-        <div className="chat-chart-legend">
-          {(kind === 'donut' || kind === 'pie' ? labels : series.map(s => s.name)).map((label, i) => (
-            <span key={label + i} className="chat-legend-item">
-              <i style={{ backgroundColor: kind === 'donut' || kind === 'pie' ? PALETTE[i % PALETTE.length] : (series[i]?.color ?? PALETTE[i % PALETTE.length]) }} />
-              {label}
-            </span>
-          ))}
-        </div>
-      )}
+      {legend.length > 0 && <div className="chat-chart-legend">
+        {legend.map((item, i) => <span key={item.label + i} className="chat-legend-item">
+          <i style={{ backgroundColor: item.color }} />{item.label}
+        </span>)}
+      </div>}
     </figcaption>}
-
-    {kind === 'donut' || kind === 'pie' ? <DonutChart labels={labels} values={series[0].values} unit={unit} hoverIdx={hoverIdx} setHoverIdx={setHoverIdx} />
-      : kind === 'horizontal-bar' ? <HorizontalBarChart labels={labels} series={series} unit={unit} hoverIdx={hoverIdx} setHoverIdx={setHoverIdx} />
-        : kind === 'line' || kind === 'area' ? <LineAreaChart labels={labels} series={series} unit={unit} area={kind === 'area'} hoverIdx={hoverIdx} setHoverIdx={setHoverIdx} />
-          : <VerticalBarChart labels={labels} series={series} unit={unit} hoverIdx={hoverIdx} setHoverIdx={setHoverIdx} />}
+    {round ? <DonutChart labels={labels} values={series[0].values.map(v => typeof v === 'number' ? v : 0)} unit={spec.unit} />
+      : <ChartCanvas code={code} spec={spec} />}
   </figure>
 }
 
-function VerticalBarChart({ labels, series, unit, hoverIdx, setHoverIdx }: {
-  labels: string[]; series: ChartSeries[]; unit: string
-  hoverIdx: number | null; setHoverIdx: (idx: number | null) => void
-}) {
-  const width = 640
-  const height = 270
-  const padL = 56
-  const padR = 20
-  const padT = 22
-  const padB = 44
-  const plotW = width - padL - padR
-  const plotH = height - padT - padB
-  const allVals = series.flatMap(s => s.values)
-  const ticks = niceTicks(Math.min(0, ...allVals), Math.max(0, ...allVals))
-  const minT = ticks[0]
-  const maxT = ticks[ticks.length - 1] || 1
-  const yOf = (v: number) => padT + plotH * (1 - (v - minT) / (maxT - minT || 1))
-  const baseY = yOf(0)
-  const groupW = plotW / Math.max(1, labels.length)
-  const innerPad = Math.min(18, groupW * 0.2)
-  const barW = Math.max(8, Math.min(44, (groupW - innerPad * 2) / Math.max(1, series.length) - 3))
-
-  return <svg className="chat-chart-svg" viewBox={`0 0 ${width} ${height}`} role="img">
-    {ticks.map(t => {
-      const y = yOf(t)
-      return <g key={t}>
-        <line x1={padL} x2={width - padR} y1={y} y2={y} stroke={t === 0 ? '#94a3b8' : '#e2e8f0'} strokeDasharray={t === 0 ? undefined : '3 3'} />
-        <text x={padL - 8} y={y + 4} textAnchor="end" className="chart-axis-text">{formatNum(t)}</text>
-      </g>
-    })}
-    {labels.map((label, gi) => {
-      const gx = padL + gi * groupW + groupW / 2
-      const totalBarsW = series.length * barW + (series.length - 1) * 4
-      const startX = gx - totalBarsW / 2
-      const isHover = hoverIdx === gi
-      return <g key={label + gi} onMouseEnter={() => setHoverIdx(gi)} onMouseLeave={() => setHoverIdx(null)}>
-        <rect x={padL + gi * groupW} y={padT} width={groupW} height={plotH} fill={isHover ? 'rgba(13,148,136,0.06)' : 'transparent'} rx={6} />
-        {series.map((s, si) => {
-          const val = s.values[gi] ?? 0
-          const yVal = yOf(val)
-          const rectY = Math.min(yVal, baseY)
-          const rectH = Math.max(2, Math.abs(baseY - yVal))
-          const bx = startX + si * (barW + 4)
-          return <g key={s.name + si}>
-            <rect x={bx} y={rectY} width={barW} height={rectH} rx={4} fill={s.color || PALETTE[si % PALETTE.length]} opacity={hoverIdx === null || isHover ? 0.92 : 0.45} />
-            {(labels.length <= 8 && series.length <= 2 || isHover) && (
-              <text x={bx + barW / 2} y={val >= 0 ? rectY - 5 : rectY + rectH + 12} textAnchor="middle" className="chart-val-text">
-                {formatNum(val, unit)}
-              </text>
-            )}
-          </g>
-        })}
-        <text x={gx} y={height - 16} textAnchor="middle" className="chart-label-text">
-          {label.length > 14 ? label.slice(0, 13) + '…' : label}
-        </text>
-      </g>
-    })}
-  </svg>
+/** Draws with ECharts, which is downloaded only when an answer has a chart. */
+function ChartCanvas({ code, spec }: { code: string; spec: ChartSpec }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [failed, setFailed] = useState(false)
+  const latest = useRef(spec)
+  latest.current = spec
+  const rows = spec.type === 'horizontal-bar' ? spec.labels.length * (spec.series.length * 18 + 16) + 40 : 0
+  useEffect(() => {
+    let dispose: (() => void) | undefined
+    let alive = true
+    void import('./chart-engine').then(({ drawChart }) => {
+      if (alive && box.current) dispose = drawChart(box.current, latest.current)
+    }).catch(() => { if (alive) setFailed(true) })
+    return () => { alive = false; dispose?.() }
+  }, [code])
+  if (failed) return <pre><code>{code}</code></pre>
+  const values = spec.series.map(s => s.name + ': ' + s.values.map((v, i) =>
+    `${spec.labels[i] ?? i + 1} ${Array.isArray(v) ? v.join('/') : v ?? '–'}${spec.unit}`).join(', ')).join('; ')
+  return <div ref={box} className="chat-chart-canvas" style={rows ? { height: Math.max(130, rows) } : undefined}
+    role="img" aria-label={[spec.title, values].filter(Boolean).join('. ')} />
 }
 
-function HorizontalBarChart({ labels, series, unit, hoverIdx, setHoverIdx }: {
-  labels: string[]; series: ChartSeries[]; unit: string
-  hoverIdx: number | null; setHoverIdx: (idx: number | null) => void
-}) {
-  const s = series[0]
-  const rowH = 34
-  const padL = 136
-  const padR = 72
-  const padT = 14
-  const padB = 14
-  const width = 640
-  const height = Math.max(120, padT + padB + labels.length * rowH)
-  const plotW = width - padL - padR
-  const maxV = Math.max(1, ...s.values.map(v => Math.abs(v)))
-
-  return <svg className="chat-chart-svg" viewBox={`0 0 ${width} ${height}`} role="img">
-    {labels.map((label, i) => {
-      const val = s.values[i] ?? 0
-      const y = padT + i * rowH
-      const barW = Math.max(4, (Math.abs(val) / maxV) * plotW)
-      const isHover = hoverIdx === i
-      const color = series.length === 1 ? PALETTE[i % PALETTE.length] : (s.color || PALETTE[0])
-      return <g key={label + i} onMouseEnter={() => setHoverIdx(i)} onMouseLeave={() => setHoverIdx(null)}>
-        <rect x={4} y={y} width={width - 8} height={rowH - 4} rx={6} fill={isHover ? 'rgba(13,148,136,0.06)' : 'transparent'} />
-        <text x={padL - 10} y={y + 19} textAnchor="end" className="chart-label-text">
-          {label.length > 16 ? label.slice(0, 15) + '…' : label}
-        </text>
-        <rect x={padL} y={y + 6} width={plotW} height={18} rx={5} fill="#f1f5f9" />
-        <rect x={padL} y={y + 6} width={barW} height={18} rx={5} fill={color} opacity={hoverIdx === null || isHover ? 0.92 : 0.45} />
-        <text x={padL + barW + 8} y={y + 19} textAnchor="start" className="chart-val-text">{formatNum(val, unit)}</text>
-      </g>
-    })}
-  </svg>
-}
-
-function LineAreaChart({ labels, series, unit, area, hoverIdx, setHoverIdx }: {
-  labels: string[]; series: ChartSeries[]; unit: string; area: boolean
-  hoverIdx: number | null; setHoverIdx: (idx: number | null) => void
-}) {
-  const width = 640
-  const height = 270
-  const padL = 56
-  const padR = 24
-  const padT = 22
-  const padB = 42
-  const plotW = width - padL - padR
-  const plotH = height - padT - padB
-  const allVals = series.flatMap(s => s.values)
-  const ticks = niceTicks(Math.min(...allVals), Math.max(...allVals))
-  const minT = ticks[0]
-  const maxT = ticks[ticks.length - 1] || 1
-  const xOf = (i: number) => padL + (labels.length <= 1 ? plotW / 2 : (i / (labels.length - 1)) * plotW)
-  const yOf = (v: number) => padT + plotH * (1 - (v - minT) / (maxT - minT || 1))
-  const baseY = yOf(Math.max(minT, 0))
-
-  return <svg className="chat-chart-svg" viewBox={`0 0 ${width} ${height}`} role="img">
-    <defs>
-      {series.map((s, si) => (
-        <linearGradient key={si} id={`area-grad-${si}`} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stopColor={s.color || PALETTE[si % PALETTE.length]} stopOpacity="0.28" />
-          <stop offset="100%" stopColor={s.color || PALETTE[si % PALETTE.length]} stopOpacity="0.02" />
-        </linearGradient>
-      ))}
-    </defs>
-    {ticks.map(t => {
-      const y = yOf(t)
-      return <g key={t}>
-        <line x1={padL} x2={width - padR} y1={y} y2={y} stroke={t === 0 ? '#94a3b8' : '#e2e8f0'} strokeDasharray={t === 0 ? undefined : '3 3'} />
-        <text x={padL - 8} y={y + 4} textAnchor="end" className="chart-axis-text">{formatNum(t)}</text>
-      </g>
-    })}
-    {series.map((s, si) => {
-      const pts = labels.map((_, i) => [xOf(i), yOf(s.values[i] ?? 0)] as [number, number])
-      const lineD = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
-      const areaD = pts.length ? `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${baseY.toFixed(1)} L${pts[0][0].toFixed(1)},${baseY.toFixed(1)} Z` : ''
-      const color = s.color || PALETTE[si % PALETTE.length]
-      return <g key={s.name + si}>
-        {area && areaD && <path d={areaD} fill={`url(#area-grad-${si})`} />}
-        <path d={lineD} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-        {pts.map(([x, y], i) => (
-          <g key={i}>
-            <circle cx={x} cy={y} r={hoverIdx === i ? 5.5 : 3.5} fill="#ffffff" stroke={color} strokeWidth="2.2" />
-            {(hoverIdx === i || (labels.length <= 7 && series.length === 1)) && (
-              <text x={x} y={y - 9} textAnchor="middle" className="chart-val-text">{formatNum(s.values[i] ?? 0, unit)}</text>
-            )}
-          </g>
-        ))}
-      </g>
-    })}
-    {labels.map((label, i) => {
-      const x = xOf(i)
-      const sliceW = plotW / Math.max(1, labels.length)
-      return <g key={label + i} onMouseEnter={() => setHoverIdx(i)} onMouseLeave={() => setHoverIdx(null)}>
-        <rect x={x - sliceW / 2} y={padT} width={sliceW} height={plotH} fill="transparent" />
-        {hoverIdx === i && <line x1={x} x2={x} y1={padT} y2={padT + plotH} stroke="#94a3b8" strokeDasharray="3 3" />}
-        <text x={x} y={height - 14} textAnchor="middle" className="chart-label-text">
-          {label.length > 12 ? label.slice(0, 11) + '…' : label}
-        </text>
-      </g>
-    })}
-  </svg>
-}
-
-function DonutChart({ labels, values, unit, hoverIdx, setHoverIdx }: {
-  labels: string[]; values: number[]; unit: string
-  hoverIdx: number | null; setHoverIdx: (idx: number | null) => void
-}) {
+function DonutChart({ labels, values, unit }: { labels: string[]; values: number[]; unit: string }) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
   const clean = values.map(v => Math.max(0, v))
   const total = clean.reduce((a, b) => a + b, 0) || 1
   const cx = 130
@@ -358,12 +231,11 @@ type KpiItem = {
   tone: string
 }
 
-export function KpiCards({ code, streaming = false }: { code: string; streaming?: boolean }) {
-  let items: KpiItem[] = []
+function parseKpi(code: string): KpiItem[] {
   try {
-    const parsed = JSON.parse(code.trim())
+    const parsed = parseBlock(code.trim())
     const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : []
-    items = arr
+    return arr
       .filter((x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object')
       .map((x: Record<string, unknown>, i: number) => {
         const rawTone = String(x.tone ?? '').toLowerCase()
@@ -378,11 +250,14 @@ export function KpiCards({ code, streaming = false }: { code: string; streaming?
       })
       .filter((x: KpiItem) => x.label || x.value)
   } catch {
-    items = []
+    return []
   }
+}
 
+export function KpiCards({ code, streaming = false }: { code: string; streaming?: boolean }) {
+  const items = parseKpi(code)
   if (!items.length) {
-    if (streaming) return <div className="visual-pending">핵심 지표 카드 생성 중…</div>
+    if (streaming) return <VisualPending />
     return <pre><code>{code}</code></pre>
   }
 
@@ -410,15 +285,13 @@ type StepItem = {
   tone: string
 }
 
-export function StepsFlow({ code, streaming = false }: { code: string; streaming?: boolean }) {
-  let title = ''
-  let items: StepItem[] = []
+function parseSteps(code: string): { title: string; items: StepItem[] } {
   try {
-    const parsed = JSON.parse(code.trim())
-    title = !Array.isArray(parsed) && typeof parsed?.title === 'string' ? parsed.title : ''
+    const parsed = parseBlock(code.trim())
+    const title = !Array.isArray(parsed) && typeof parsed?.title === 'string' ? parsed.title : ''
     const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : []
     const fallbackTones = ['teal', 'indigo', 'amber', 'emerald', 'rose', 'slate']
-    items = arr
+    const items = arr
       .filter((x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object')
       .map((x: Record<string, unknown>, i: number) => {
         const rawTone = String(x.tone ?? '').toLowerCase()
@@ -430,12 +303,16 @@ export function StepsFlow({ code, streaming = false }: { code: string; streaming
         }
       })
       .filter((x: StepItem) => x.title)
+    return { title, items }
   } catch {
-    items = []
+    return { title: '', items: [] }
   }
+}
 
+export function StepsFlow({ code, streaming = false }: { code: string; streaming?: boolean }) {
+  const { title, items } = parseSteps(code)
   if (!items.length) {
-    if (streaming) return <div className="visual-pending">단계 카드 생성 중…</div>
+    if (streaming) return <VisualPending />
     return <pre><code>{code}</code></pre>
   }
 
@@ -451,4 +328,27 @@ export function StepsFlow({ code, streaming = false }: { code: string; streaming
       ))}
     </ol>
   </div>
+}
+
+/** Charts and cards written as tables and lists, so a copied answer is readable where they cannot be drawn. */
+export function visualsAsText(markdown: string): string {
+  const row = (cells: unknown[]) => '| ' + cells.map(cell => String(cell ?? '').replace(/\|/g, '\\|')).join(' | ') + ' |'
+  return markdown.replace(/^```(chart|kpi|steps)[^\n]*\n([\s\S]*?)^```[ \t]*$/gm, (block, kind: string, code: string) => {
+    if (kind === 'kpi') {
+      return parseKpi(code).map(item => `- **${item.label}**: ${item.value}${item.delta ? ` (${item.delta})` : ''}${item.note ? ` — ${item.note}` : ''}`).join('\n') || block
+    }
+    if (kind === 'steps') {
+      const { title, items } = parseSteps(code)
+      const list = items.map((item, i) => `${i + 1}. **${item.title}**${item.desc ? `: ${item.desc}` : ''}`).join('\n')
+      return list ? (title ? `**${title}**\n\n` : '') + list : block
+    }
+    const spec = parseChartSpec(code.trim())
+    if (!spec) return block
+    const title = [spec.title, spec.subtitle, spec.unit && `(${spec.unit})`].filter(Boolean).join(' ')
+    return (title ? `**${title}**\n\n` : '') + [
+      row(['', ...spec.series.map(s => s.name)]),
+      row(['---', ...spec.series.map(() => '---:')]),
+      ...spec.labels.map((label, i) => row([label, ...spec.series.map(s => [s.values[i] ?? ''].flat().join(' / '))])),
+    ].join('\n')
+  })
 }

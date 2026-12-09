@@ -53,7 +53,7 @@ Generate only the subtitles (`.srt`), in the original language or translated int
 
 ### Library search and AI chat: finding things as videos pile up
 
-Passing documents to an AI one by one gets hard to manage as videos accumulate. The built-in AI chat lets you ask which video contains what, then talk about that video directly.
+Passing documents to an AI one by one gets hard to manage as videos accumulate. The built-in AI chat lets you ask which video contains what, then talk about that video directly. It searches by meaning as well as by words, so a question phrased differently from the video can still find the right part. The search runs on your PC: questions on the CPU, and new documents are indexed on the GPU while no video is being processed.
 
 ### Processed on your PC, with the AI you choose
 
@@ -88,9 +88,9 @@ How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode)
 
 ### Local Web Workspace & Document Reader Preview
 
-> The Workspace and Document Reader images are screenshots of the live VideoReDoc web app captured with **100% synthetic sample data**. The Visual Study Document and AI Chat images are sample illustrations.
+> All four images are screenshots of the live VideoReDoc web app captured with **100% synthetic sample data** (switch among 12 UI languages from the header). The AI Chat answer text is a demo example.
 
-**Workspace (12-language switcher & model check in header)** — Drag-and-drop batch queue, verified synthesis model selector, live 8-stage progress bars, and disk capacity monitor.
+**Workspace** — Knowledge / Subtitle / Visual mode tabs, drag-and-drop batch queue, live per-stage progress bars, disk capacity monitor, and export folder.
 
 ![VideoReDoc Web Workspace Preview](assets/gui-workspace.png)
 
@@ -98,13 +98,13 @@ How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode)
 
 ![VideoReDoc Document Reader Preview](assets/gui-reader.png)
 
-**Visual Study Document (`visual.html`)** — Magazine-style layout with sticky TOC, clean chart slides, key-takeaway callouts, and structured comparison tables.
+**Visual Study Document (`visual.html`)** — Opens right in the Documents view: magazine-style layout with sticky TOC, chart slides, key-takeaway callouts, and structured comparison tables.
 
-![VideoReDoc Visual Study Document Preview](assets/gui-visual-doc.svg)
+![VideoReDoc Visual Study Document Preview](assets/gui-visual-doc.png)
 
-**Built-in AI Chat & Interactive Charts** — Multi-thread local DB Q&A with KPI cards, interactive SVG charts, colored callouts, and clickable `[1]`/`[W1]` source chips.
+**Built-in AI Chat & Interactive Charts** — Multi-thread Q&A over your documents with KPI cards, comparison tables, charts matched to the data (bar, waterfall, treemap, bubble, heatmap, and more), colored callouts, and `[1]`/`[W1]` source chips that open the cited section.
 
-![VideoReDoc Built-in AI Chat Preview](assets/gui-chat.svg)
+![VideoReDoc Built-in AI Chat Preview](assets/gui-chat.png)
 
 ### Output Files
 
@@ -149,7 +149,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 <tr><td>⚡ <b>Prompt Caching &amp; Token Efficiency</b></td><td>Lossless OCR packing, auto-windowing (≤25m), <code>CACHE_BREAK</code> bit-identical static prefix KV caching (Claude 1h / Anthropic / OpenAI / Gemini), chat history observation masking, rolling episodic thread memory, and fast-path intent routing.</td></tr>
 <tr><td>✅ <b>Source Citations, Auto-Repair &amp; Fact Checks</b></td><td>3-pass grounded synthesis + <code>verify.py</code> for Knowledge docs; automatic <code>InputLimit</code> window splitting and JSON/schema repair across Knowledge, Visual, Subtitle, and Custom API jobs.</td></tr>
 <tr><td>🔌 <b>Built-in CLIs + UI Custom API / Local LLM Setup</b></td><td>Use signed-in <b>Codex</b> (<code>Sol / Terra / Luna</code>), <b>Antigravity</b> (<code>Carbon / Neon / Hydrogen</code>), and <b>Claude</b> (<code>Opus / Sonnet / Haiku</code>), OR add up to <b>3 Custom API / Local LLM slots</b> (OpenAI-compatible, Anthropic, Gemini, <b>Ollama / LM Studio</b>) directly from the <b>Model Setup</b> modal — <code>.env</code> is created/updated automatically with live connection tests.</td></tr>
-<tr><td>🌐 <b>Native Web Search &amp; Rich Visual Chat</b></td><td>Built-in CLIs use native web search (<code>codex --search</code>, Claude <code>WebSearch/WebFetch</code>, Antigravity <code>search_web</code>); Custom/Local LLMs use server-side Tavily/Brave/DuckDuckGo/Wikipedia. Chat renders interactive SVG charts, KPI cards, step cards, Mermaid 12 diagrams, colored callouts, and saves generated HTML/SVG/code files directly to your export folder.</td></tr>
+<tr><td>🌐 <b>Native Web Search &amp; Rich Visual Chat</b></td><td>Built-in CLIs use native web search (<code>codex --search</code>, Claude <code>WebSearch/WebFetch</code>, Antigravity <code>search_web</code>); Custom/Local LLMs use server-side keyless search (Exa → Parallel → Tavily → Wikipedia). Chat renders interactive charts, formulas, highlighted code, KPI cards, step cards, Mermaid 12 diagrams, colored callouts, and saves generated HTML/SVG/code files directly to your export folder.</td></tr>
 <tr><td>🖥️ <b>12-Language Web GUI &amp; Completion Chime</b></td><td>Full 12-language UI (incl. Arabic RTL), clean hash-free export folder names, mode filter pills, real-time CLI progress stages &amp; elapsed timer, and a pleasant Web Audio completion chime with a header mute/unmute toggle.</td></tr>
 </tbody>
 </table>
@@ -192,11 +192,12 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | Layer | Languages, Frameworks & Models | Role & Design Notes |
 |---|---|---|
 | **Backend & Pipeline** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | Media probing, WebP frame extraction, persistent job queue, hash-verified resume |
-| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12 | 3-mode Workspace (**Knowledge / Subtitle / Visual**), document & visual viewer, FTS5 search, multi-thread AI Chat with interactive SVG charts/KPI/steps/Mermaid, Custom API/Local LLM `.env` setup modal, 12-language UI (incl. Arabic RTL), Web Audio completion chime |
+| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12, ECharts, KaTeX, highlight.js | 3-mode Workspace (**Knowledge / Subtitle / Visual**), document & visual viewer, word + meaning search, multi-thread AI Chat with interactive SVG charts/KPI/steps/Mermaid, Custom API/Local LLM `.env` setup modal, 12-language UI (incl. Arabic RTL), Web Audio completion chime |
 | **Local Speech-to-Text** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | Local STT by default (32s chunked VAD + gap re-ASR across 11 languages) with optional external `.srt` or embedded text subtitle fallback |
 | **Visual Change Gating** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120s grayscale change blocks + 30s sweep, corner PIP motion masking, multi-angle camera & ad merging |
 | **Local GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | Auto-switches between Korean and 50-language multilingual recognition models inside an isolated `spawn` CUDA worker (2 GiB VRAM cap, 100% VRAM release on exit, CPU fallback) |
 | **2-Stage Local VLMs** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | Stage 1 classifies `camera` vs `material`; Stage 2 extracts structured JSON facts & speech links only for `material` |
+| **Document Search** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | Splits finished documents into passages and ranks them by words and by meaning together; indexes new documents once in the background (GPU when idle, otherwise CPU) and keeps the index between runs |
 | **Remote & Custom LLMs** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **Custom API / Ollama** (`.env`, up to 3 slots) | Lossless OCR packing, auto-windowing, 3-pass synthesis, Claude 1h / Anthropic / Codex `seed + fork` prompt caching, native CLI web search + universal web fallback |
 | **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
 
@@ -207,7 +208,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | 📘 **Knowledge Document** | Full local STT + dense change detection + GPU OCR + 2-stage local VLMs (`MiniCPM-V` → `LFM3-VL`) + 3-pass grounded synthesis (`Ledger → Draft → Audit`) + `verify.py` |
 | 🎨 **Visual Study Document** | Lightweight 6-stage pipeline: STT + ≤40 keyframes + pixel similarity dedup + GPU OCR + strict `MiniCPM-V` slide gate (drops presenter faces/ads/outros, **skips heavy `LFM3-VL`** for ~20–30× faster visual prep) |
 | 🎬 **Subtitle Generator (`.srt`)** | Local STT only (zero remote AI calls for original language) or chunked JSON translation with automatic retry/binary-split |
-| 💬 **Library Search & AI Chat** | SQLite FTS5 + Korean/CJK search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + universal DuckDuckGo/Tavily fallback; interactive SVG charts, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export |
+| 💬 **Library Search & AI Chat** | Word (SQLite FTS5, Korean/CJK) + meaning (local embedding model) search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + keyless web search for custom/local models; interactive charts, formulas, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export |
 
 <details>
 <summary><b>Compact Dataflow Diagram (Mermaid)</b></summary>
@@ -246,7 +247,7 @@ flowchart TD
 | **Node.js** | **20.19+ or 22.12+** | Builds the web UI and runs GFM export link rewriting |
 | **Media Tools** | **FFmpeg 9 / ffprobe** | Must include WebP encoder and be on `PATH` |
 | **GPU (Recommended)** | **NVIDIA GPU (4 GiB+ VRAM)** + **CUDA 12+ driver** | Minimum CUDA 12 (compatible with CUDA 13/14 drivers; `setup_assets.py` provides CUDA 12/13 `llama-server` binaries; CPU fallback supported) |
-| **Disk Space** | **~8–10 GB free** | Includes ~6.2 GB of local models & runtimes in `data/o-assets/` |
+| **Disk Space** | **~8–10 GB free** | Includes ~6.4 GB of local models & runtimes in `data/o-assets/` |
 | **Remote Synthesis CLI** | Signed-in **Codex CLI (`codex`)**, **Claude Code (`claude`)**, or **Antigravity CLI (`agy`)** | Required in your terminal `PATH` for the final text synthesis stage (no separate API key setup needed; `--prepare-only` runs completely offline without any remote CLI) |
 
 > **💡 WSL Path Recommendation**: Clone and install inside the **Linux native filesystem** (e.g., `~/projects/VideoReDoc`), not `/mnt/c/...`. Frame extraction and model loading are drastically faster and avoid symlink/permission/file-lock issues. Only final exported packages are copied to your Windows folder.
@@ -259,7 +260,7 @@ git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc && ./scripts/install.sh
 ```
 
-[install.sh](scripts/install.sh) checks prerequisites (Python 3.14, FFmpeg, Node.js, GPU, AI CLIs), creates `.venv`, registers `vrd` / `videoredoc`, downloads & SHA-256 verifies local AI assets (`data/o-assets/`, ~6.2 GB) via [setup_assets.py](scripts/setup_assets.py), auto-configures GPU OCR when an NVIDIA GPU is detected, and builds the web UI. Run `./scripts/install.sh --check` anytime to inspect prerequisites without modifying files.
+[install.sh](scripts/install.sh) checks prerequisites (Python 3.14, FFmpeg, Node.js, GPU, AI CLIs), creates `.venv`, registers `vrd` / `videoredoc`, downloads & SHA-256 verifies local AI assets (`data/o-assets/`, ~6.4 GB) via [setup_assets.py](scripts/setup_assets.py), auto-configures GPU OCR when an NVIDIA GPU is detected, and builds the web UI. Run `./scripts/install.sh --check` anytime to inspect prerequisites without modifying files.
 
 <details>
 <summary><b>Manual Step-by-Step Setup</b></summary>
@@ -272,8 +273,8 @@ python -m pip install -r requirements.txt
 python -m pip install --no-deps -e .
 python -m pip check
 
-# 2. Download & SHA-256 verify local models, RapidOCR, llama-server, and Whisper (~6.2 GB)
-python3 scripts/setup_assets.py          # verify only: --check
+# 2. Download & SHA-256 verify local models (vision, document search), RapidOCR, llama-server, and Whisper (~6.4 GB)
+python3 scripts/setup_assets.py          # verify only: --check; after an update, run again to get newly added models
 
 # 3. Build the local web workspace & document reader
 npm ci --prefix web && npm run build --prefix web
@@ -298,7 +299,7 @@ Next: see [Usage](#usage) to run your first video.
 
 ### 2. Custom API & Local LLM Setup (Optional)
 
-Click **Model Setup** in the top bar (or edit `.env` using [.env.example](.env.example)) to add up to 3 custom endpoints — OpenAI-compatible APIs (DeepSeek, Qwen, OpenRouter, Groq, etc.), Anthropic, Gemini, or **Local LLMs (Ollama / LM Studio)** with no API key required. Optional `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` in `.env` upgrades server-side web search for Custom/Local models (DuckDuckGo + Wikipedia works out of the box with zero keys).
+Click **Model Setup** in the top bar (or edit `.env` using [.env.example](.env.example)) to add up to 3 custom endpoints — OpenAI-compatible APIs (DeepSeek, Qwen, OpenRouter, Groq, etc.), Anthropic, Gemini, or **Local LLMs (Ollama / LM Studio)** with no API key required. Custom/Local models can search the web with no key: the search text is sent to free public services (Exa, Parallel, Tavily, Wikipedia), which have usage limits. If you set `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` in `.env`, that service is tried first.
 
 ### 3. CLI Quick Start
 
@@ -357,4 +358,4 @@ vrd search library/seminar "timeout"
 
 VideoReDoc is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
 
-External models and runtime binaries downloaded at install time by [setup_assets.py](scripts/setup_assets.py) (`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`) are not bundled in this repository and remain subject to their respective upstream licenses.
+External models and runtime binaries downloaded at install time by [setup_assets.py](scripts/setup_assets.py) (`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`) are not bundled in this repository and remain subject to their respective upstream licenses.

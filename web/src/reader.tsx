@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, BookOpen, ChevronDown, Clock3, Download, ExternalLink, FileCode2, FileText, Globe, Image as ImageIcon, Info, LayoutTemplate, Lightbulb, List, Loader2, MessageSquare, Plus, Quote, Search, Send, Sparkles, Square, Trash2, X } from 'lucide-react'
-import { Children, cloneElement, isValidElement, type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
+import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronDown, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, Globe, Image as ImageIcon, Info, LayoutTemplate, Lightbulb, List, Loader2, MessageSquare, Plus, Quote, Search, Send, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react'
+import { Children, cloneElement, createContext, isValidElement, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import ReactMarkdown, { type Components, type Options } from 'react-markdown'
+import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
 import { api, clock, streamLibraryChat, type ChatArtifact, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type LibrarySearchResponse, type Settings } from './api'
-import { ChatChart, KpiCards, StepsFlow } from './charts'
+import { ChatChart, KpiCards, StepsFlow, visualsAsText } from './charts'
 import { translateCheckStatus, translateMeaningLabel, useLang } from './i18n'
+import { Modal } from './ui'
 
 type Cites = { cue_ids?: number[]; scene_ids?: string[] }
 type Block = Cites & { id: string; text: string }
@@ -117,6 +119,7 @@ function sanitizeMermaidCode(raw: string, strict = false): string {
 
 let mermaidReady = false
 function MermaidBlock({ code, streaming = false }: { code: string; streaming?: boolean }) {
+  const { t } = useLang()
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
   const [svg, setSvg] = useState('')
   const [failed, setFailed] = useState(false)
@@ -191,7 +194,7 @@ function MermaidBlock({ code, streaming = false }: { code: string; streaming?: b
   }, [code, uid, streaming])
 
   if (streaming) {
-    return <div className="visual-pending"><Loader2 size={15} className="spin" /> 다이어그램 생성 중…</div>
+    return <div className="visual-pending"><Loader2 size={15} className="spin" /> {t('chatVisualPending')}</div>
   }
   if (svg && !failed) {
     return <div className="mermaid-box" dangerouslySetInnerHTML={{ __html: svg }} />
@@ -200,8 +203,9 @@ function MermaidBlock({ code, streaming = false }: { code: string; streaming?: b
 }
 
 function renderHighlightedText(node: ReactNode): ReactNode {
+  // Leave everything without a ==mark== as it is: extra wrappers would break the layout of formulas.
+  if (!extractPlainText(node).includes('==')) return node
   if (typeof node === 'string') {
-    if (!node.includes('==')) return node
     const parts = node.split(/(==[^=\n]+==)/g)
     if (parts.length === 1) return node
     return parts.map((part, i) =>
@@ -211,7 +215,7 @@ function renderHighlightedText(node: ReactNode): ReactNode {
     )
   }
   if (Array.isArray(node)) return node.map((child, i) => <span key={i}>{renderHighlightedText(child)}</span>)
-  if (isValidElement<{ children?: ReactNode }>(node) && node.props.children) {
+  if (isValidElement<{ children?: ReactNode; className?: string }>(node) && node.props.children && !node.props.className?.includes('katex')) {
     return cloneElement(node, undefined, renderHighlightedText(node.props.children))
   }
   return node
@@ -233,6 +237,32 @@ function classifyTableCell(text: string): string {
   return ''
 }
 
+type HastNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HastNode[] }
+const hastText = (node: HastNode): string => node.value ?? (node.children ?? []).map(hastText).join('')
+const hastTags = (node: HastNode, ...tags: string[]): HastNode[] =>
+  (node.children ?? []).flatMap(child => tags.includes(child.tagName ?? '') ? [child] : hastTags(child, ...tags))
+
+/** Right-align whole numeric columns, header included. The first column holds row labels and stays as written. */
+function rehypeNumericColumns() {
+  return (tree: HastNode) => {
+    for (const table of hastTags(tree, 'table')) {
+      const rows = hastTags(table, 'tr').map(row => hastTags(row, 'th', 'td'))
+      rows[0]?.forEach((_, column) => {
+        const cells = rows.map(row => row[column]).filter(Boolean)
+        const body = cells.filter(cell => cell.tagName === 'td')
+        const filled = body.filter(cell => hastText(cell).trim())
+        const numeric = column > 0 && filled.length > 0 &&
+          filled.filter(cell => classifyTableCell(hastText(cell))).length * 2 > filled.length
+        for (const cell of cells) {
+          const delta = cell.tagName === 'td' ? classifyTableCell(hastText(cell)).replace('num-cell', '').trim() : ''
+          const className = [numeric && 'num-cell', delta].filter(Boolean)
+          cell.properties = { ...cell.properties, ...(numeric && { align: undefined }), ...(className.length && { className }) }
+        }
+      })
+    }
+  }
+}
+
 const CALLOUT_META: Record<string, { label: string; cls: string }> = {
   NOTE: { label: 'NOTE', cls: 'callout-note' },
   TIP: { label: 'TIP', cls: 'callout-tip' },
@@ -241,94 +271,161 @@ const CALLOUT_META: Record<string, { label: string; cls: string }> = {
   CAUTION: { label: 'CAUTION', cls: 'callout-caution' },
 }
 
-function stripCalloutTag(children: ReactNode): { kind: string; content: ReactNode } | null {
-  const arr = Children.toArray(children)
-  for (let idx = 0; idx < arr.length; idx++) {
-    const child = arr[idx]
-    if (!isValidElement<{ children?: ReactNode }>(child)) continue
-    const rawText = extractPlainText(child.props.children).trim()
-    const m = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([\s\S]*)$/i.exec(rawText)
-    if (!m) return null
-    const kind = m[1].toUpperCase()
-    const restText = m[2].trim()
-    const nextArr = [...arr]
-    if (restText) {
-      nextArr[idx] = cloneElement(child, undefined, renderHighlightedText(restText))
-    } else {
-      nextArr.splice(idx, 1)
-    }
-    return { kind, content: nextArr }
-  }
-  return null
+/** Remove the leading [!NOTE] tag and keep the formatting of the text after it. */
+function withoutCalloutTag(node: ReactNode): ReactNode {
+  if (typeof node === 'string') return node.replace(/^\s*\[![A-Za-z]+\]\s*/, '')
+  const [first, ...rest] = Children.toArray(node)
+  return typeof first === 'string' ? [withoutCalloutTag(first), ...rest] : node
 }
 
-function Markdown({ text, rich = false, isStreaming = false }: { text: string; rich?: boolean; isStreaming?: boolean }) {
-  return <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
-    img: () => null,
-    a: ({ href, children }) => rich && href && /^https?:\/\//i.test(href)
-      ? <a href={href} target="_blank" rel="noreferrer">{children}</a>
-      : <span>{children}</span>,
-    p: ({ children }) => <p>{rich ? renderHighlightedText(children) : children}</p>,
-    li: ({ children }) => <li>{rich ? renderHighlightedText(children) : children}</li>,
-    blockquote: ({ children }) => {
-      if (rich) {
-        const callout = stripCalloutTag(children)
-        if (callout) {
-          const meta = CALLOUT_META[callout.kind] ?? CALLOUT_META.NOTE
-          const Icon = callout.kind === 'TIP' ? Lightbulb
-            : (callout.kind === 'WARNING' || callout.kind === 'CAUTION') ? AlertTriangle
-              : Info
-          return <div className={'md-callout ' + meta.cls}>
-            <div className="md-callout-head"><Icon size={15} /><span>{meta.label}</span></div>
-            <div className="md-callout-body">{callout.content}</div>
-          </div>
-        }
-      }
-      return <blockquote>{children}</blockquote>
-    },
-    table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,
-    td: ({ children }) => {
-      if (!rich) return <td>{children}</td>
-      const cls = classifyTableCell(extractPlainText(children))
-      return <td className={cls || undefined}>{renderHighlightedText(children)}</td>
-    },
-    pre: ({ children }) => {
-      if (rich && isValidElement<{ className?: string }>(children)) {
-        const cls = children.props.className || ''
-        if (/language-(mermaid|chart|kpi|steps|artifact:)/.test(cls)) return <>{children}</>
-      }
-      return <pre>{children}</pre>
-    },
-    code: ({ className, children, ...rest }) => {
-      const langMatch = /language-([^\s]+)/.exec(className || '')
-      const raw = String(children ?? '').replace(/\n$/, '')
-      if (rich && langMatch?.[1] === 'kpi') {
-        return <KpiCards code={raw} streaming={isStreaming} />
-      }
-      if (rich && langMatch?.[1] === 'steps') {
-        return <StepsFlow code={raw} streaming={isStreaming} />
-      }
-      if (rich && langMatch?.[1] === 'chart') {
-        return <ChatChart code={raw} streaming={isStreaming} />
-      }
-      if (rich && langMatch?.[1] === 'mermaid') {
-        return <MermaidBlock code={raw} streaming={isStreaming} />
-      }
-      if (rich && langMatch?.[1]?.startsWith('artifact:')) {
-        const fname = langMatch[1].slice('artifact:'.length)
-        return <div className="artifact-code-note"><FileCode2 size={14} /> <code>{fname}</code></div>
-      }
-      return <code className={className} {...rest}>{children}</code>
-    },
-  }}>{text}</ReactMarkdown>
+function stripCalloutTag(children: ReactNode): { kind: string; content: ReactNode } | null {
+  const arr = Children.toArray(children)
+  const index = arr.findIndex(child => isValidElement(child))
+  const child = arr[index]
+  if (!isValidElement<{ children?: ReactNode }>(child)) return null
+  const m = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([\s\S]*)$/i.exec(extractPlainText(child.props.children))
+  if (!m) return null
+  if (m[2].trim()) arr[index] = cloneElement(child, undefined, withoutCalloutTag(child.props.children))
+  else arr.splice(index, 1)
+  return { kind: m[1].toUpperCase(), content: arr }
+}
+
+/** An SVG shown as an image cannot run scripts, load files or change the page around it. */
+function SvgBlock({ code, streaming }: { code: string; streaming: boolean }) {
+  const { t } = useLang()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => setFailed(false), [code])
+  if (streaming && !/<\/svg>\s*$/i.test(code)) return <div className="visual-pending">{t('chatVisualPending')}</div>
+  if (failed || !/^\s*(?:<\?xml[^>]*>\s*)?<svg[\s>]/i.test(code)) return <pre><code>{code}</code></pre>
+  const source = /\sxmlns=/.test(code) ? code : code.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"')
+  const title = /<title[^>]*>([^<]*)<\/title>/i.exec(code)?.[1] ?? 'SVG'
+  return <img className="svg-box" alt={title} src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source)} onError={() => setFailed(true)} />
+}
+
+const Streaming = createContext(false)
+
+function RichCode({ className, children }: { className?: string; children?: ReactNode }) {
+  const streaming = useContext(Streaming)
+  const kind = /language-([^\s]+)/.exec(className || '')?.[1] ?? ''
+  const raw = extractPlainText(children).replace(/\n$/, '')
+  if (kind === 'kpi') return <KpiCards code={raw} streaming={streaming} />
+  if (kind === 'steps') return <StepsFlow code={raw} streaming={streaming} />
+  if (kind === 'chart') return <ChatChart code={raw} streaming={streaming} />
+  if (kind === 'mermaid') return <MermaidBlock code={raw} streaming={streaming} />
+  if (kind === 'svg') return <SvgBlock code={raw} streaming={streaming} />
+  if (kind.startsWith('artifact:')) {
+    return <div className="artifact-code-note"><FileCode2 size={14} /> <code>{kind.slice('artifact:'.length)}</code></div>
+  }
+  return <code className={className}>{children}</code>
+}
+
+const plainComponents: Components = {
+  img: () => null,
+  a: ({ children }) => <span>{children}</span>,
+  table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,
+}
+
+// These stay the same objects between renders: new ones would rebuild every chart at each piece of a streamed answer.
+const richComponents: Components = {
+  ...plainComponents,
+  a: ({ href, children }) => href && /^https?:\/\//i.test(href)
+    ? <a href={href} target="_blank" rel="noreferrer">{children}</a>
+    : <span>{children}</span>,
+  p: ({ children }) => <p>{renderHighlightedText(children)}</p>,
+  li: ({ children }) => <li>{renderHighlightedText(children)}</li>,
+  blockquote: ({ children }) => {
+    const callout = stripCalloutTag(children)
+    if (!callout) return <blockquote>{children}</blockquote>
+    const meta = CALLOUT_META[callout.kind] ?? CALLOUT_META.NOTE
+    const Icon = callout.kind === 'TIP' ? Lightbulb
+      : (callout.kind === 'WARNING' || callout.kind === 'CAUTION') ? AlertTriangle
+        : Info
+    return <div className={'md-callout ' + meta.cls}>
+      <div className="md-callout-head"><Icon size={15} /><span>{meta.label}</span></div>
+      <div className="md-callout-body">{callout.content}</div>
+    </div>
+  },
+  td: ({ children, className, style }) => <td className={className} style={style}>{renderHighlightedText(children)}</td>,
+  pre: ({ children }) => {
+    const cls = isValidElement<{ className?: string }>(children) ? children.props.className || '' : ''
+    return /language-(mermaid|chart|kpi|steps|svg|artifact:)/.test(cls) ? <>{children}</> : <pre>{children}</pre>
+  },
+  code: RichCode,
+}
+
+/** Bring the ways models write formulas to the $$ form, leaving code and prices like $120 alone. */
+function normalizeMath(text: string): string {
+  return text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/g).map((part, i) => i % 2 ? part : part
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, math: string) => `$$${math.trim()}$$`)
+    .replace(/\\\((.+?)\\\)/g, (_, math: string) => `$$${math.trim()}$$`)
+    .replace(/(?<![\\$\w])\$(?=[^\s\d$])([A-Za-z]|[^$\n]*[\\^_=][^$\n]*)(?<=\S)\$(?![\w$])/g, (_, math: string) => `$$${math}$$`)
+    .replace(/^([ \t]*)\$\$([^$]+)\$\$[ \t]*$/gm, (_, indent: string, math: string) => `${indent}$$\n${indent}${math.trim()}\n${indent}$$`)
+  ).join('')
+}
+
+type Plugins = NonNullable<Options['rehypePlugins']>
+type Extras = { remark: Plugins; rehype: Plugins }
+let mathExtras: Extras | undefined
+let codeExtras: Extras | undefined
+
+/** Load formula and code coloring support the first time an answer needs it. */
+function useExtras(wanted: boolean, load: () => Promise<Extras>, loaded: Extras | undefined) {
+  const [extras, setExtras] = useState(loaded)
+  useEffect(() => {
+    if (!wanted || extras) return
+    let alive = true
+    load().then(found => { if (alive) setExtras(found) }, () => { /* the text stays readable without it */ })
+    return () => { alive = false }
+  }, [wanted, extras, load])
+  return wanted ? extras : undefined
+}
+
+async function loadMath() {
+  const [math, katex] = await Promise.all([import('remark-math'), import('rehype-katex'), import('katex/dist/katex.min.css')])
+  return mathExtras ??= {
+    remark: [[math.default, { singleDollarTextMath: false }]],
+    rehype: [[katex.default, { throwOnError: false, strict: 'ignore' }]],
+  }
+}
+
+async function loadCode() {
+  const highlight = await import('rehype-highlight')
+  return codeExtras ??= { remark: [], rehype: [[highlight.default, { plainText: ['svg', 'chart', 'kpi', 'steps', 'mermaid'] }]] }
+}
+
+// Only ~~text~~ is struck out: a single ~ is a range here, as in "5~7 or 8~9 months".
+const gfm: Plugins[number] = [remarkGfm, { singleTilde: false }]
+
+function Markdown({ text }: { text: string }) {
+  return <ReactMarkdown remarkPlugins={[gfm]} skipHtml components={plainComponents}>{text}</ReactMarkdown>
+}
+
+function RichMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
+  const source = useMemo(() => normalizeMath(text), [text])
+  const math = useExtras(source.includes('$$'), loadMath, mathExtras)
+  const code = useExtras(!streaming && /^\s*```[a-z+#]+\s*$/im.test(source), loadCode, codeExtras)
+  return <Streaming value={streaming}>
+    <ReactMarkdown skipHtml components={richComponents}
+      remarkPlugins={[gfm, remarkCjkFriendly, ...(math?.remark ?? [])]}
+      rehypePlugins={[rehypeNumericColumns, ...(math?.rehype ?? []), ...(code?.rehype ?? [])]}>{source}</ReactMarkdown>
+  </Streaming>
 }
 
 const PAGE_SIZE = 20
+
+/** A link to the page that is already open fires no hashchange, so bring the reader into view directly. */
+function revealIfOpen(href: string) {
+  if (location.hash === href) document.querySelector('.reader-page')?.scrollIntoView()
+}
 
 export default function Documents({ id, settings }: { id: string | null; settings?: Settings }) {
   const { t } = useLang()
   const list = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ id: string; name: string; state: string; output_mode?: string }[]>('/jobs'), refetchInterval: 3000 })
   const [subTab, setSubTab] = useState<'browse' | 'chat'>('browse')
+  const [chatOpened, setChatOpened] = useState(false)
+  // The document already scrolled to: switching tabs must not scroll to it again.
+  const revealed = useRef<string | null>(null)
+  useEffect(() => { if (!id) revealed.current = null }, [id])
   const [expanded, setExpanded] = useState(true)
   const [filter, setFilter] = useState<'all' | 'document' | 'visual'>('all')
   const [page, setPage] = useState(0)
@@ -355,6 +452,7 @@ export default function Documents({ id, settings }: { id: string | null; setting
   const visiblePage = Math.min(page, pageCount - 1)
 
   function openSource(docId: string, sectionId?: string) {
+    revealed.current = null
     setSubTab('browse')
     location.hash = '#document=' + docId + (sectionId ? '&section=' + sectionId : '')
   }
@@ -365,16 +463,17 @@ export default function Documents({ id, settings }: { id: string | null; setting
         <button type="button" aria-pressed={subTab === 'browse'} onClick={() => setSubTab('browse')}>
           <BookOpen size={16} /><span>{t('docTabBrowse')}</span>
         </button>
-        <button type="button" aria-pressed={subTab === 'chat'} onClick={() => setSubTab('chat')}>
+        <button type="button" aria-pressed={subTab === 'chat'} onClick={() => { setSubTab('chat'); setChatOpened(true) }}>
           <Sparkles size={16} /><span>{t('docTabAiChat')}</span>
         </button>
       </div>
 
-      {subTab === 'chat' ? <LibraryChat
+      {chatOpened && <div hidden={subTab !== 'chat'}><LibraryChat
         settings={settings}
         documents={searchRes.data?.documents ?? []}
         onOpenSource={openSource}
-      /> : <div className="panel">
+      /></div>}
+      {subTab === 'browse' && <div className="panel">
         <div className="panel-title jobs-title">
           <div className="section-icon"><BookOpen size={20} /></div>
           <h2 id="library-title">{t('completedDocs')}</h2>
@@ -384,7 +483,7 @@ export default function Documents({ id, settings }: { id: string | null; setting
             <button type="button" aria-pressed={filter === 'document'} onClick={() => { setFilter('document'); setPage(0) }}>{t('tagModeDocument')}</button>
             <button type="button" aria-pressed={filter === 'visual'} onClick={() => { setFilter('visual'); setPage(0) }}>{t('tagModeVisual')}</button>
           </div>
-          <button className="button outline ms-auto" aria-expanded={expanded} aria-controls="document-list"
+          <button className="button secondary ms-auto" aria-expanded={expanded} aria-controls="document-list"
             onClick={() => setExpanded(!expanded)}><ChevronDown size={16} />{expanded ? t('collapse') : t('expand')}</button>
         </div>
         <div id="document-list" hidden={!expanded}>
@@ -402,7 +501,8 @@ export default function Documents({ id, settings }: { id: string | null; setting
             {!searchRes.isFetching && (searchRes.data?.hits.length ? <>
               <div className="search-hits-head"><small>{t('searchHitsCount', { count: searchRes.data.hits.length })}</small></div>
               <ul>{searchRes.data.hits.map(hit => <li key={hit.doc_id + ':' + hit.section_id}>
-                <a href={'#document=' + hit.doc_id + '&section=' + hit.section_id}>
+                <a href={'#document=' + hit.doc_id + '&section=' + hit.section_id}
+                  onClick={event => revealIfOpen(event.currentTarget.hash)}>
                   <div className="hit-head">
                     <span className={'mode-pill ' + (hit.doc_kind === 'visual' ? 'mode-visual' : 'mode-document')}>
                       {hit.doc_kind === 'visual' ? t('tagModeVisual') : t('tagModeDocument')}
@@ -421,7 +521,8 @@ export default function Documents({ id, settings }: { id: string | null; setting
               {complete.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE).map(job => {
                 const isVisual = job.output_mode === 'visual'
                 return <li key={job.id}>
-                  <a href={'#document=' + job.id} aria-current={job.id === id ? 'page' : undefined}>
+                  <a href={'#document=' + job.id} aria-current={job.id === id ? 'page' : undefined}
+                    onClick={event => revealIfOpen(event.currentTarget.hash)}>
                     {isVisual ? <LayoutTemplate size={16} /> : <FileText size={16} />}
                     <span className={'mode-pill ' + (isVisual ? 'mode-visual' : 'mode-document')}>{isVisual ? t('tagModeVisual') : t('tagModeDocument')}</span>
                     <span>{job.name}</span>
@@ -430,17 +531,17 @@ export default function Documents({ id, settings }: { id: string | null; setting
               })}
             </ul> : <p className="empty">{list.isPending ? t('searchingDocs') : t('noCompletedDocs')}</p>}
             {pageCount > 1 && <nav className="document-pagination" aria-label={t('docListPages')}>
-              <button type="button" className="button outline" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>{t('prev')}</button>
+              <button type="button" className="button secondary" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>{t('prev')}</button>
               <span>{visiblePage + 1} / {pageCount}</span>
-              <button type="button" className="button outline" disabled={visiblePage + 1 === pageCount} onClick={() => setPage(visiblePage + 1)}>{t('next')}</button>
+              <button type="button" className="button secondary" disabled={visiblePage + 1 === pageCount} onClick={() => setPage(visiblePage + 1)}>{t('next')}</button>
             </nav>}
           </>}
         </div>
       </div>}
     </section>
     {subTab === 'browse' && id && (selectedJob?.output_mode === 'visual'
-      ? <VisualViewer key={id} id={id} name={selectedJob.name} />
-      : <Reader key={id} id={id} />)}
+      ? <VisualViewer key={id} id={id} name={selectedJob.name} revealed={revealed} />
+      : <Reader key={id} id={id} revealed={revealed} />)}
   </>
 }
 
@@ -453,41 +554,91 @@ type ChatMessage = {
   artifacts?: ChatArtifact[]
   route?: string
   statusStage?: string
+  steps?: ChatStep[]
+  reasoned?: number
+  webFailed?: boolean
   startedAt?: number
   error?: string
   streaming?: boolean
+  /** A question the server has stored under this id. */
+  saved?: boolean
 }
 
-function ChatLoadingCard({ stage, startedAt }: { stage?: string; startedAt?: number }) {
+function CopyButton({ text }: { text: () => string }) {
   const { t } = useLang()
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const id = window.setTimeout(() => setCopied(false), 2000)
+    return () => window.clearTimeout(id)
+  }, [copied])
+  return <button type="button" onClick={() => void navigator.clipboard.writeText(text()).then(() => setCopied(true))}>
+    {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+    <span role="status">{copied ? t('chatCopied') : t('chatCopy')}</span>
+  </button>
+}
+
+/** The whole answer as Markdown, with the list its [1] and [W1] marks point to. */
+function answerText(msg: ChatMessage, sourcesLabel: string): string {
+  const sources = [
+    ...(msg.sources ?? []).map(src => `- [${src.index}] ${src.doc_title} · ${src.time_label}`),
+    ...(msg.web_sources ?? []).map(src => `- [W${src.index}] ${src.title} — ${src.url}`),
+  ]
+  return visualsAsText(msg.content).trim() + (sources.length ? `\n\n${sourcesLabel}\n${sources.join('\n')}` : '')
+}
+
+function useElapsed(startedAt?: number) {
   const [elapsed, setElapsed] = useState(0)
   useEffect(() => {
     const base = startedAt ?? Date.now()
     const tick = () => setElapsed(Math.max(0, (Date.now() - base) / 1000))
     tick()
-    const id = window.setInterval(tick, 400)
+    const id = window.setInterval(tick, 300)
     return () => window.clearInterval(id)
   }, [startedAt])
+  return elapsed
+}
 
+/** Three dots that light up in turn. The timer moves them, so they also move where CSS animation is turned off. */
+function WorkingDots({ elapsed }: { elapsed: number }) {
+  const active = Math.floor(elapsed / .3) % 4
+  return <span className="chat-dots" aria-hidden="true">{[0, 1, 2].map(i => <i key={i} className={i === active ? 'on' : ''} />)}</span>
+}
+
+const CHAT_STEPS = { docs: 'chatStepDocs', web: 'chatStepWeb', reasoning: 'chatStepReasoning', writing: 'chatStepWriting' } as const
+type ChatStep = keyof typeof CHAT_STEPS
+const stepOf = (stage?: string): ChatStep =>
+  stage === 'searching_docs' ? 'docs' : stage === 'searching_web' ? 'web' : stage === 'writing' ? 'writing' : 'reasoning'
+
+/** Shows what is really happening: the finished steps, the current one, its time and how much was reasoned. */
+function ChatLoadingCard({ stage, steps = [], startedAt, reasoned = 0 }: { stage?: string; steps?: ChatStep[]; startedAt?: number; reasoned?: number }) {
+  const { t } = useLang()
+  const elapsed = useElapsed(startedAt)
+  const current = stepOf(stage)
   const label = stage === 'searching_docs' ? t('chatStageDocs')
     : stage === 'searching_web' ? t('chatStageWeb')
       : stage === 'reasoning' ? t('chatStageReasoning')
         : stage === 'writing' ? t('chatStageWriting')
           : t('chatStageThinking')
-
-  return <div className="chat-loading-card" role="status" aria-live="polite">
+  return <div className="chat-loading-card">
     <div className="chat-loading-head">
-      <span className="chat-pulse-dot" aria-hidden="true" />
-      <strong>{label}</strong>
+      <WorkingDots elapsed={elapsed} />
+      <strong role="status">{label}</strong>
       <span className="chat-loading-timer">{elapsed.toFixed(1)}s</span>
     </div>
-    <div className="chat-progress-track" aria-hidden="true"><div className="chat-progress-fill" /></div>
-    <div className="chat-skeleton-lines" aria-hidden="true">
-      <span style={{ width: '88%' }} />
-      <span style={{ width: '72%' }} />
-      <span style={{ width: '54%' }} />
-    </div>
+    <ol className="chat-steps">
+      {[...steps.filter(step => step !== current), current].map(step => <li key={step} className={step === current ? 'now' : 'done'}>
+        {step !== current && <Check size={13} aria-hidden="true" />}
+        {t(CHAT_STEPS[step])}
+        {step === 'reasoning' && reasoned > 0 && <small>{t('chatReasoned', { count: reasoned.toLocaleString() })}</small>}
+      </li>)}
+    </ol>
   </div>
+}
+
+function ChatWriting({ startedAt }: { startedAt?: number }) {
+  const { t } = useLang()
+  return <div className="chat-stream-live"><WorkingDots elapsed={useElapsed(startedAt)} /><span>{t('chatStageWriting')}</span></div>
 }
 
 function LibraryChat({ settings, documents, onOpenSource }: {
@@ -513,7 +664,14 @@ function LibraryChat({ settings, documents, onOpenSource }: {
   const [streaming, setStreaming] = useState(false)
   const [loadingThread, setLoadingThread] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const messagesRef = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const lastTop = useRef(0)
+  const [deleting, setDeleting] = useState<ChatThreadSummary | null>(null)
+  const [deleteError, setDeleteError] = useState('')
+  const [undoing, setUndoing] = useState(false)
+  const [undoError, setUndoError] = useState('')
+  const lastQuestion = messages.filter(m => m.role === 'user').at(-1)
 
   const activeProfile = availableModels.some(m => m.id === profile)
     ? profile
@@ -522,16 +680,28 @@ function LibraryChat({ settings, documents, onOpenSource }: {
       : (availableModels[0]?.id ?? ''))
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    const box = messagesRef.current
+    if (box && follow.current) box.scrollTop = box.scrollHeight
   }, [messages])
+
+  // Follow the answer until the reader scrolls up; resume once they return to the bottom.
+  function trackScroll() {
+    const box = messagesRef.current
+    if (!box) return
+    const gap = box.scrollHeight - box.clientHeight - box.scrollTop
+    if (box.scrollTop < lastTop.current) follow.current = gap < 4
+    else if (gap < 40) follow.current = true
+    lastTop.current = box.scrollTop
+  }
 
   async function selectThread(id: string) {
     if (streaming || id === threadId) return
     setLoadingThread(true)
     try {
       const detail = await api<ChatThreadDetail>('/library/chats/' + id)
+      follow.current = true
       setThreadId(detail.id)
-      setMessages(detail.messages.map(m => ({ ...m })))
+      setMessages(detail.messages.map(m => ({ ...m, saved: true })))
       if (availableModels.some(m => m.id === detail.profile)) setProfile(detail.profile)
       if (detail.effort === 'low' || detail.effort === 'medium' || detail.effort === 'high') setEffort(detail.effort)
       setScope(detail.scope || 'all')
@@ -548,11 +718,39 @@ function LibraryChat({ settings, documents, onOpenSource }: {
 
   async function deleteThread(id: string) {
     if (streaming) return
-    await api('/library/chats/' + id + '/delete', {})
+    setDeleteError('')
+    try {
+      await api('/library/chats/' + id + '/delete', {})
+    } catch (err) {
+      setDeleteError(String(err))
+      return
+    }
+    setDeleting(null)
     if (threadId === id) {
       setThreadId(null)
       setMessages([])
     }
+    void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
+  }
+
+  /** Take back the last question with its answer, and put its text back in the input box. */
+  async function undoQuestion() {
+    if (!lastQuestion) return
+    setUndoError('')
+    abortRef.current?.abort()
+    try {
+      if (lastQuestion.saved && threadId) {
+        const left = await api<{ thread_exists: boolean }>('/library/chats/' + threadId + '/undo', { message_id: lastQuestion.id })
+        if (!left.thread_exists) setThreadId(null)
+      }
+    } catch (err) {
+      setUndoError(String(err))
+      setUndoing(true)
+      return
+    }
+    setUndoing(false)
+    setMessages(prev => prev.slice(0, prev.findIndex(m => m.id === lastQuestion.id)))
+    setInput(current => current.trim() ? current : lastQuestion.content)
     void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
   }
 
@@ -565,6 +763,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
     const history = messages
       .filter(m => !m.error && m.content.trim())
       .map(m => ({ role: m.role, content: m.content }))
+    follow.current = true
     setMessages(prev => [...prev, userMsg, { id: assistantId, role: 'assistant', content: '', statusStage: 'thinking', startedAt: Date.now(), streaming: true }])
     setInput('')
     setStreaming(true)
@@ -585,15 +784,24 @@ function LibraryChat({ settings, documents, onOpenSource }: {
         ev => {
           if (ev.type === 'thread') {
             setThreadId(ev.thread.id)
+            setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, id: ev.message_id ?? m.id, saved: true } : m))
             void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
           } else if (ev.type === 'status') {
-            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, statusStage: ev.stage } : m))
+            setMessages(prev => prev.map(m => m.id === assistantId ? {
+              ...m, statusStage: ev.stage, steps: [...new Set([...m.steps ?? [], stepOf(ev.stage)])],
+            } : m))
+          } else if (ev.type === 'reasoning') {
+            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, reasoned: ev.chars } : m))
+          } else if (ev.type === 'notice') {
+            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, webFailed: true } : m))
+          } else if (ev.type === 'replace') {
+            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: ev.text } : m))
           } else if (ev.type === 'route') {
             setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, route: ev.route } : m))
           } else if (ev.type === 'sources') {
             setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, sources: ev.sources } : m))
           } else if (ev.type === 'web_sources') {
-            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, web_sources: ev.web_sources } : m))
+            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, web_sources: ev.web_sources, webFailed: false } : m))
           } else if (ev.type === 'delta') {
             setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: m.content + ev.text } : m))
           } else if (ev.type === 'artifacts') {
@@ -657,7 +865,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
               <small>{new Date(th.updated * 1000).toLocaleDateString()}</small>
             </button>
             <button type="button" className="icon-button chat-thread-del" aria-label={t('chatDeleteThread')}
-              disabled={streaming} onClick={() => void deleteThread(th.id)}>
+              disabled={streaming} onClick={() => { setDeleteError(''); setDeleting(th) }}>
               <Trash2 size={14} />
             </button>
           </div>)}
@@ -696,20 +904,21 @@ function LibraryChat({ settings, documents, onOpenSource }: {
         </label>
       </div>
 
-      <div className="chat-messages">
+      <div className="chat-messages" ref={messagesRef} onScroll={trackScroll}>
         {loadingThread ? <div className="chat-empty"><Loader2 size={24} className="spin" /></div>
           : !messages.length ? <div className="chat-empty">
             <Sparkles size={28} />
             <h3>{t('chatEmptyTitle')}</h3>
             <p>{t('chatEmptySubtitle')}</p>
-          </div> : messages.map(msg => <div key={msg.id} className={'chat-bubble ' + msg.role}>
+          </div> : messages.map(msg => <div key={msg.id} className={'chat-turn ' + msg.role}><div className={'chat-bubble ' + msg.role}>
             {msg.role === 'user' ? <p>{msg.content}</p> : <>
               {msg.route && <div className="chat-bubble-meta">{routeBadge(msg.route)}</div>}
               {msg.content ? <>
-                <div className="markdown"><Markdown text={msg.content} rich isStreaming={!!msg.streaming} /></div>
-                {msg.streaming && <div className="chat-stream-live"><span className="chat-pulse-dot" /><span>{t('chatStageWriting')}</span></div>}
+                <div className="markdown"><RichMarkdown text={msg.content} streaming={!!msg.streaming} /></div>
+                {msg.streaming && <ChatWriting startedAt={msg.startedAt} />}
               </>
-                : msg.streaming && <ChatLoadingCard stage={msg.statusStage} startedAt={msg.startedAt} />}
+                : msg.streaming && <ChatLoadingCard stage={msg.statusStage} steps={msg.steps} startedAt={msg.startedAt} reasoned={msg.reasoned} />}
+              {msg.webFailed && <p className="chat-notice" role="status"><Globe size={14} aria-hidden="true" /> {t('chatWebFailed')}</p>}
               {msg.error && <p className="error" role="alert">{msg.error}</p>}
               {!!msg.artifacts?.length && <div className="chat-sources">
                 <small>{t('chatArtifactsLabel')}</small>
@@ -718,10 +927,10 @@ function LibraryChat({ settings, documents, onOpenSource }: {
                     <FileCode2 size={16} />
                     <strong>{file.name}</strong>
                     <div className="chat-artifact-actions">
-                      {file.previewable && <a className="button outline" href={file.url} target="_blank" rel="noreferrer">
+                      {file.previewable && <a className="button secondary" href={file.url} target="_blank" rel="noreferrer">
                         <ExternalLink size={14} /> {t('chatPreview')}
                       </a>}
-                      <a className="button outline" href={file.url + '?download=1'}>
+                      <a className="button secondary" href={file.url + '?download=1'}>
                         <Download size={14} /> {t('save')}
                       </a>
                     </div>
@@ -750,8 +959,17 @@ function LibraryChat({ settings, documents, onOpenSource }: {
                 </div>
               </div>}
             </>}
+          </div>
+            {!msg.streaming && <div className="chat-actions">
+              {msg.content && <CopyButton text={() => msg.role === 'user' ? msg.content : answerText(msg, t('chatSourcesLabel'))} />}
+              {msg === lastQuestion && (msg.saved || !streaming) && <button type="button" onClick={() => {
+                setUndoError('')
+                // Ask first only when a finished answer would be lost.
+                if (!streaming && messages.at(-1)?.content && messages.at(-1) !== msg) setUndoing(true)
+                else void undoQuestion()
+              }}><Undo2 size={14} aria-hidden="true" /> {t('chatUndo')}</button>}
+            </div>}
           </div>)}
-        <div ref={bottomRef} />
       </div>
 
       <form className="chat-input-bar" onSubmit={e => void send(e)}>
@@ -765,29 +983,59 @@ function LibraryChat({ settings, documents, onOpenSource }: {
             }
           }} />
         {streaming
-          ? <button type="button" className="button outline danger" onClick={stop}><Square size={15} /> {t('chatStop')}</button>
+          ? <button type="button" className="button secondary danger" onClick={stop}><Square size={15} /> {t('chatStop')}</button>
           : <button type="submit" className="button primary" disabled={!input.trim() || !activeProfile}><Send size={15} /> {t('chatSend')}</button>}
       </form>
     </div>
+    {undoing && lastQuestion && <Modal title={t('chatUndo')} onClose={() => setUndoing(false)}>
+      <p><strong className="chat-undo-question">{lastQuestion.content}</strong></p>
+      <p>{t('chatUndoConfirm')}</p>
+      {undoError && <p className="error" role="alert">{undoError}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="button secondary" onClick={() => setUndoing(false)}>{t('close')}</button>
+        <button type="button" className="button danger-fill" onClick={() => void undoQuestion()}>{t('chatUndo')}</button>
+      </div>
+    </Modal>}
+    {deleting && <Modal title={t('chatDeleteThread')} onClose={() => setDeleting(null)}>
+      <p><strong>{deleting.title}</strong></p>
+      <p>{t('chatDeleteConfirm')}</p>
+      {deleteError && <p className="error" role="alert">{deleteError}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="button secondary" onClick={() => setDeleting(null)}>{t('cancel')}</button>
+        <button type="button" className="button danger-fill" onClick={() => void deleteThread(deleting.id)}>{t('chatDeleteThread')}</button>
+      </div>
+    </Modal>}
   </div>
 }
 
-function VisualViewer({ id, name }: { id: string; name: string }) {
+/** Scroll to a newly opened document once it has content. */
+function useReveal(id: string, ready: boolean, revealed: RefObject<string | null>) {
+  const page = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!ready || revealed.current === id) return
+    revealed.current = id
+    page.current?.scrollIntoView()
+  }, [id, ready, revealed])
+  return page
+}
+
+function VisualViewer({ id, name, revealed }: { id: string; name: string; revealed: RefObject<string | null> }) {
   const { t } = useLang()
+  const page = useReveal(id, true, revealed)
   const src = '/api/jobs/' + id + '/visual/visual.html'
-  return <main className="page reader-page">
+  return <main ref={page} className="page reader-page">
     <div className="reader-top">
-      <div><a href="#" className="back-link">{t('jobQueue')}</a><h1>{name}</h1></div>
+      <div><a href="#" className="back-link"><ArrowLeft size={15} className="rtl:rotate-180" /> {t('jobQueue')}</a><h1>{name}</h1></div>
       <div className="reader-actions">
-        <a className="button outline" href={src} target="_blank" rel="noreferrer"><ExternalLink size={17} /> {t('openInNewTab')}</a>
-        <a className="button outline" href={src + '?download=1'}><Download size={17} /> {t('downloadHtml')}</a>
+        <a className="button secondary" href={src} target="_blank" rel="noreferrer"><ExternalLink size={17} /> {t('openInNewTab')}</a>
+        <a className="button secondary" href={src + '?download=1'}><Download size={17} /> {t('downloadHtml')}</a>
       </div>
     </div>
     <iframe className="visual-frame" title={name} src={src} />
   </main>
 }
 
-function Reader({ id }: { id: string }) {
+function Reader({ id, revealed }: { id: string; revealed: RefObject<string | null> }) {
   const { lang, t } = useLang()
   const base = '/jobs/' + id
   const response = useQuery({ queryKey: ['document', id], queryFn: () => api<{ data: Document; graphs: boolean; review: boolean; name: string }>(base + '/document'), retry: false })
@@ -799,16 +1047,22 @@ function Reader({ id }: { id: string }) {
   const sourceButton = useRef<HTMLButtonElement>(null)
   const sourceHeading = useRef<HTMLHeadingElement>(null)
   const article = useRef<HTMLElement>(null)
+  const page = useReveal(id, response.isSuccess, revealed)
+  const [visit, setVisit] = useState(0)
   useEffect(() => {
     function sync() {
-      setSectionId(new URLSearchParams(location.hash.slice(1)).get('section'))
+      const target = new URLSearchParams(location.hash.slice(1))
+      if (target.get('document') !== id) return
+      setSectionId(target.get('section'))
+      setVisit(count => count + 1)
       setSources(undefined)
       setImage(undefined)
       setGraphs(false)
     }
     window.addEventListener('hashchange', sync)
     return () => window.removeEventListener('hashchange', sync)
-  }, [])
+  }, [id])
+  useEffect(() => { if (visit) article.current?.scrollIntoView() }, [visit])
   useEffect(() => { if (sources) sourceHeading.current?.focus() }, [sources])
 
   const query = new URLSearchParams()
@@ -838,15 +1092,15 @@ function Reader({ id }: { id: string }) {
       setImage(undefined)
     }}><Quote size={15} /> {t('sourcesBtn', { count })}</button>
   }
-  return <main className="page reader-page">
+  return <main ref={page} className="page reader-page">
     <div className="reader-top">
-      <div><a href="#" className="back-link">{t('jobQueue')}</a><h1>{response.data.name}</h1></div>
+      <div><a href="#" className="back-link"><ArrowLeft size={15} className="rtl:rotate-180" /> {t('jobQueue')}</a><h1>{response.data.name}</h1></div>
       <div className="reader-actions">
-        <button type="button" className="button outline toc-toggle" aria-expanded={nav} onClick={() => setNav(!nav)}><List size={17} /> {t('contents')}</button>
-        <a className="button outline" href={'/api' + base + '/files/knowledge.md'}><Download size={17} /> Markdown</a>
-        <a className="button outline" href={'/api' + base + '/files/data.json'}><Download size={17} /> JSON</a>
-        <a className="button outline" href={'/api' + base + '/files/evidence.jsonl'}><Download size={17} /> {t('evidenceJsonl')}</a>
-        {response.data.review && <a className="button outline" href={'/api' + base + '/files/review.md'}><FileText size={17} /> {t('reviewNotes')}</a>}
+        <button type="button" className="button secondary toc-toggle" aria-expanded={nav} onClick={() => setNav(!nav)}><List size={17} /> {t('contents')}</button>
+        <a className="button secondary" href={'/api' + base + '/files/knowledge.md'}><Download size={17} /> Markdown</a>
+        <a className="button secondary" href={'/api' + base + '/files/data.json'}><Download size={17} /> JSON</a>
+        <a className="button secondary" href={'/api' + base + '/files/evidence.jsonl'}><Download size={17} /> {t('evidenceJsonl')}</a>
+        {response.data.review && <a className="button secondary" href={'/api' + base + '/files/review.md'}><FileText size={17} /> {t('reviewNotes')}</a>}
       </div>
     </div>
     <div className="reader-grid">
@@ -854,7 +1108,7 @@ function Reader({ id }: { id: string }) {
         <h2><BookOpen size={18} /> {t('contents')} <span>{t('sectionsCount', { count: data.sections.length })}</span></h2>
         {data.sections.map(row => <a key={row.id} className={row.id === section?.id ? 'active' : ''}
           aria-current={row.id === section?.id ? 'location' : undefined}
-          href={'#document=' + id + '&section=' + row.id} onClick={() => { setNav(false); window.scrollTo(0, 0); article.current?.focus({ preventScroll: true }) }}>
+          href={'#document=' + id + '&section=' + row.id} onClick={() => { setNav(false); article.current?.scrollIntoView(); article.current?.focus({ preventScroll: true }) }}>
           <time>{clock(row.start)}</time><strong>{sectionName(row)}</strong>
         </a>)}
       </nav>
@@ -879,7 +1133,7 @@ function Reader({ id }: { id: string }) {
           {section.graphs.length > 0 && response.data.graphs && <section className="article-block">
             <h2>{t('charts')}</h2>
             {section.graphs.map(index => <div key={index} className="figure-title"><strong>{data.graphs[index].title}</strong>{citationButton(data.graphs[index])}</div>)}
-            <button className="button outline" type="button" onClick={() => setGraphs(!graphs)} aria-expanded={graphs}>
+            <button className="button secondary" type="button" onClick={() => setGraphs(!graphs)} aria-expanded={graphs}>
               {graphs ? t('hideCharts') : t('openCharts')}
             </button>
             {graphs && <iframe className="figure-frame" title={t('chartsTitle')} sandbox="allow-scripts" src={'/api' + base + '/files/graphs.html'} />}

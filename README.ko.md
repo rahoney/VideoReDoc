@@ -53,7 +53,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 
 ### 라이브러리 검색 및 AI 대화: 영상이 많아져도 쉽게 찾기
 
-문서를 하나씩 AI에 전달하는 방식은 영상이 늘수록 관리하기 어려워집니다. 내장 AI 대화 메뉴에서는 "어떤 영상에 무엇이 있는지" 검색을 요청하고, 찾은 영상을 두고 바로 대화할 수 있습니다.
+문서를 하나씩 AI에 전달하는 방식은 영상이 늘수록 관리하기 어려워집니다. 내장 AI 대화 메뉴에서는 "어떤 영상에 무엇이 있는지" 검색을 요청하고, 찾은 영상을 두고 바로 대화할 수 있습니다. 낱말뿐 아니라 의미로도 찾기 때문에 영상과 다른 표현으로 물어도 해당 부분을 찾을 수 있습니다. 검색은 내 PC에서 실행됩니다. 질문은 CPU로 처리하고, 새 문서는 영상 처리가 없을 때 GPU로 색인합니다.
 
 ### 내 PC에서 처리, 내가 고르는 AI
 
@@ -88,9 +88,9 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 
 ### 로컬 웹 워크스페이스 & 문서 리더 미리보기
 
-> 작업 공간과 문서 리더 이미지는 실제 VideoReDoc 웹 애플리케이션을 **100% 합성 샘플 데이터**로 실행해 캡처한 화면입니다. (상단 언어 선택기에서 12개 언어로 즉시 전환 가능) 시각화 학습 문서와 AI 대화 이미지는 샘플 일러스트입니다.
+> 네 이미지 모두 실제 VideoReDoc 웹 애플리케이션을 **100% 합성 샘플 데이터**로 실행해 캡처한 화면입니다. (상단 언어 선택기에서 12개 언어로 즉시 전환 가능) AI 대화의 답변 내용은 화면 시연용 예시입니다.
 
-**작업 공간 (Workspace)** — 드래그 앤 드롭 다중 영상 추가, 정리 모델 선택, 8단계 실시간 진행률 및 디스크 여유 공간 확인
+**작업 공간 (Workspace)** — 지식화·자막·시각화 모드 선택, 드래그 앤 드롭 다중 영상 추가, 단계별 실시간 진행률, 디스크 여유 공간과 저장 위치 확인
 
 ![VideoReDoc 한국어 작업 공간 미리보기](assets/gui-workspace.ko.png)
 
@@ -98,13 +98,13 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 
 ![VideoReDoc 한국어 문서 리더 미리보기](assets/gui-reader.ko.png)
 
-**시각화 학습 문서 (`visual.html`)** — 고정 목차(TOC), 핵심 차트 슬라이드, 브리핑 요약 콜아웃, 구조화 비교표를 담은 매거진형 학습·브리핑 문서
+**시각화 학습 문서 (`visual.html`)** — 문서 보기에서 바로 열리는 매거진형 학습·브리핑 문서. 고정 목차(TOC), 핵심 차트 슬라이드, 요약 콜아웃, 구조화 비교표
 
-![VideoReDoc 시각화 문서 미리보기](assets/gui-visual-doc.ko.svg)
+![VideoReDoc 시각화 문서 미리보기](assets/gui-visual-doc.ko.png)
 
-**내장 AI 대화 & 인터랙티브 시각화** — 대화 목록 사이드바, KPI 카드, 인터랙티브 SVG 차트, 컬러 콜아웃, 클릭 가능한 `[1]`/`[W1]` 출처 칩 지원
+**내장 AI 대화 & 인터랙티브 시각화** — 대화 목록 사이드바, 핵심 수치 카드, 비교표, 데이터에 맞춘 차트(막대·폭포·트리맵·버블·히트맵 등), 컬러 콜아웃, 클릭하면 해당 문서 구간이 열리는 `[1]`/`[W1]` 출처 칩
 
-![VideoReDoc 내장 AI 대화 미리보기](assets/gui-chat.ko.svg)
+![VideoReDoc 내장 AI 대화 미리보기](assets/gui-chat.ko.png)
 
 ### 산출 파일
 
@@ -174,7 +174,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
     </tr>
     <tr>
       <td>🌐 <b>네이티브 웹 검색 &amp; 리치 시각화 대화</b></td>
-      <td>Codex(<code>--search</code>)·Claude(<code>WebSearch/WebFetch</code>)·Antigravity(<code>search_web</code>)는 자체 웹 검색을, 커스텀/로컬 모델은 서버 측 Tavily/Brave/DuckDuckGo/Wikipedia를 자동 사용합니다. 대화창에서 SVG 차트·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃을 렌더링하고 HTML/SVG/코드 산출물을 추출 폴더에 자동 저장합니다.</td>
+      <td>Codex(<code>--search</code>)·Claude(<code>WebSearch/WebFetch</code>)·Antigravity(<code>search_web</code>)는 자체 웹 검색을, 커스텀/로컬 모델은 서버 측 키 없는 검색(Exa → Parallel → Tavily → Wikipedia)을 자동 사용합니다. 대화창에서 차트·수식·코드 색상·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃을 렌더링하고 HTML/SVG/코드 산출물을 추출 폴더에 자동 저장합니다.</td>
     </tr>
     <tr>
       <td>🖥️ <b>12개 언어 웹 GUI &amp; 완료 알림음</b></td>
@@ -221,11 +221,12 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | 계층 | 언어 · 프레임워크 · 모델 | 역할 및 설계 특징 |
 |---|---|---|
 | **백엔드 & 파이프라인** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | 미디어 분석·WebP 프레임 추출·작업 큐·상태 영속화·해시 검증 재개 |
-| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12 | 3모드 작업 공간(**지식화 / 자막 / 시각화**), 문서·시각화 뷰어, FTS5 검색, SVG 차트·KPI·단계 카드·Mermaid 지원 AI 대화, 커스텀 API/로컬 LLM `.env` 설정 모달, 12개 언어 UI(아랍어 RTL), Web Audio 완료 알림음 |
+| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12, ECharts, KaTeX, highlight.js | 3모드 작업 공간(**지식화 / 자막 / 시각화**), 문서·시각화 뷰어, 낱말·의미 검색, SVG 차트·KPI·단계 카드·Mermaid 지원 AI 대화, 커스텀 API/로컬 LLM `.env` 설정 모달, 12개 언어 UI(아랍어 RTL), Web Audio 완료 알림음 |
 | **로컬 음성 전사 (STT)** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | 로컬 STT 기본(11개 언어 지원 · 32초 청크 + VAD + 발화 누락 재인식), 선택 외부 `.srt` 첨부 및 영상 내장 자막 허용 모드 지원 |
 | **영상 변화 탐지 & 게이팅** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120초 블록 회색조 변화 탐지 + 30초 보강, 코너 PIP 움직임 마스킹, 다중 앵글 카메라 컷·광고판 병합 |
 | **로컬 GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | 영상 언어에 따라 한국어 전용 모델과 50개 언어 통합 모델을 자동 전환하며, 격리 `spawn` CUDA 워커(2 GiB VRAM 제한)로 실행 후 VRAM 100% 해제 (CPU 자동 폴백) |
 | **로컬 2단계 VLM** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | 1단계 `MiniCPM-V`가 `camera` vs `material` 분류 → 2단계 `LFM3-VL`이 선별 자료 화면만 JSON(`관찰·조건·결과·대사 관계`)으로 해석 |
+| **문서 검색** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | 완성된 문서를 단락으로 나눠 낱말과 의미를 함께 비교해 순위를 매김. 새 문서는 백그라운드에서 한 번만 색인(유휴 시 GPU, 작업 중에는 CPU)하고 다음 실행에도 유지 |
 | **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
 | **자동 검증 & 내보내기** | `verify.py`, Node.js 20+ (`micromark` GFM 링크 변환기) | 본문·표·그래프 수치와 원본 발화·OCR 교차 대조, SHA-256 무결성 매니페스트 및 자동 내보내기 |
 
@@ -236,7 +237,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | 📘 **지식화 문서** | 로컬 STT + 밀집 변화 탐지 + GPU OCR + 2단계 로컬 VLM(`MiniCPM-V` → `LFM3-VL`) + 3-Pass(`Ledger → Draft → Audit`) + `verify.py` 자동 검증 |
 | 🎨 **시각화 문서** | 전용 경량 6단계 파이프라인: STT + ≤40장 키프레임 + 픽셀 유사도 중복 제거 + GPU OCR + 엄격한 `MiniCPM-V` 자료 선별(인물·광고·오프닝/엔딩 제거, **무거운 `LFM3-VL` 생략**으로 약 20~30배 빠른 화면 분석) |
 | 🎬 **자막 생성 (`.srt`)** | 원문/동일 언어는 외부 AI 호출 없이 로컬 STT만 실행, 번역 시 청크 단위 JSON 번역 + 자동 재시도/이분 분할 |
-| 💬 **자연어 검색 & AI 대화** | 지식화·시각화 문서 최신본 SQLite FTS5 + 한국어/CJK 검색, 대화 목록 사이드바(이어하기·삭제), CLI 네이티브 웹 검색 + 범용 DuckDuckGo/Tavily 폴백, 인터랙티브 SVG 차트·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃·`artifact:*` 파일 자동 저장 |
+| 💬 **자연어 검색 & AI 대화** | 지식화·시각화 문서 최신본 낱말(SQLite FTS5, 한국어/CJK) + 의미(로컬 임베딩 모델) 검색, 대화 목록 사이드바(이어하기·삭제), CLI 네이티브 웹 검색 + 커스텀·로컬 모델용 키 없는 웹 검색, 인터랙티브 차트·수식·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃·`artifact:*` 파일 자동 저장 |
 
 <details>
 <summary><b>세부 데이터 흐름 보기 (Mermaid 다이어그램)</b></summary>
@@ -275,7 +276,7 @@ flowchart TD
 | **Node.js** | **20.19+ 또는 22.12+** | 웹 워크스페이스 빌드 및 제목 기반 Markdown 내보내기 |
 | **미디어 도구** | **FFmpeg 9 / ffprobe** | WebP 인코더 포함, `PATH` 등록 필요 |
 | **GPU (권장)** | **NVIDIA GPU (VRAM 4 GiB+)** + **CUDA 12+ 드라이버** | 최소 CUDA 12 이상 (CUDA 13/14 호환 드라이버 지원 · `setup_assets.py`는 CUDA 12/13 `llama-server` 바이너리 제공, GPU 미보유 시 CPU 폴백 가능) |
-| **디스크 공간** | 약 **8~10 GB 이상** 여유 | 로컬 모델·런타임 자산 `data/o-assets/` 약 6.2 GB 포함 |
+| **디스크 공간** | 약 **8~10 GB 이상** 여유 | 로컬 모델·런타임 자산 `data/o-assets/` 약 6.4 GB 포함 |
 | **원격 정리 CLI** | 터미널에서 사용 가능한 **Codex CLI (`codex`)**, **Claude Code (`claude`)**, 또는 **Antigravity CLI (`agy`)** 중 1개 | 별도 API 키 설정 없이 로그인된 터미널 CLI를 활용합니다. 로컬 추출까지만 실행하는 `--prepare-only`는 원격 CLI 없이 완전 오프라인으로 동작합니다. |
 
 > **💡 WSL 설치 경로 권장**: WSL 환경에서는 Windows 드라이브(`/mnt/c/...`)보다 **Linux 네이티브 경로**(예: `~/projects/VideoReDoc`)에 클론·설치하세요. 프레임 추출·모델 로딩 I/O 속도가 훨씬 빠르고 심볼릭 링크·실행 권한·파일 잠금 문제를 피할 수 있습니다. 최종 결과물만 Windows 폴더로 자동 내보내기됩니다.
@@ -288,7 +289,7 @@ git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc && ./scripts/install.sh
 ```
 
-[install.sh](scripts/install.sh)가 필수 환경(Python 3.14, FFmpeg, Node.js, GPU, AI CLI)을 점검한 뒤 `.venv` 생성, `vrd` / `videoredoc` 명령 등록, [setup_assets.py](scripts/setup_assets.py)를 통한 로컬 모델·런타임 자산(`data/o-assets/`, 약 6.2 GB) 다운로드·SHA-256 검증·GPU OCR 자동 설정, 웹 UI 빌드까지 한 번에 완료합니다. 변경 없이 환경만 점검하려면 `./scripts/install.sh --check`를 실행하세요.
+[install.sh](scripts/install.sh)가 필수 환경(Python 3.14, FFmpeg, Node.js, GPU, AI CLI)을 점검한 뒤 `.venv` 생성, `vrd` / `videoredoc` 명령 등록, [setup_assets.py](scripts/setup_assets.py)를 통한 로컬 모델·런타임 자산(`data/o-assets/`, 약 6.4 GB) 다운로드·SHA-256 검증·GPU OCR 자동 설정, 웹 UI 빌드까지 한 번에 완료합니다. 변경 없이 환경만 점검하려면 `./scripts/install.sh --check`를 실행하세요.
 
 <details>
 <summary><b>수동 단계별 설치 방법 보기</b></summary>
@@ -301,8 +302,8 @@ python -m pip install -r requirements.txt
 python -m pip install --no-deps -e .
 python -m pip check
 
-# 2. 로컬 모델·RapidOCR·llama-server·Whisper 자산 다운로드 및 SHA-256 검증 (약 6.2 GB)
-python3 scripts/setup_assets.py          # 상태 점검만 실행: --check
+# 2. 로컬 모델(화면 해석·문서 검색)·RapidOCR·llama-server·Whisper 자산 다운로드 및 SHA-256 검증 (약 6.4 GB)
+python3 scripts/setup_assets.py          # 상태 점검만 실행: --check, 업데이트 후 다시 실행하면 새로 추가된 모델만 받음
 
 # 3. 웹 워크스페이스 & 문서 리더 빌드
 npm ci --prefix web && npm run build --prefix web
@@ -327,7 +328,7 @@ npm ci --prefix web && npm run build --prefix web
 
 ### 2. 커스텀 API 및 로컬 LLM 추가 (선택)
 
-상단 **모델 설정** 버튼(또는 [.env.example](.env.example) 참고해 `.env` 편집)에서 OpenAI 호환 API(DeepSeek, Qwen, OpenRouter, Groq, K-EXAONE 등), Anthropic, Gemini, **로컬 LLM(Ollama / LM Studio, API 키 불필요)**을 최대 3개까지 등록할 수 있습니다. `.env`에 `TAVILY_API_KEY` 또는 `BRAVE_SEARCH_API_KEY`를 추가하면 커스텀·로컬 모델의 웹 검색 품질이 더욱 높아집니다(미설정 시 DuckDuckGo + Wikipedia 자동 동작).
+상단 **모델 설정** 버튼(또는 [.env.example](.env.example) 참고해 `.env` 편집)에서 OpenAI 호환 API(DeepSeek, Qwen, OpenRouter, Groq, K-EXAONE 등), Anthropic, Gemini, **로컬 LLM(Ollama / LM Studio, API 키 불필요)**을 최대 3개까지 등록할 수 있습니다. 커스텀·로컬 모델의 웹 검색은 키 없이 동작합니다. 검색어는 무료 공개 서비스(Exa, Parallel, Tavily, Wikipedia)로 전송되며 서비스마다 사용 한도가 있습니다. `.env`에 `TAVILY_API_KEY` 또는 `BRAVE_SEARCH_API_KEY`를 넣으면 그 서비스를 먼저 사용합니다.
 
 ### 3. CLI 빠른 실행
 
@@ -386,4 +387,4 @@ vrd search library/seminar "타임아웃"
 
 VideoReDoc은 **GNU Affero General Public License v3.0 (AGPL-3.0)** 을 따릅니다. 전문은 [LICENSE](LICENSE)를 참고하세요.
 
-설치 시 [setup_assets.py](scripts/setup_assets.py)로 내려받는 외부 모델·런타임(`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`)은 본 저장소에 포함되지 않으며, 각 배포처의 원래 라이선스를 따릅니다.
+설치 시 [setup_assets.py](scripts/setup_assets.py)로 내려받는 외부 모델·런타임(`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`)은 본 저장소에 포함되지 않으며, 각 배포처의 원래 라이선스를 따릅니다.

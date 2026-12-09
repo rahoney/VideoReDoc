@@ -241,7 +241,7 @@ function CliSetupModal({ required, providers, customConfigs, testing, testError,
         {customMsg && <p className={customMsg.kind === 'err' ? 'error' : 'custom-ok-msg'} role="status">{customMsg.text}</p>}
 
         <div className="custom-ai-actions">
-          {currentSlotConfig && <button type="button" className="button outline danger"
+          {currentSlotConfig && <button type="button" className="button secondary danger"
             disabled={busyAny} onClick={() => void handleDeleteCustom()}>
             <Trash2 size={14} /> {t('remove')}
           </button>}
@@ -400,11 +400,12 @@ function App() {
             <span>{t('modelsBtn')}</span>
             {settings.data?.cli_checked && <span className={'cli-count-dot' + (connectedCount > 0 ? ' is-ok' : ' is-err')}>{connectedCount}</span>}
           </button>
-          <label className="model-picker">
-            <span>{t('synthesisModel')}</span>
-            <select value={availableModels.some(m => m.id === settings.data?.synthesis_profile) ? (settings.data?.synthesis_profile ?? '') : ''}
+          <div className="model-picker">
+            <select aria-label={t('synthesisModel')} title={t('synthesisModel')} value={availableModels.some(m => m.id === settings.data?.synthesis_profile) ? (settings.data?.synthesis_profile ?? '') : ''}
               disabled={!settings.data || savingModel || !availableModels.length}
               onChange={event => void changeModel(event.target.value)}>
+              {/* A group without options is a heading: it names the list and cannot be chosen. */}
+              <optgroup label={t('synthesisModel')} />
               {!settings.data && <option value="">{t('loading')}</option>}
               {settings.data && !availableModels.length && <option value="">{t('noConnectedModels')}</option>}
               {(() => {
@@ -422,7 +423,7 @@ function App() {
                 )
               })()}
             </select>
-          </label>
+          </div>
           <button type="button" className={'button sound-toggle-btn' + (soundOn ? ' is-on' : '')}
             title={soundOn ? t('soundNotifyOn') : t('soundNotifyOff')}
             aria-label={soundOn ? t('soundNotifyOn') : t('soundNotifyOff')}

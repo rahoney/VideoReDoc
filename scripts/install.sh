@@ -5,7 +5,7 @@ set -euo pipefail
 # Usage:
 #   ./scripts/install.sh                # Full install (.venv, vrd CLI, local AI assets, web UI)
 #   ./scripts/install.sh --check        # Check prerequisites only (no changes)
-#   ./scripts/install.sh --skip-assets  # Skip downloading ~6.2 GB local AI assets
+#   ./scripts/install.sh --skip-assets  # Skip downloading ~6.4 GB local AI assets
 #   ./scripts/install.sh --python PATH  # Use a specific Python 3.14+ executable
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -125,9 +125,9 @@ fi
 .venv/bin/python -m pip install --no-deps -e .
 .venv/bin/python -m pip check
 
-# Step 2: Local AI models, RapidOCR, llama-server, Whisper (~6.2 GB)
+# Step 2: Local AI models (screen reading, library search), RapidOCR, llama-server, Whisper (~6.4 GB)
 if [[ "$SKIP_ASSETS" -eq 0 ]]; then
-    info "Downloading and verifying local AI assets (~6.2 GB)"
+    info "Downloading and verifying local AI assets (~6.4 GB)"
     .venv/bin/python scripts/setup_assets.py
 else
     info "Skipping local AI asset download (--skip-assets)"
