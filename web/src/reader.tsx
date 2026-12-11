@@ -1,13 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronDown, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderOpen, Globe, Image as ImageIcon, Info, LayoutTemplate, Lightbulb, List, Loader2, MessageSquare, Plus, Quote, Search, Send, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, BookOpen, ChartPie, Check, ChevronDown, ClipboardList, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderOpen, Globe, GraduationCap, Headphones, Image as ImageIcon, ImageDown, Info, Layers, LayoutTemplate, Lightbulb, List, ListChecks, Loader2, Maximize2, MessageCircleQuestion, MessageSquare, Mic, Network, NotebookPen, Plus, Presentation, Quote, Radio, ScrollText, Paperclip, Search, Send, Share2, Sparkles, Square, Trash2, Undo2, Users, WandSparkles, X, type LucideIcon } from 'lucide-react'
 import { Children, cloneElement, createContext, isValidElement, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
-import { api, clock, streamLibraryChat, type ChatArtifact, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type LibrarySearchResponse, type Settings } from './api'
+import { api, clock, streamLibraryChat, uploadAttachment, type AttachResult, type ChatArtifact, type ChatAttachment, type ChatBundle, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type LibrarySearchResponse, type Settings } from './api'
+import { AttachButton, AttachList, type PendingAttachment } from './attach'
+import { ScopePicker, parseScope, scopeDocIds, scopeLabel, scopeText, type Scope, type ScopeDoc } from './scope'
+import { ShareDialog } from './share'
 import { ChatChart, KpiCards, StepsFlow, visualsAsText } from './charts'
 import { CiteContext, CiteMark, SourcePeek, rehypeCitations } from './cite'
-import { translateCheckStatus, translateMeaningLabel, useLang } from './i18n'
+import { FlashcardDeck, QuizBlock, SlideDeck, studyAsText } from './study'
+import { InfographicBlock } from './infographic'
+import { AudioOverview } from './audio'
+import { fileName, savePng, saveSvgText } from './export'
+import { type MessageKey, translateCheckStatus, translateMeaningLabel, useLang } from './i18n'
 import { Modal } from './ui'
 
 type Cites = { cue_ids?: number[]; scene_ids?: string[] }
@@ -197,10 +204,30 @@ function MermaidBlock({ code, streaming = false }: { code: string; streaming?: b
   if (streaming) {
     return <div className="visual-pending"><Loader2 size={15} className="spin" /> {t('chatVisualPending')}</div>
   }
-  if (svg && !failed) {
-    return <div className="mermaid-box" dangerouslySetInnerHTML={{ __html: svg }} />
-  }
+  if (svg && !failed) return <MermaidFigure svg={svg} code={code} />
   return <pre className="mermaid-fallback"><code>{code}</code></pre>
+}
+
+/** A drawn diagram with buttons to save it or see it full screen. */
+function MermaidFigure({ svg, code }: { svg: string; code: string }) {
+  const { t } = useLang()
+  const box = useRef<HTMLDivElement>(null)
+  const [busy, setBusy] = useState(false)
+  // A mind map is named after its centre; other diagrams after their kind.
+  const root = /root\s*\(\((.+?)\)\)/.exec(code)?.[1] ?? /^\s*(\w[\w-]*)/.exec(code)?.[1] ?? ''
+  const name = fileName(root, 'diagram')
+  return <figure className="mermaid-figure">
+    <div className="mermaid-tools export-skip">
+      <button type="button" className="study-tool" disabled={busy} onClick={() => {
+        if (!box.current) return
+        setBusy(true)
+        void savePng(box.current, name).finally(() => setBusy(false))
+      }}><ImageDown size={14} aria-hidden="true" /> {t('savePng')}</button>
+      <button type="button" className="study-tool" onClick={() => saveSvgText(svg, name)}><Download size={14} aria-hidden="true" /> {t('saveSvg')}</button>
+      <button type="button" className="study-tool" onClick={() => void box.current?.requestFullscreen?.()}><Maximize2 size={14} aria-hidden="true" /> {t('slidesFullscreen')}</button>
+    </div>
+    <div ref={box} className="mermaid-box" dangerouslySetInnerHTML={{ __html: svg }} />
+  </figure>
 }
 
 function renderHighlightedText(node: ReactNode): ReactNode {
@@ -314,6 +341,11 @@ function RichCode({ className, children }: { className?: string; children?: Reac
   if (kind === 'chart') return <ChatChart code={raw} streaming={streaming} />
   if (kind === 'mermaid') return <MermaidBlock code={raw} streaming={streaming} />
   if (kind === 'svg') return <SvgBlock code={raw} streaming={streaming} />
+  if (kind === 'flashcards') return <FlashcardDeck code={raw} streaming={streaming} />
+  if (kind === 'quiz') return <QuizBlock code={raw} streaming={streaming} />
+  if (kind === 'slides') return <SlideDeck code={raw} streaming={streaming} />
+  if (kind === 'infographic') return <InfographicBlock code={raw} streaming={streaming} />
+  if (kind === 'podcast') return <AudioOverview code={raw} streaming={streaming} />
   if (kind.startsWith('artifact:')) {
     return <div className="artifact-code-note"><FileCode2 size={14} /> <code>{kind.slice('artifact:'.length)}</code></div>
   }
@@ -349,7 +381,7 @@ const richComponents: Components = {
   td: ({ children, className, style }) => <td className={className} style={style}>{renderHighlightedText(children)}</td>,
   pre: ({ children }) => {
     const cls = isValidElement<{ className?: string }>(children) ? children.props.className || '' : ''
-    return /language-(mermaid|chart|kpi|steps|svg|artifact:)/.test(cls) ? <>{children}</> : <pre>{children}</pre>
+    return /language-(mermaid|chart|kpi|steps|svg|flashcards|quiz|slides|infographic|podcast|artifact:)/.test(cls) ? <>{children}</> : <pre>{children}</pre>
   },
   code: RichCode,
   cite: CiteMark,
@@ -392,7 +424,7 @@ async function loadMath() {
 
 async function loadCode() {
   const highlight = await import('rehype-highlight')
-  return codeExtras ??= { remark: [], rehype: [[highlight.default, { plainText: ['svg', 'chart', 'kpi', 'steps', 'mermaid'] }]] }
+  return codeExtras ??= { remark: [], rehype: [[highlight.default, { plainText: ['svg', 'chart', 'kpi', 'steps', 'mermaid', 'flashcards', 'quiz', 'slides', 'infographic', 'podcast'] }]] }
 }
 
 // Only ~~text~~ is struck out: a single ~ is a range here, as in "5~7 or 8~9 months".
@@ -593,12 +625,14 @@ function CopyButton({ text }: { text: () => string }) {
 }
 
 /** The whole answer as Markdown, with the list its [1] and [W1] marks point to. */
-function answerText(msg: ChatMessage, sourcesLabel: string): string {
+function answerText(msg: ChatMessage, sourcesLabel: string, name?: (key: MessageKey) => string, files: ChatAttachment[] = []): string {
+  const cited = new Set([...msg.content.matchAll(/\bF(\d{1,3})(?=[\],，\s])/g)].map(m => Number(m[1])))
   const sources = [
     ...(msg.sources ?? []).map(src => `- [${src.index}] ${src.doc_title} · ${src.time_label}`),
     ...(msg.web_sources ?? []).map(src => `- [W${src.index}] ${src.title} — ${src.url}`),
+    ...files.filter(file => cited.has(file.num)).map(file => `- [F${file.num}] ${file.name}${file.url ? ' — ' + file.url : ''}`),
   ]
-  return visualsAsText(msg.content).trim() + (sources.length ? `\n\n${sourcesLabel}\n${sources.join('\n')}` : '')
+  return studyAsText(visualsAsText(msg.content), name).trim() + (sources.length ? `\n\n${sourcesLabel}\n${sources.join('\n')}` : '')
 }
 
 function useElapsed(startedAt?: number) {
@@ -655,9 +689,60 @@ function ChatWriting({ startedAt }: { startedAt?: number }) {
   return <div className="chat-stream-live"><WorkingDots elapsed={useElapsed(startedAt)} /><span>{t('chatStageWriting')}</span></div>
 }
 
+type MakeTask = 'summary' | 'detailed' | 'briefing' | 'qa' | 'audio' | 'audio_briefing' | 'audio_interview' | 'audio_debate' | 'slides' | 'mindmap' | 'infographic' | 'flashcards' | 'quiz' | 'study'
+/** The make-menu, in the groups it is shown in. Each item runs over the documents chosen as the chat's target. */
+const MAKE_GROUPS: [MessageKey, [MakeTask, MessageKey, LucideIcon][]][] = [
+  ['chatMakeWrite', [['summary', 'taskSummary', FileText], ['detailed', 'taskDetailed', NotebookPen], ['briefing', 'taskBriefing', ClipboardList], ['qa', 'taskQa', MessageCircleQuestion]]],
+  ['chatMakeListen', [['audio', 'taskAudio', Headphones], ['audio_briefing', 'taskAudioBriefing', Radio], ['audio_interview', 'taskAudioInterview', Mic], ['audio_debate', 'taskAudioDebate', Users]]],
+  ['chatMakeVisual', [['slides', 'taskSlides', Presentation], ['mindmap', 'taskMindmap', Network], ['infographic', 'taskInfographic', ChartPie]]],
+  ['chatMakeLearn', [['flashcards', 'taskFlashcards', Layers], ['quiz', 'taskQuiz', ListChecks], ['study', 'taskStudy', GraduationCap]]],
+]
+const INSTRUCTIONS_MAX = 2000
+/** The largest file the server reads (attachments.MAX_FILE_BYTES). */
+const ATTACH_MAX_MB = 30
+
+/** Instructions the user writes once for every chat. The server keeps them and adds them to each request. */
+function InstructionsDialog({ initial, onClose }: { initial: string; onClose: () => void }) {
+  const { t } = useLang()
+  const queryClient = useQueryClient()
+  const [text, setText] = useState(initial)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  async function save() {
+    setSaving(true)
+    setError('')
+    try {
+      queryClient.setQueryData(['settings'], await api<Settings>('/settings', { chat_instructions: text }))
+      onClose()
+    } catch (err) {
+      setError(String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return <Modal title={t('chatInstructions')} onClose={onClose}>
+    <p className="guide-help">{t('chatInstructionsHelp')}</p>
+    <textarea className="guide-input" rows={11} maxLength={INSTRUCTIONS_MAX} value={text} autoFocus
+      placeholder={t('chatInstructionsPlaceholder')} onChange={e => setText(e.target.value)} />
+    <div className="guide-meta">
+      <span className={text.length >= INSTRUCTIONS_MAX ? 'full' : ''}>
+        {t('chatInstructionsCount', { count: text.length.toLocaleString(), max: INSTRUCTIONS_MAX.toLocaleString() })}
+      </span>
+      {text && <button type="button" className="guide-clear" onClick={() => setText('')}>{t('chatInstructionsClear')}</button>}
+    </div>
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="dialog-actions">
+      <button type="button" className="button secondary" onClick={onClose}>{t('cancel')}</button>
+      <button type="button" className="button primary" disabled={saving || text.trim() === initial.trim()} onClick={() => void save()}>
+        {saving && <Loader2 size={14} className="spin" />} {t('save')}
+      </button>
+    </div>
+  </Modal>
+}
+
 function LibraryChat({ settings, documents, onOpenSource }: {
   settings?: Settings
-  documents: { doc_id: string; doc_kind?: 'document' | 'visual'; title: string }[]
+  documents: ScopeDoc[]
   onOpenSource: (docId: string, sectionId?: string) => void
 }) {
   const { lang, t } = useLang()
@@ -672,7 +757,15 @@ function LibraryChat({ settings, documents, onOpenSource }: {
   const [threadId, setThreadId] = useState<string | null>(null)
   const [profile, setProfile] = useState('')
   const [effort, setEffort] = useState<'low' | 'medium' | 'high'>('medium')
-  const [scope, setScope] = useState<string>('all')
+  const [scope, setScope] = useState<Scope>({ kind: 'all' })
+  const bundlesQuery = useQuery({ queryKey: ['chat-bundles'], queryFn: () => api<ChatBundle[]>('/library/bundles'), staleTime: 30_000 })
+  const bundles = bundlesQuery.data ?? []
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([])
+  const [pending, setPending] = useState<PendingAttachment[]>([])
+  const [dragging, setDragging] = useState(false)
+  const [sharing, setSharing] = useState<ChatMessage | null>(null)
+  // The conversation attachments go to; a ref, so files dropped together all reach the one the first opened.
+  const attachThread = useRef<string | null>(null)
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [streaming, setStreaming] = useState(false)
@@ -685,6 +778,9 @@ function LibraryChat({ settings, documents, onOpenSource }: {
   const [deleteError, setDeleteError] = useState('')
   const [undoing, setUndoing] = useState(false)
   const [undoError, setUndoError] = useState('')
+  const [makeOpen, setMakeOpen] = useState(false)
+  const [editingGuide, setEditingGuide] = useState(false)
+  const instructions = settings?.chat_instructions ?? ''
   const lastQuestion = messages.filter(m => m.role === 'user').at(-1)
 
   const activeProfile = availableModels.some(m => m.id === profile)
@@ -718,7 +814,9 @@ function LibraryChat({ settings, documents, onOpenSource }: {
       setMessages(detail.messages.map(m => ({ ...m, saved: true })))
       if (availableModels.some(m => m.id === detail.profile)) setProfile(detail.profile)
       if (detail.effort === 'low' || detail.effort === 'medium' || detail.effort === 'high') setEffort(detail.effort)
-      setScope(detail.scope || 'all')
+      setScope(parseScope(detail.scope, documents))
+      setAttachments(detail.attachments ?? [])
+      setPending([])
     } finally {
       setLoadingThread(false)
     }
@@ -728,6 +826,55 @@ function LibraryChat({ settings, documents, onOpenSource }: {
     if (streaming) return
     setThreadId(null)
     setMessages([])
+    setAttachments([])
+    setPending([])
+  }
+
+  useEffect(() => { attachThread.current = threadId }, [threadId])
+
+  /** Keep an attachment; one made without a conversation opened it, named after the file until the first question. */
+  function attached({ thread, ...added }: AttachResult) {
+    if (thread) {
+      attachThread.current = thread.id
+      setThreadId(thread.id)
+      void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
+    }
+    setAttachments(prev => [...prev, added])
+  }
+
+  // The OCR model for pictures: Korean with English, or the many-language one.
+  const attachOptions = () => ({ profile: activeProfile, effort, scope: scopeText(scope), ocr: lang === 'ko' ? 'ko' : 'multi' })
+
+  async function attachFiles(files: File[]) {
+    const ids = files.map(() => crypto.randomUUID())
+    setPending(prev => [...prev, ...files.map((file, i) => ({ id: ids[i], name: file.name }))])
+    for (const [i, file] of files.entries()) {
+      if (file.size > ATTACH_MAX_MB * 1024 * 1024) {
+        // Refused before sending: a server that stops reading mid-upload looks like a broken connection.
+        setPending(prev => prev.map(p => p.id === ids[i] ? { ...p, error: t('attachTooBig', { max: ATTACH_MAX_MB }) } : p))
+        continue
+      }
+      try {
+        attached(await uploadAttachment(attachThread.current ?? 'new', file, attachOptions()))
+        setPending(prev => prev.filter(p => p.id !== ids[i]))
+      } catch (err) {
+        setPending(prev => prev.map(p => p.id === ids[i] ? { ...p, error: String((err as Error).message ?? err) } : p))
+      }
+    }
+  }
+
+  async function attachLink(url: string) {
+    attached(await api<AttachResult>('/library/chats/' + (attachThread.current ?? 'new') + '/link', { url, ...attachOptions() }))
+  }
+
+  async function removeAttachment(num: number) {
+    if (!threadId) return
+    try {
+      await api('/library/chats/' + threadId + '/attachments/' + num + '/delete', {})
+      setAttachments(prev => prev.filter(a => a.num !== num))
+    } catch (err) {
+      setPending(prev => [...prev, { id: crypto.randomUUID(), name: attachments.find(a => a.num === num)?.name ?? '', error: String((err as Error).message ?? err) }])
+    }
   }
 
   async function deleteThread(id: string) {
@@ -743,6 +890,8 @@ function LibraryChat({ settings, documents, onOpenSource }: {
     if (threadId === id) {
       setThreadId(null)
       setMessages([])
+      setAttachments([])
+      setPending([])
     }
     void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
   }
@@ -755,7 +904,10 @@ function LibraryChat({ settings, documents, onOpenSource }: {
     try {
       if (lastQuestion.saved && threadId) {
         const left = await api<{ thread_exists: boolean }>('/library/chats/' + threadId + '/undo', { message_id: lastQuestion.id })
-        if (!left.thread_exists) setThreadId(null)
+        if (!left.thread_exists) {
+          setThreadId(null)
+          setAttachments([])
+        }
       }
     } catch (err) {
       setUndoError(String(err))
@@ -768,10 +920,12 @@ function LibraryChat({ settings, documents, onOpenSource }: {
     void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
   }
 
-  async function send(event?: FormEvent) {
+  /** Send the typed question, or a make-menu item under its own name. */
+  async function send(event?: FormEvent, task?: MakeTask) {
     event?.preventDefault()
-    const query = input.trim()
-    if (!query || streaming || !activeProfile) return
+    const made = task && MAKE_GROUPS.flatMap(([, items]) => items).find(([id]) => id === task)
+    const query = made ? t(made[1]) : input.trim()
+    if (!query || streaming || !activeProfile || scopeEmpty) return
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: 'user', content: query }
     const assistantId = crypto.randomUUID()
     const history = messages
@@ -779,7 +933,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
       .map(m => ({ role: m.role, content: m.content }))
     follow.current = true
     setMessages(prev => [...prev, userMsg, { id: assistantId, role: 'assistant', content: '', statusStage: 'thinking', startedAt: Date.now(), streaming: true }])
-    setInput('')
+    if (!made) setInput('')
     setStreaming(true)
     const controller = new AbortController()
     abortRef.current = controller
@@ -792,8 +946,10 @@ function LibraryChat({ settings, documents, onOpenSource }: {
           profile: activeProfile,
           effort,
           web_mode: 'auto',
-          doc_ids: scope === 'all' ? undefined : [scope],
+          doc_ids: docIds,
+          scope: scopeText(scope),
           output_language: lang,
+          task,
         },
         ev => {
           if (ev.type === 'thread') {
@@ -844,13 +1000,19 @@ function LibraryChat({ settings, documents, onOpenSource }: {
     abortRef.current?.abort()
   }
 
-  function routeBadge(route: string | undefined) {
-    if (!route) return null
+  function routeBadge(full: string | undefined) {
+    if (!full) return null
+    // Attachments are a pill of their own next to the way the answer was found.
+    const files = full.split('+').includes('files')
+    const route = full.split('+').filter(part => part !== 'files').join('+')
     const label = route === 'docs+web' ? t('chatRouteDocsWeb')
       : route === 'docs' ? t('chatRouteDocs')
         : route === 'web' ? t('chatRouteWeb')
           : t('chatRouteFast')
-    return <span className={'chat-route-pill route-' + route.replace('+', '-')}>{label}</span>
+    return <>
+      {(route || !files) && <span className={'chat-route-pill route-' + (route || 'fast').replace('+', '-')}>{label}</span>}
+      {files && <span className="chat-route-pill route-files"><Paperclip size={12} aria-hidden="true" /> {t('chatRouteFiles')}</span>}
+    </>
   }
 
   const groups = new Map<string, typeof availableModels>()
@@ -862,14 +1024,27 @@ function LibraryChat({ settings, documents, onOpenSource }: {
   }
 
   const threads = threadsQuery.data ?? []
+  const docIds = scopeDocIds(scope, documents, bundles)
+  // A chosen set whose videos are all gone must not quietly become the whole library.
+  const scopeEmpty = !!docIds && !docIds.length && (scope.kind !== 'bundle' || bundlesQuery.isSuccess)
+  const currentScope = scopeLabel(scope, documents, bundles, t)
 
   return <div className="chat-layout">
     <aside className="panel chat-sidebar" aria-label={t('chatHistory')}>
       <div className="chat-sidebar-head">
         <strong>{t('chatHistory')}</strong>
-        <button type="button" className="button primary chat-new-btn" disabled={streaming} onClick={startNewChat}>
-          <Plus size={15} /> {t('chatClear')}
-        </button>
+        <div className="chat-sidebar-actions">
+          <button type="button" className="icon-button primary chat-new-btn" disabled={streaming}
+            aria-label={t('chatClear')} title={t('chatClear')} onClick={startNewChat}>
+            <Plus size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className={'icon-button chat-guide-btn' + (instructions ? ' set' : '')}
+            aria-label={instructions ? t('chatInstructionsSet') : t('chatInstructions')}
+            title={instructions ? t('chatInstructionsSet') : t('chatInstructions')}
+            onClick={() => setEditingGuide(true)}>
+            <ScrollText size={16} aria-hidden="true" />
+          </button>
+        </div>
       </div>
       <div className="chat-thread-list">
         {!threads.length ? <p className="chat-thread-empty">{t('chatNoHistory')}</p>
@@ -886,17 +1061,21 @@ function LibraryChat({ settings, documents, onOpenSource }: {
       </div>
     </aside>
 
-    <div className="panel chat-shell">
+    <div className={'panel chat-shell' + (dragging ? ' dropping' : '')}
+      onDragOver={e => { if (!streaming && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
+      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) }}
+      onDrop={e => {
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        setDragging(false)
+        if (!streaming) void attachFiles([...e.dataTransfer.files])
+      }}>
       <div className="chat-controls">
-        <label>
+        <div className="chat-scope-field">
           <span>{t('chatScopeLabel')}</span>
-          <select value={scope} disabled={streaming} onChange={e => setScope(e.target.value)}>
-            <option value="all">{t('chatScopeAll', { count: documents.length })}</option>
-            {documents.map(doc => <option key={doc.doc_id} value={doc.doc_id}>
-              [{doc.doc_kind === 'visual' ? t('tagModeVisual') : t('tagModeDocument')}] {doc.title}
-            </option>)}
-          </select>
-        </label>
+          <ScopePicker scope={scope} onChange={setScope} docs={documents} bundles={bundles} disabled={streaming} />
+          {scopeEmpty && <small className="scope-warning" role="alert">{t('scopeNothingLeftHelp')}</small>}
+        </div>
         <label>
           <span>{t('chatModelLabel')}</span>
           <select value={activeProfile} disabled={streaming || !availableModels.length} onChange={e => setProfile(e.target.value)}>
@@ -925,7 +1104,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
             <h3>{t('chatEmptyTitle')}</h3>
             <p>{t('chatEmptySubtitle')}</p>
           </div> : messages.map(msg => <div key={msg.id} className={'chat-turn ' + msg.role}><div className={'chat-bubble ' + msg.role}>
-            {msg.role === 'user' ? <p>{msg.content}</p> : <CiteContext value={{ sources: msg.sources ?? [], web: msg.web_sources ?? [], open: onOpenSource }}>
+            {msg.role === 'user' ? <p>{msg.content}</p> : <CiteContext value={{ sources: msg.sources ?? [], web: msg.web_sources ?? [], files: attachments, open: onOpenSource }}>
               {msg.route && <div className="chat-bubble-meta">{routeBadge(msg.route)}</div>}
               {msg.content ? <>
                 <div className="markdown"><RichMarkdown text={msg.content} streaming={!!msg.streaming} /></div>
@@ -972,7 +1151,10 @@ function LibraryChat({ settings, documents, onOpenSource }: {
             </CiteContext>}
           </div>
             {!msg.streaming && <div className="chat-actions">
-              {msg.content && <CopyButton text={() => msg.role === 'user' ? msg.content : answerText(msg, t('chatSourcesLabel'))} />}
+              {msg.content && <CopyButton text={() => msg.role === 'user' ? msg.content : answerText(msg, t('chatSourcesLabel'), t, attachments)} />}
+              {msg.role === 'assistant' && msg.content && !msg.error && <button type="button" onClick={() => setSharing(msg)}>
+                <Share2 size={14} aria-hidden="true" /> {t('shareButton')}
+              </button>}
               {msg === lastQuestion && (msg.saved || !streaming) && <button type="button" onClick={() => {
                 setUndoError('')
                 // Ask first only when a finished answer would be lost.
@@ -983,7 +1165,28 @@ function LibraryChat({ settings, documents, onOpenSource }: {
           </div>)}
       </div>
 
+      {makeOpen && <div id="chat-make-strip" className="chat-make-strip" role="toolbar" aria-label={t('chatMake')}
+        onKeyDown={e => { if (e.key === 'Escape') setMakeOpen(false) }}>
+        {MAKE_GROUPS.map(([group, items]) => <div key={group} className="chat-make-group">
+          <span>{t(group)}</span>
+          {items.map(([task, label, Icon]) => <button key={task} type="button"
+            disabled={streaming || !activeProfile || scopeEmpty || (task.startsWith('audio') && settings?.audio_available === false)}
+            title={task.startsWith('audio') && settings?.audio_available === false ? t('audioUnavailable') : undefined}
+            onClick={() => { setMakeOpen(false); void send(undefined, task) }}>
+            <Icon size={15} aria-hidden="true" /> {t(label)}
+          </button>)}
+        </div>)}
+        <small className="chat-make-scope">{t('chatMakeScope', { target: currentScope })}
+          {attachments.length > 0 && <> · {t('chatMakeWithFiles', { count: attachments.length })}</>}</small>
+      </div>}
+      <AttachList items={attachments} pending={pending} disabled={streaming} onRemove={num => void removeAttachment(num)}
+        onDismiss={id => setPending(prev => prev.filter(p => p.id !== id))} />
       <form className="chat-input-bar" onSubmit={e => void send(e)}>
+        <button type="button" className={'chat-make-btn' + (makeOpen ? ' on' : '')} aria-expanded={makeOpen}
+          aria-controls="chat-make-strip" disabled={!availableModels.length} onClick={() => setMakeOpen(!makeOpen)}>
+          <WandSparkles size={17} aria-hidden="true" /><span>{t('chatMake')}</span>
+        </button>
+        <AttachButton disabled={streaming} onFiles={files => void attachFiles(files)} onLink={attachLink} />
         <textarea rows={2} value={input} disabled={streaming || !availableModels.length}
           placeholder={t('chatInputPlaceholder')}
           onChange={e => setInput(e.target.value)}
@@ -995,7 +1198,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
           }} />
         {streaming
           ? <button type="button" className="button secondary danger" onClick={stop}><Square size={15} /> {t('chatStop')}</button>
-          : <button type="submit" className="button primary" disabled={!input.trim() || !activeProfile}><Send size={15} /> {t('chatSend')}</button>}
+          : <button type="submit" className="button primary" disabled={!input.trim() || !activeProfile || scopeEmpty}><Send size={15} /> {t('chatSend')}</button>}
       </form>
     </div>
     {undoing && lastQuestion && <Modal title={t('chatUndo')} onClose={() => setUndoing(false)}>
@@ -1007,6 +1210,9 @@ function LibraryChat({ settings, documents, onOpenSource }: {
         <button type="button" className="button danger-fill" onClick={() => void undoQuestion()}>{t('chatUndo')}</button>
       </div>
     </Modal>}
+    {sharing && <ShareDialog title={messages[messages.indexOf(sharing) - 1]?.content ?? ''}
+      markdown={answerText(sharing, t('chatSourcesLabel'), t, attachments)} raw={sharing.content} onClose={() => setSharing(null)} />}
+    {editingGuide && <InstructionsDialog initial={instructions} onClose={() => setEditingGuide(false)} />}
     {deleting && <Modal title={t('chatDeleteThread')} onClose={() => setDeleting(null)}>
       <p><strong>{deleting.title}</strong></p>
       <p>{t('chatDeleteConfirm')}</p>

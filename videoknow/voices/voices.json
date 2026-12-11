@@ -1,0 +1,25 @@
+{
+ "about": "Reference voices for audio overviews. Each was designed once with Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign (bf16, max_new_tokens 400, torch.manual_seed(seed)) speaking ref_text, chosen by ear, and is cloned at run time by Qwen/Qwen3-TTS-12Hz-0.6B-Base. Languages without their own set use the Korean voices.",
+ "languages": {
+  "Korean": {
+   "ref_text": "안녕하세요. 오늘은 영상의 핵심 내용을 차례대로 정리해 드리겠습니다. 먼저 전체 흐름을 짚어 보고, 중요한 수치와 그 의미를 함께 살펴보겠습니다.",
+   "voices": {
+    "anchor_m": {
+     "file": "ko/anchor_m.flac",
+     "seed": 1,
+     "instruct": "A Korean male news anchor in his late thirties. Warm low-medium pitch, calm and authoritative, a steady measured pace, clear articulation and a composed professional broadcast delivery."
+    },
+    "panel_m": {
+     "file": "ko/panel_m.flac",
+     "seed": 1,
+     "instruct": "A Korean man in his forties speaking as an expert commentator. Deep, relaxed and thoughtful voice, conversational yet articulate, calm and even-tempered."
+    },
+    "panel_f": {
+     "file": "ko/panel_f.flac",
+     "seed": 1,
+     "instruct": "A native speaker of standard Seoul Korean: a woman in her late thirties speaking as a sharp, engaged panelist in a lively talk-show discussion. Standard Seoul accent with no regional dialect and no foreign accent. Confident, energetic and alert, with a brisk natural pace and a clear, bright, firm voice; intonation stays even and mostly flat, with no extra force on verbs. Every syllable is clearly and fully articulated through to the very end of each sentence: the final syllable keeps a steady, natural volume and ends cleanly, never mumbled, swallowed or trailing off, and never stressed or raised. Conversational and articulate, assertive yet composed, mature and never sleepy or drowsy."
+    }
+   }
+  }
+ }
+}

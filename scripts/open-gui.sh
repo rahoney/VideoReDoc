@@ -87,6 +87,10 @@ if [[ ! -f web/dist/index.html ]] || [[ -n $(find web/src web/index.html web/pac
     npm run build --prefix web
 fi
 
+# Keep logs/gui-server.log bounded across restarts so long-term usage never bloats disk space.
+if [[ -f logs/gui-server.log ]] && (( $(wc -c < logs/gui-server.log) > 1048576 )); then
+    tail -n 500 logs/gui-server.log > logs/gui-server.log.tmp && mv logs/gui-server.log.tmp logs/gui-server.log
+fi
 printf 'VideoReDoc 서버를 시작합니다. 이 창을 열어 두세요. 로그는 logs/gui-server.log에 기록됩니다.\n'
 setsid "${gui_cmd[@]}" >>logs/gui-server.log 2>&1 9>&- &
 server=$!

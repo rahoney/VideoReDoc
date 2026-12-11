@@ -1,6 +1,7 @@
 """Serve the compiled workspace and the local jobs API on loopback."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from functools import lru_cache
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from threading import Lock, Thread
@@ -164,13 +166,16 @@ from ..custom_ai import (
     custom_provider_by_backend, custom_providers, delete_custom_provider,
     list_custom_provider_configs, save_custom_provider,
 )
+from .. import attachments as attach
+from ..audio import AudioMaker, podcast_keys_in_text
 from ..delivery import MarkdownExportUnavailable, _document_files, check_markdown_export_runtime, manifest_role_files
 from ..document_notes import reader_note
 from ..embedding import Embedder
-from ..library_search import ChatStore, LibraryIndex, ask_chat_model, sanitize_artifact_name, stream_library_chat
+from ..library_search import CHAT_TASKS, ChatStore, LibraryIndex, ask_chat_model, sanitize_artifact_name, stream_library_chat
 from ..media import executable
 from ..plan_o.local import ocr_cuda_available, ocr_files, runtime_files
 from ..plan_o.synthesis import CLI_HEALTH_PROBES, ping_cli
+from ..share import TARGETS as SHARE_TARGETS, ShareError, ShareSettings, check as share_check, send as share_send
 from .jobs import (
     Jobs, checked_file, progress_bars, read, stage_records, submission_options,
     subtitle_may_translate,
@@ -270,6 +275,13 @@ def check_subtitle_resources():
     return errors
 
 
+def code_stamp(root=ROOT) -> float:
+    """The newest change to the app's Python code or built screen. A server older than this runs old code while the
+    browser may already load the new screen, whose requests the old server does not know."""
+    paths = [*(root / "videoknow").rglob("*.py"), root / "web/dist/index.html"]
+    return max((p.stat().st_mtime for p in paths if p.is_file()), default=0.0)
+
+
 def check_local_resources(assets=ROOT / "data/o-assets"):
     errors = []
     for tool in ("ffmpeg", "ffprobe"):
@@ -310,6 +322,12 @@ class Workspace:
         self.gpu_embedder = Embedder(gpu=True) if self.embedder.installed and ocr_cuda_available() else None
         self.search_index = LibraryIndex(queue.root / "search.sqlite", self.embedder)
         self.chat_store = ChatStore(queue.root / "chats.sqlite")
+        self.share = ShareSettings(queue.root / "share.json")
+        self.started_code = code_stamp()
+        self._code_checked = (0.0, False)
+        self.audio = AudioMaker(queue.root / "audio", busy=self.processing_videos)
+        # Drop orphaned audio files and leftover temp folders from deleted chats or prior crashes.
+        self.audio.prune(self.chat_store.referenced_audio_keys(), clean_temp=True)
 
     def _dest_to_job_id(self):
         return {
@@ -371,6 +389,17 @@ class Workspace:
             self._cli_checked = True
         self._sync_active_profile()
         return {"result": result, "settings": self.settings()}
+
+    def attach_to(self, thread_id, options, **attachment):
+        """Attach to a conversation; to 'new', open one first, only now that the file has been read."""
+        thread = None
+        if thread_id == "new":
+            thread = self.chat_store.create_thread(
+                title=attachment["name"], profile=str(options.get("profile") or ""),
+                effort=str(options.get("effort") or "medium"), scope=str(options.get("scope") or "all")[:4000],
+            )
+            thread_id = thread["id"]
+        return {**self.chat_store.add_attachment(thread_id, **attachment), "thread": thread}
 
     def save_custom_ai(self, body, *, probe=ping_cli):
         if not isinstance(body, dict):
@@ -554,6 +583,14 @@ class Workspace:
             results[key] = {"ok": not item_errors, "errors": item_errors, "warnings": warnings}
         return {"common_errors": common_errors, "warnings": warnings, "items": results}
 
+    def outdated(self) -> bool:
+        """Whether the code changed after this server started; looked at no more than every 20 seconds."""
+        checked_at, value = self._code_checked
+        if time.monotonic() - checked_at > 20:
+            value = code_stamp() > self.started_code + 1
+            self._code_checked = (time.monotonic(), value)
+        return value
+
     def settings(self):
         destination = export_directory(self.queue.config)
         disk = next((p for p in (destination, *destination.parents) if p.is_dir()), None)
@@ -605,6 +642,9 @@ class Workspace:
             "cli_providers": providers,
             "custom_providers": list_custom_provider_configs(),
             "synthesis_profile": self.queue.synthesis_profile(),
+            "chat_instructions": self.queue.chat_instructions(),
+            "audio_available": self.audio.available(),
+            "server_outdated": self.outdated(),
             "synthesis_models": [
                 {
                     "id": key,
@@ -758,6 +798,19 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    _QUIET_GET_PATHS = frozenset({"/api/health", "/api/jobs", "/api/settings", "/api/library/chats"})
+
+    def log_request(self, code="-", size="-"):
+        # Skip routine 200/304 polling requests so logs/gui-server.log stays small over long sessions.
+        path = urlsplit(getattr(self, "path", "")).path
+        if (
+            getattr(self, "command", "") == "GET"
+            and str(code) in {"200", "304"}
+            and (path in self._QUIET_GET_PATHS or path.startswith("/api/library/audio/"))
+        ):
+            return
+        super().log_request(code, size)
+
     def do_GET(self):
         self.dispatch("GET")
 
@@ -809,6 +862,8 @@ class Handler(BaseHTTPRequestHandler):
                     queue.change_export_directory(body["directory"])
                 elif body.keys() == {"synthesis_profile"}:
                     queue.set_synthesis_profile(body["synthesis_profile"])
+                elif body.keys() == {"chat_instructions"}:
+                    queue.set_chat_instructions(body["chat_instructions"])
                 else:
                     raise ValueError("저장 위치 또는 최종 정리 모델을 지정하세요")
             self.send_json(ws.settings())
@@ -841,11 +896,91 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "GET" and len(parts) == 3 and parts[:2] == ["library", "chats"]:
             self.send_json(ws.chat_store.get_thread(parts[2]))
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "delete":
+            removed_audio = ws.chat_store.thread_audio_keys(parts[2])
             ws.chat_store.delete_thread(parts[2])
+            ws.audio.prune(ws.chat_store.referenced_audio_keys(), cancel=removed_audio)
             self.send_json({"ok": True})
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "attach":
+            if self.headers.get("Content-Type") != "application/octet-stream" or self.headers.get("Transfer-Encoding"):
+                raise ValueError("파일의 크기와 바이너리 입력이 필요합니다")
+            name = Path(query.get("name", [""])[0]).name
+            length = int(self.headers.get("Content-Length") or "0")
+            if not name or not 0 < length <= attach.MAX_FILE_BYTES:
+                raise ValueError(f"파일이 비었거나 너무 큽니다 (최대 {attach.MAX_FILE_BYTES // 1024 // 1024} MB)")
+            text = attach.file_text(name, self.rfile.read(length), language=query.get("ocr", ["ko"])[0])
+            self.send_json(ws.attach_to(parts[2], {k: v[0] for k, v in query.items()}, kind="file", name=name, text=text))
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "link":
+            body = self.read_json()
+            url = str(body.get("url") or "").strip()
+            title, text = attach.link_text(url)
+            self.send_json(ws.attach_to(parts[2], body, kind="link", name=title, text=text, url=url))
+        elif (method == "POST" and len(parts) == 6 and parts[:2] == ["library", "chats"] and parts[3] == "attachments"
+              and parts[5] == "delete" and parts[4].isdigit()):
+            ws.chat_store.remove_attachment(parts[2], int(parts[4]))
+            self.send_json({"ok": True})
+        elif method == "GET" and parts == ["library", "bundles"]:
+            self.send_json(ws.chat_store.list_bundles())
+        elif method == "POST" and parts == ["library", "bundles"]:
+            body = self.read_json()
+            members = body.get("members") if isinstance(body.get("members"), list) else []
+            self.send_json(ws.chat_store.save_bundle(str(body.get("id") or "") or None, name=str(body.get("name") or ""), members=members))
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "bundles"] and parts[3] == "delete":
+            ws.chat_store.delete_bundle(parts[2])
+            self.send_json({"ok": True})
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "bundles"] and parts[3] == "prune":
+            gone = self.read_json().get("gone")
+            self.send_json(ws.chat_store.drop_members(parts[2], gone if isinstance(gone, list) else []))
+        elif method == "GET" and parts == ["share"]:
+            self.send_json(ws.share.summary())
+        elif method == "POST" and parts == ["share", "save"]:
+            body = self.read_json()
+            self.send_json(ws.share.save(str(body.get("target") or ""), body))
+        elif method == "POST" and parts == ["share", "remove"]:
+            self.send_json(ws.share.remove(str(self.read_json().get("target") or "")))
+        elif method == "POST" and parts == ["share", "test"]:
+            body = self.read_json()
+            target = str(body.get("target") or "")
+            conf = ws.share.get(target) if target in SHARE_TARGETS else {}
+            if not conf:
+                raise ValueError("보낼 곳의 연결 정보를 먼저 저장하세요")
+            try:
+                self.send_json(share_check(target, conf, message=str(body.get("message") or "VideoReDoc")[:500]))
+            except ShareError as exc:
+                raise RuntimeError(str(exc)) from None
+        elif method == "POST" and parts == ["share", "send"]:
+            body = self.read_json(limit=2_000_000)
+            target = str(body.get("target") or "")
+            conf = ws.share.get(target) if target in SHARE_TARGETS else {}
+            if not conf:
+                raise ValueError("보낼 곳의 연결 정보를 먼저 저장하세요")
+            markdown = str(body.get("markdown") or "").strip()
+            if not markdown:
+                raise ValueError("보낼 내용이 없습니다")
+            # The answer's own audio goes with it where the service takes files.
+            audio = None
+            for key in podcast_keys_in_text(str(body.get("raw") or "")):
+                if ws.audio.status(key)["state"] == "done":
+                    audio = ws.audio.path(key)
+                    break
+            try:
+                self.send_json(share_send(target, conf, title=str(body.get("title") or ""), markdown=markdown, audio=audio))
+            except ShareError as exc:
+                raise RuntimeError(str(exc)) from None
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "undo":
+            before_audio = ws.chat_store.thread_audio_keys(parts[2])
             kept = ws.chat_store.undo_question(parts[2], str(self.read_json().get("message_id") or ""))
+            keep_audio = ws.chat_store.referenced_audio_keys()
+            ws.audio.prune(keep_audio, cancel=before_audio - keep_audio)
             self.send_json({"thread_exists": kept})
+        elif method == "POST" and parts == ["library", "audio"]:
+            self.send_json(ws.audio.request(self.read_json().get("script")))
+        elif method == "GET" and len(parts) == 3 and parts[:2] == ["library", "audio"] and parts[2].endswith(".mp3"):
+            target = ws.audio.path(parts[2][:-4])
+            if ws.audio.status(parts[2][:-4])["state"] != "done":
+                raise FileNotFoundError("오디오가 아직 없습니다")
+            self.send_file(target)
+        elif method == "GET" and len(parts) == 3 and parts[:2] == ["library", "audio"]:
+            self.send_json(ws.audio.status(parts[2]))
         elif method == "GET" and len(parts) == 3 and parts[:2] == ["library", "artifacts"]:
             safe = sanitize_artifact_name(parts[2])
             if not safe:
@@ -871,6 +1006,9 @@ class Handler(BaseHTTPRequestHandler):
             history = body.get("history") if isinstance(body.get("history"), list) else []
             doc_ids = body.get("doc_ids") if isinstance(body.get("doc_ids"), list) else None
             output_language = str(body.get("output_language") or "en")
+            task = str(body.get("task") or "")
+            if task and task not in CHAT_TASKS:
+                raise ValueError("알 수 없는 만들기 항목입니다")
             export_dir = export_directory(queue.config, create_default=True)
             events = stream_library_chat(
                 ws.search_index,
@@ -886,6 +1024,9 @@ class Handler(BaseHTTPRequestHandler):
                 doc_ids=doc_ids,
                 web_mode=web_mode,
                 output_language=output_language,
+                task=task,
+                instructions=queue.chat_instructions(),
+                scope=str(body.get("scope") or "") or None,
             )
             # A chat about chosen documents must not send the others to the AI.
             self.send_sse(events if doc_ids else ws.describe_videos_after(events, profile))
@@ -1045,9 +1186,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise FileNotFoundError
 
-    def read_json(self):
+    def read_json(self, limit=65_536):
         length = int(self.headers.get("Content-Length", "0"))
-        if not 0 < length <= 65_536 or self.headers.get_content_type() != "application/json":
+        if not 0 < length <= limit or self.headers.get_content_type() != "application/json":
             raise ValueError("JSON 요청을 확인하세요")
         body = json.loads(self.rfile.read(length))
         if not isinstance(body, dict):
@@ -1089,7 +1230,9 @@ class Handler(BaseHTTPRequestHandler):
             if visual else
             "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
             if graph else
-            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'"
+            # media-src: the chat's audio overview plays a fetched MP3 through a blob: URL.
+            "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+            "frame-ancestors 'self'; object-src 'none'"
         )
         self.send_header("Content-Security-Policy", csp)
         if download:
@@ -1111,7 +1254,110 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copyfileobj(stream, self.wfile)
 
 
+_LOG_MAX_BYTES = 1_048_576  # 1 MiB cap for redirected server log files
+_LOG_KEEP_BYTES = 524_288   # keep newest 512 KiB when trimming
+
+
+def _trim_log_file(path: Path, fd: int, max_bytes: int, keep_bytes: int) -> None:
+    """Trim a regular log file in place to at most `keep_bytes`, aligned to a newline.
+
+    Opens the same inode without O_APPEND so shell `>>` writers keep appending cleanly at EOF.
+    """
+    st_fd = os.fstat(fd)
+    if not stat.S_ISREG(st_fd.st_mode) or st_fd.st_size <= max_bytes:
+        return
+    try:
+        st_path = os.stat(path)
+    except OSError:
+        return
+    if (st_path.st_dev, st_path.st_ino) != (st_fd.st_dev, st_fd.st_ino):
+        return
+    keep = max(1, min(keep_bytes, max_bytes))
+    rw = os.open(path, os.O_RDWR)
+    try:
+        size = os.fstat(rw).st_size
+        if size <= max_bytes:
+            return
+        os.lseek(rw, max(0, size - keep), os.SEEK_SET)
+        chunks = []
+        while chunk := os.read(rw, 65536):
+            chunks.append(chunk)
+        tail = b"".join(chunks)
+        cut = tail.find(b"\n")
+        if 0 <= cut < len(tail) - 1:
+            tail = tail[cut + 1 :]
+        os.lseek(rw, 0, os.SEEK_SET)
+        view = memoryview(tail)
+        written = 0
+        while written < len(view):
+            written += os.write(rw, view[written:])
+        os.ftruncate(rw, len(tail))
+    finally:
+        os.close(rw)
+
+
+class _BoundedLogStream:
+    """Wraps a redirected regular-file stderr stream so it never grows past `max_bytes`."""
+
+    def __init__(self, stream, *, max_bytes: int = _LOG_MAX_BYTES, keep_bytes: int = _LOG_KEEP_BYTES):
+        self._stream = stream
+        self._max_bytes = max_bytes
+        self._keep_bytes = keep_bytes
+        self._lock = Lock()
+        self._since_check = 0
+        self._check_every = max(1, min(32_768, max_bytes // 4))
+        self._fd, self._path = self._resolve_file(stream)
+        if self._path is not None and self._fd is not None:
+            with suppress(OSError):
+                _trim_log_file(self._path, self._fd, self._max_bytes, self._keep_bytes)
+
+    @staticmethod
+    def _resolve_file(stream) -> tuple[int | None, Path | None]:
+        try:
+            fd = stream.fileno()
+            st = os.fstat(fd)
+        except (AttributeError, OSError, io.UnsupportedOperation, ValueError):
+            return None, None
+        if not stat.S_ISREG(st.st_mode):
+            return None, None
+        candidates = []
+        name = getattr(stream, "name", None)
+        if isinstance(name, str) and not name.startswith("<"):
+            candidates.append(Path(name))
+        proc_link = Path(f"/proc/self/fd/{fd}")
+        if proc_link.exists():
+            with suppress(OSError):
+                candidates.append(proc_link.resolve())
+        for candidate in candidates:
+            with suppress(OSError):
+                st_path = os.stat(candidate)
+                if (st_path.st_dev, st_path.st_ino) == (st.st_dev, st.st_ino):
+                    return fd, candidate
+        return None, None
+
+    def write(self, data):
+        with self._lock:
+            written = self._stream.write(data)
+            if self._path is not None and self._fd is not None:
+                self._since_check += len(data)
+                if self._since_check >= self._check_every:
+                    self._since_check = 0
+                    self._stream.flush()
+                    with suppress(OSError):
+                        _trim_log_file(self._path, self._fd, self._max_bytes, self._keep_bytes)
+            return written
+
+    def flush(self):
+        with self._lock:
+            return self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 def serve(port, state, config):
+    if not isinstance(sys.stderr, _BoundedLogStream):
+        sys.stderr = _BoundedLogStream(sys.stderr)
     assets = ROOT / "web/dist"
     if not (assets / "index.html").is_file():
         raise ValueError("먼저 npm ci --prefix web 및 npm run build --prefix web을 실행하세요")

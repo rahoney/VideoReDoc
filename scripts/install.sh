@@ -4,8 +4,9 @@ set -euo pipefail
 # VideoReDoc one-command installer for Linux / WSL2 (x86_64)
 # Usage:
 #   ./scripts/install.sh                # Full install (.venv, vrd CLI, local AI assets, web UI)
+#   ./scripts/install.sh --with-audio   # Also install local TTS (.venv-tts + Qwen3-TTS) for Audio Overview
 #   ./scripts/install.sh --check        # Check prerequisites only (no changes)
-#   ./scripts/install.sh --skip-assets  # Skip downloading ~6.4 GB local AI assets
+#   ./scripts/install.sh --skip-assets  # Skip downloading ~6.4 GB local AI assets (and TTS weights)
 #   ./scripts/install.sh --python PATH  # Use a specific Python 3.14+ executable
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -13,6 +14,7 @@ ROOT="$(pwd -P)"
 
 CHECK_ONLY=0
 SKIP_ASSETS=0
+WITH_AUDIO=0
 PYTHON_BIN=""
 
 while [[ $# -gt 0 ]]; do
@@ -25,6 +27,10 @@ while [[ $# -gt 0 ]]; do
             SKIP_ASSETS=1
             shift
             ;;
+        --with-audio)
+            WITH_AUDIO=1
+            shift
+            ;;
         --python)
             if [[ $# -lt 2 ]]; then
                 echo "Error: --python requires a path argument" >&2
@@ -34,7 +40,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         -h|--help)
-            sed -n '3,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '3,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -77,6 +83,9 @@ ffmpeg_encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null || true)"
 if [[ "$ffmpeg_encoders" != *libwebp* ]]; then
     warn "ffmpeg does not report the libwebp encoder; WebP frame extraction may fail."
 fi
+if [[ "$WITH_AUDIO" -eq 1 && "$ffmpeg_encoders" != *libmp3lame* ]]; then
+    warn "ffmpeg does not report the libmp3lame encoder; MP3 audio overview encoding may fail."
+fi
 ffmpeg_line="$(ffmpeg -version 2>/dev/null || true)"
 printf '  [OK] FFmpeg:  %s\n' "${ffmpeg_line%%$'\n'*}"
 
@@ -110,6 +119,19 @@ else
     printf '  [--] AI CLIs: None found (install/sign in to codex, claude, or agy for remote synthesis; --prepare-only works offline)\n'
 fi
 
+# 6. Check optional Audio Overview TTS runtime prerequisites (--with-audio)
+if [[ "$WITH_AUDIO" -eq 1 ]]; then
+    if [[ -x .venv-tts/bin/python ]]; then
+        printf '  [OK] Audio:   Existing .venv-tts (%s)\n' "$(.venv-tts/bin/python --version 2>&1)"
+    elif command -v python3.12 >/dev/null 2>&1; then
+        printf '  [OK] Audio:   %s (%s)\n' "$(python3.12 --version 2>&1)" "$(command -v python3.12)"
+    elif command -v uv >/dev/null 2>&1; then
+        printf '  [OK] Audio:   uv will provision Python 3.12 for .venv-tts (%s)\n' "$(uv --version 2>&1)"
+    else
+        fail "--with-audio requires Python 3.12 (python3.12 on PATH) or uv to create .venv-tts."
+    fi
+fi
+
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
     info "Prerequisite check complete."
     exit 0
@@ -137,6 +159,30 @@ fi
 info "Building local web workspace & document reader"
 npm ci --prefix web
 npm run build --prefix web
+
+# Step 4 (optional): Local TTS environment (.venv-tts) & Qwen3-TTS model for Audio Overview
+if [[ "$WITH_AUDIO" -eq 1 ]]; then
+    info "Setting up local TTS environment (.venv-tts) for Audio Overview"
+    if [[ ! -x .venv-tts/bin/python ]]; then
+        if command -v python3.12 >/dev/null 2>&1 && python3.12 -m venv .venv-tts 2>/dev/null; then
+            :
+        elif command -v uv >/dev/null 2>&1; then
+            rm -rf .venv-tts
+            uv venv --python 3.12 --seed .venv-tts
+        else
+            fail "Could not create .venv-tts. Install python3.12-venv or uv, then re-run with --with-audio."
+        fi
+    fi
+    .venv-tts/bin/python -m pip install --upgrade pip
+    .venv-tts/bin/python -m pip install torch torchaudio qwen-tts soundfile
+    .venv-tts/bin/python -c 'import torch, qwen_tts, soundfile'
+    if [[ "$SKIP_ASSETS" -eq 0 ]]; then
+        info "Downloading Qwen3-TTS model weights (Qwen/Qwen3-TTS-12Hz-0.6B-Base, voice cloning)"
+        .venv-tts/bin/python -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-TTS-12Hz-0.6B-Base")'
+    else
+        info "Skipping Qwen3-TTS model download (--skip-assets)"
+    fi
+fi
 
 info "VideoReDoc installation complete!"
 cat <<'EOF'

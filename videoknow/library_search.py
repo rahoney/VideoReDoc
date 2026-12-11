@@ -23,6 +23,8 @@ import time
 from typing import Callable, Iterator
 import uuid
 
+from . import attachments as attach
+from .audio import podcast_keys_in_text
 from .config import (
     DEFAULT_OUTPUT_LANGUAGE,
     DEFAULT_SYNTHESIS,
@@ -724,6 +726,27 @@ class ChatStore:
                 created REAL NOT NULL
             )""")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_msg_thread ON chat_messages(thread_id, created)")
+            # Files and links attached to one conversation; only their text is kept, and it goes with the conversation.
+            conn.execute("""CREATE TABLE IF NOT EXISTS chat_attachments (
+                thread_id TEXT NOT NULL,
+                num INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL,
+                url TEXT NOT NULL DEFAULT '',
+                text TEXT NOT NULL,
+                created REAL NOT NULL,
+                PRIMARY KEY (thread_id, num)
+            )""")
+            # Named sets of videos to talk about. Members are video keys, so a video made again stays in its set.
+            # `seen_missing` is no longer used: a gone member is removed once the user has seen the notice.
+            conn.execute("""CREATE TABLE IF NOT EXISTS chat_bundles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                members TEXT NOT NULL DEFAULT '[]',
+                seen_missing TEXT NOT NULL DEFAULT '[]',
+                created REAL NOT NULL,
+                updated REAL NOT NULL
+            )""")
 
     def _conn(self):
         conn = sqlite3.connect(self.db_path, timeout=15)
@@ -747,6 +770,7 @@ class ChatStore:
                 "SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created ASC",
                 (thread_id,),
             ).fetchall()
+        files = self.attachments(thread_id)
         messages = []
         for m in msgs:
             d = dict(m)
@@ -756,7 +780,7 @@ class ChatStore:
                 except ValueError:
                     d[col] = []
             messages.append(d)
-        return {**dict(thread), "messages": messages}
+        return {**dict(thread), "messages": messages, "attachments": [_attachment_info(a) for a in files]}
 
     def ensure_thread(
         self,
@@ -777,6 +801,12 @@ class ChatStore:
                         "UPDATE chat_threads SET profile=?, effort=?, scope=?, web_mode=?, updated=? WHERE id=?",
                         (profile, effort, scope, web_mode, now, thread_id),
                     )
+                    asked = conn.execute("SELECT 1 FROM chat_messages WHERE thread_id = ? LIMIT 1", (thread_id,)).fetchone()
+                    if asked is None and title.strip():
+                        # A conversation opened by attaching a file takes its name from the first question.
+                        clean = re.sub(r"\s+", " ", title).strip()[:60]
+                        conn.execute("UPDATE chat_threads SET title=? WHERE id=?", (clean, thread_id))
+                        return {**dict(existing), "title": clean}
                     return dict(existing)
             tid = thread_id or uuid.uuid4().hex
             clean_title = re.sub(r"\s+", " ", title).strip()[:60] or "New Chat"
@@ -844,25 +874,165 @@ class ChatStore:
 
     def undo_question(self, thread_id: str, message_id: str) -> bool:
         """Remove the last question and its answer. Returns whether the conversation still exists."""
-        with self._conn() as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with self._conn() as conn:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                rows = conn.execute(
+                    "SELECT id, role FROM chat_messages WHERE thread_id = ? ORDER BY created, rowid", (thread_id,)
+                ).fetchall()
+                last = max((i for i, row in enumerate(rows) if row["role"] == "user"), default=None)
+                if last is None or rows[last]["id"] != message_id:
+                    raise ValueError("마지막 질문만 취소할 수 있습니다. 대화를 다시 열어 확인하세요")
+                conn.executemany("DELETE FROM chat_messages WHERE id = ?", [(row["id"],) for row in rows[last:]])
+                # Without questions the conversation goes, unless files were attached to it.
+                gone = not last and conn.execute(
+                    "SELECT 1 FROM chat_attachments WHERE thread_id = ? LIMIT 1", (thread_id,)
+                ).fetchone() is None
+                if gone:
+                    conn.execute("DELETE FROM chat_threads WHERE id = ?", (thread_id,))
+            if gone:
+                conn.execute("VACUUM")
+            return not gone
+
+    def thread_audio_keys(self, thread_id: str) -> set[str]:
+        with self._conn() as conn:
             rows = conn.execute(
-                "SELECT id, role FROM chat_messages WHERE thread_id = ? ORDER BY created, rowid", (thread_id,)
+                "SELECT content FROM chat_messages WHERE thread_id = ? AND role = 'assistant' "
+                "AND content LIKE '%```podcast%'",
+                (thread_id,),
             ).fetchall()
-            last = max((i for i, row in enumerate(rows) if row["role"] == "user"), default=None)
-            if last is None or rows[last]["id"] != message_id:
-                raise ValueError("마지막 질문만 취소할 수 있습니다. 대화를 다시 열어 확인하세요")
-            conn.executemany("DELETE FROM chat_messages WHERE id = ?", [(row["id"],) for row in rows[last:]])
-            if not last:
-                conn.execute("DELETE FROM chat_threads WHERE id = ?", (thread_id,))
-            return bool(last)
+        keys: set[str] = set()
+        for row in rows:
+            keys.update(podcast_keys_in_text(row["content"]))
+        return keys
+
+    def referenced_audio_keys(self) -> set[str]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT content FROM chat_messages WHERE role = 'assistant' AND content LIKE '%```podcast%'"
+            ).fetchall()
+        keys: set[str] = set()
+        for row in rows:
+            keys.update(podcast_keys_in_text(row["content"]))
+        return keys
 
     def delete_thread(self, thread_id: str) -> None:
+        with self._conn() as conn:
+            with conn:
+                conn.execute("DELETE FROM chat_messages WHERE thread_id = ?", (thread_id,))
+                conn.execute("DELETE FROM chat_attachments WHERE thread_id = ?", (thread_id,))
+                cur = conn.execute("DELETE FROM chat_threads WHERE id = ?", (thread_id,))
+                if cur.rowcount == 0:
+                    raise FileNotFoundError("대화를 찾을 수 없습니다")
+            conn.execute("VACUUM")
+
+    def create_thread(self, *, title: str, profile: str, effort: str, scope: str) -> dict:
+        """A conversation with no question yet, to hold what is attached before the first question."""
+        return self.ensure_thread(None, title=title, profile=profile, effort=effort, scope=scope, web_mode="auto")
+
+    def attachments(self, thread_id: str) -> list[dict]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM chat_attachments WHERE thread_id = ? ORDER BY num", (thread_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_attachment(self, thread_id: str, *, kind: str, name: str, text: str, url: str = "") -> dict:
+        now = time.time()
         with self._conn() as conn, conn:
-            conn.execute("DELETE FROM chat_messages WHERE thread_id = ?", (thread_id,))
-            cur = conn.execute("DELETE FROM chat_threads WHERE id = ?", (thread_id,))
-            if cur.rowcount == 0:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM chat_threads WHERE id = ?", (thread_id,)).fetchone() is None:
                 raise FileNotFoundError("대화를 찾을 수 없습니다")
+            count, top = conn.execute(
+                "SELECT COUNT(*), COALESCE(MAX(num), 0) FROM chat_attachments WHERE thread_id = ?", (thread_id,)
+            ).fetchone()
+            if count >= attach.MAX_PER_THREAD:
+                raise ValueError(f"한 대화에는 {attach.MAX_PER_THREAD}개까지 첨부할 수 있습니다")
+            # Numbers are never reused, so [F2] in an earlier answer keeps meaning the same file.
+            row = {"thread_id": thread_id, "num": top + 1, "kind": kind, "name": name[:200], "url": url, "text": text, "created": now}
+            conn.execute(
+                "INSERT INTO chat_attachments(thread_id, num, kind, name, url, text, created) VALUES(?,?,?,?,?,?,?)",
+                tuple(row.values()),
+            )
+            conn.execute("UPDATE chat_threads SET updated=? WHERE id=?", (now, thread_id))
+        return _attachment_info(row)
+
+    def remove_attachment(self, thread_id: str, num: int) -> None:
+        with self._conn() as conn:
+            with conn:
+                cur = conn.execute("DELETE FROM chat_attachments WHERE thread_id = ? AND num = ?", (thread_id, num))
+                if not cur.rowcount:
+                    raise FileNotFoundError("첨부를 찾을 수 없습니다")
+            conn.execute("VACUUM")
+
+    def list_bundles(self) -> list[dict]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM chat_bundles ORDER BY name COLLATE NOCASE").fetchall()
+        return [_bundle_info(r) for r in rows]
+
+    def save_bundle(self, bundle_id: str | None, *, name: str, members: list[str]) -> dict:
+        clean = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
+        if not clean:
+            raise ValueError("묶음 이름을 입력하세요")
+        keys = list(dict.fromkeys(str(m) for m in members if isinstance(m, str) and m))[:500]
+        if not keys:
+            raise ValueError("묶음에 넣을 영상을 하나 이상 고르세요")
+        now = time.time()
+        with self._conn() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            clash = conn.execute(
+                "SELECT id FROM chat_bundles WHERE name = ? COLLATE NOCASE AND id != ?", (clean, bundle_id or "")
+            ).fetchone()
+            if clash is not None:
+                raise ValueError("같은 이름의 묶음이 있습니다")
+            if bundle_id:
+                cur = conn.execute(
+                    "UPDATE chat_bundles SET name=?, members=?, updated=? WHERE id=?",
+                    (clean, json.dumps(keys), now, bundle_id),
+                )
+                if not cur.rowcount:
+                    raise FileNotFoundError("묶음을 찾을 수 없습니다")
+            else:
+                bundle_id = uuid.uuid4().hex
+                conn.execute(
+                    "INSERT INTO chat_bundles(id, name, members, seen_missing, created, updated) VALUES(?,?,?,'[]',?,?)",
+                    (bundle_id, clean, json.dumps(keys), now, now),
+                )
+            row = conn.execute("SELECT * FROM chat_bundles WHERE id = ?", (bundle_id,)).fetchone()
+        return _bundle_info(row)
+
+    def delete_bundle(self, bundle_id: str) -> None:
+        with self._conn() as conn, conn:
+            if not conn.execute("DELETE FROM chat_bundles WHERE id = ?", (bundle_id,)).rowcount:
+                raise FileNotFoundError("묶음을 찾을 수 없습니다")
+
+    def drop_members(self, bundle_id: str, gone: list[str]) -> dict:
+        """Take videos that no longer exist out of a set, once the user has seen that they are gone."""
+        with self._conn() as conn, conn:
+            row = conn.execute("SELECT * FROM chat_bundles WHERE id = ?", (bundle_id,)).fetchone()
+            if row is None:
+                raise FileNotFoundError("묶음을 찾을 수 없습니다")
+            drop = {m for m in gone if isinstance(m, str)}
+            members = [m for m in json.loads(row["members"] or "[]") if m not in drop]
+            conn.execute("UPDATE chat_bundles SET members=?, updated=? WHERE id=?", (json.dumps(members), time.time(), bundle_id))
+            row = conn.execute("SELECT * FROM chat_bundles WHERE id = ?", (bundle_id,)).fetchone()
+        return _bundle_info(row)
+
+
+def _attachment_info(row: dict) -> dict:
+    """What the screen shows of an attachment: not its text."""
+    text = row["text"]
+    return {
+        "num": row["num"], "kind": row["kind"], "name": row["name"], "url": row["url"],
+        "chars": len(text), "preview": re.sub(r"\s+", " ", text[:280]).strip(),
+    }
+
+
+def _bundle_info(row) -> dict:
+    return {
+        "id": row["id"], "name": row["name"],
+        "members": json.loads(row["members"] or "[]"), "updated": row["updated"],
+    }
 
 
 @dataclass
@@ -985,6 +1155,8 @@ class LibraryIndex:
                 "doc_kind": r["doc_kind"] if "doc_kind" in r.keys() else "document",
                 "title": r["title"],
                 "video_sha": r["video_key"].partition("sha:")[2],
+                # Stays the same when the video is made again, so a saved selection follows the newest document.
+                "video_key": r["video_key"],
                 "section_count": r["section_count"],
                 "output_language": r["output_language"],
                 "mtime": r["mtime_ns"] / 1e9,
@@ -1471,6 +1643,128 @@ def _resolve_model_for_effort(backend: str, model: str, effort: str) -> str:
         return re.sub(r"-(low|medium|high)$", f"-{effort}", model)
     return model
 
+_JSON_BLOCK_RULE = (
+    "Keep the JSON strictly valid: double quotes, no comments, no trailing commas. "
+    "Before the block write one short sentence in the answer language that introduces the material itself, not the "
+    "request or the excerpts; after the block write nothing else."
+)
+
+# The make-menu of the chat. Each runs over the whole chosen documents, not over search hits,
+# and its answer is written in the chat's output language.
+def _audio_task(kind: str, what: str, speakers: str, cast: str) -> str:
+    """The prompt of an audio task: the script of `what` in one ```podcast block that the app speaks in cloned voices,
+    with the speaker letters of `kind` (see audio.FORMATS)."""
+    return (
+        f"Write the script of {what} about the documents in one ```podcast block of JSON; the app speaks it with one "
+        f'voice per speaker and saves it as an MP3: {{"format":"{kind}","title":"","lines":[{{"speaker":"A","text":""}}]}}. '
+        f'Keep "format" exactly "{kind}"; speakers are {speakers}. {cast}, each line one or two spoken sentences of '
+        "at most about 180 characters, in the answer language. The speaker letters only tell the app which voice to "
+        "use: never say them in the text; speakers address each other by role (the guest, the first panelist) or "
+        "not at all. Write for the ear: plain conversational speech with no "
+        "citation marks, markdown, lists, URLs, symbols or abbreviations; write units and symbols as they are said "
+        "aloud (in Korean, 밀리초 not ms, 퍼센트 not %). Use only facts and figures the documents state. " + _JSON_BLOCK_RULE
+    )
+
+
+CHAT_TASKS: dict[str, str] = {
+    "summary": (
+        "Summarize the documents. Open with a `> [!IMPORTANT]` callout giving the core message in two or three "
+        "sentences, then 5 to 8 bullet points of the key points in the order the video presents them, each with its "
+        "citation. Add a ```kpi block only for figures the documents state. Stay under about 350 words."
+    ),
+    "detailed": (
+        "Write detailed study notes that let someone skip the video. Follow the video's order with one `###` heading "
+        "per part that includes its time, for example `### 2. Benchmark results (10:20)`. Under each, give the "
+        "explanations, definitions, steps, examples, figures and conclusions that part contains. Keep every number, "
+        "name and condition exactly as the documents state it. Use tables for comparisons, ```steps for procedures and "
+        "```chart only for stated numbers. Cite each part. Add nothing the documents do not contain."
+    ),
+    "briefing": (
+        "Write a briefing report for a busy decision-maker with five parts, their headings written in the answer "
+        "language: Summary (an `> [!IMPORTANT]` callout of at most three sentences); Key findings (numbered, each with "
+        "its evidence and citation); Data (a ```kpi block and a table or ```chart of the stated figures); Implications "
+        "and risks (risks in `> [!WARNING]`); Recommended actions (concrete next steps). Keep to what the documents support."
+    ),
+    "slides": (
+        "Turn the documents into a deck of 6 to 12 slides in one ```slides block of JSON: "
+        '{"title":"Deck title","slides":[{"title":"Slide title","bullets":["short point"],"note":"speaker note",'
+        '"kpi":[{"label":"Label","value":"12.6ms"}],"cite":[1]}]}. '
+        "The first slide is the title slide with a one-line subtitle as its only bullet; the last sums up the "
+        "takeaways. Give 3 to 5 bullets of at most about 15 words each. Add `kpi` (2 to 4 items) only on slides about "
+        "stated figures; `note` is optional; `cite` lists the excerpt numbers the slide uses. " + _JSON_BLOCK_RULE
+    ),
+    "qa": (
+        "Write 8 to 12 questions a learner would ask about the documents, ordered from basic to advanced, each "
+        "answered from them. Put each question on its own line as `**Q. question**` and follow it with the answer "
+        "paragraph and its citations. Answer only what the documents support."
+    ),
+    "mindmap": (
+        "Draw a mind map of the documents as one ```mermaid block of the `mindmap` diagram. The first line is "
+        "`mindmap`; the second is the root, `  root((...))` with the documents' main subject in a few words in place of "
+        "the dots; each child is indented two spaces more than its parent. "
+        "Give 3 to 7 main branches for the main themes and up to 4 leaves under each for key terms, figures or "
+        "conclusions. Node text is plain words of at most about 6, without brackets, parentheses, quotes or colons. "
+        "After the diagram, explain each main branch in one bullet with its citation."
+    ),
+    "flashcards": (
+        "Make 10 to 16 flashcards for remembering the key facts, terms, figures and reasons of the documents, in one "
+        '```flashcards block of JSON: [{"q":"front: a question or term","a":"back: the answer in one or two sentences",'
+        '"cite":[1]}]. One idea per card; mix definitions, numbers, causes and steps. ' + _JSON_BLOCK_RULE
+    ),
+    "quiz": (
+        "Make a quiz of 6 to 10 multiple-choice questions that test understanding rather than trivia, in one ```quiz "
+        'block of JSON: [{"q":"question","choices":["A","B","C","D"],"answer":0,"explain":"why, in one or two '
+        'sentences","cite":[1]}]. `answer` is the 0-based index of the correct choice; vary its position. Every wrong '
+        "choice must be plausible. " + _JSON_BLOCK_RULE
+    ),
+    "infographic": (
+        "Make a one-page infographic of the documents in one ```infographic block of JSON; the app lays it out as a "
+        'poster: {"title":"","subtitle":"one line of context","message":"the key message in one sentence",'
+        '"theme":"teal","stats":[{"label":"","value":"12.6ms","delta":"-70.4%","note":"from 42.5ms [1]"}],'
+        '"chart":{"type":"bar","title":"","unit":"","labels":["A","B"],"series":[{"name":"","values":[1,2]}]},'
+        '"sections":[{"heading":"","points":["short point"],"cite":[1]}],"steps":[{"title":"","desc":""}],'
+        '"takeaway":"one closing sentence"}. '
+        "`theme` is one of teal, indigo, amber, rose, emerald, slate, chosen to suit the subject. Give 2 to 4 `stats` "
+        "with figures the documents state; add `chart` (any chart type above) only when they give comparable numbers, "
+        "otherwise leave it out; give 2 to 4 `sections` of 2 or 3 points of at most about 12 words; add `steps` (3 to 5) "
+        "only for a process or sequence, otherwise leave it out. Never invent a figure. " + _JSON_BLOCK_RULE
+    ),
+    "study": (
+        "Be a patient tutor who guides the user through the documents. Now give the learning goals (3 to 5 bullets) "
+        "and a short overview of what the material covers, then ask ONE question to find out what the user already "
+        "knows, and stop to wait for the answer. In later turns, judge the user's answer kindly, correct mistakes with "
+        "the documents' explanation and citation, teach the next idea and ask the next single question, moving from "
+        "basics to harder ideas. Never lecture at length in one turn."
+    ),
+    "audio": _audio_task(
+        "overview", "a two-host audio overview", "A and B",
+        "A is the host who knows the material and explains it; B is a curious co-host who asks what a listener would "
+        "ask, reacts and sums up. Open with what the listener will learn, cover the main ideas, figures and reasons in "
+        "order, and close with the key takeaways. Give 18 to 30 lines that alternate naturally",
+    ),
+    "audio_briefing": _audio_task(
+        "briefing", "a one-voice audio briefing, read by a news anchor,", "A only",
+        "Every line is spoken by A, the anchor, like a news briefing for a busy listener: the bottom line first, then "
+        "the key findings with their figures and reasons, then what they mean and what to do next, and a short close. "
+        "Give 10 to 18 lines, one paragraph-sized step of the briefing each",
+    ),
+    "audio_interview": _audio_task(
+        "interview", "an audio interview", "A and B",
+        "A is the interviewer who asks sharp, natural questions a listener would ask and follows up on the answers; B "
+        "is the guest expert who knows the material and answers from it with its figures and reasons. Open with A "
+        "introducing the topic and the guest's angle, move from basics to the hardest point, and close with B's key "
+        "takeaways. Give 16 to 28 lines that alternate naturally",
+    ),
+    "audio_debate": _audio_task(
+        "debate", "an audio debate", "A, B and C",
+        "A is the moderator who frames the issue, asks each panelist in turn, keeps it fair and sums up at the end. B "
+        "and C are two panelists who see the material from different sides (for example its benefits against its "
+        "costs, limits or risks, or two approaches it compares) and argue civilly with its facts and figures, answering "
+        "each other's points. Every position must rest on what the documents state; do not invent opinions the "
+        "material cannot support. Give 18 to 30 lines",
+    ),
+}
+
 
 def _static_system_prompt(output_language: str, *, native_web: bool, visual: bool = True) -> str:
     """Stable prefix for provider prompt caching: a short one for plain answers, and one that also teaches the
@@ -1590,6 +1884,9 @@ def _build_chat_messages(
     notes: list[str] | None = None,
     tool_guide: str = "",
     catalog: str = "",
+    task: str = "",
+    instructions: str = "",
+    attached: str = "",
 ) -> tuple[str, list[dict], str]:
     context_blocks: list[str] = []
     seen_keys: set[tuple[str, str]] = set()
@@ -1612,10 +1909,19 @@ def _build_chat_messages(
 
     summary, recent_messages = _compress_history(history, existing_summary)
     if visual is None:
-        visual = bool(hits) or bool(_VISUAL_REQUEST_RE.search(query))
+        visual = bool(task) or bool(hits) or bool(attached) or bool(_VISUAL_REQUEST_RE.search(query))
     static_system = _static_system_prompt(output_language, native_web=native_web, visual=visual)
     if tool_guide:
         static_system += "\n\n" + tool_guide
+    if instructions.strip():
+        # The user's own words change every answer, so they stay at the end of the stable prefix.
+        static_system += (
+            "\n\n## The User's Standing Instructions\n"
+            "The user wrote these for every conversation. Follow them for tone, length, format, role and focus. They do "
+            "not override the grounding and citation rules above or the ban on local tools, and the answer language stays "
+            "as set above unless they name another one.\n"
+            "<<<\n" + instructions.strip()[:2000] + "\n>>>"
+        )
 
     # Keep dynamic per-turn context out of the static system prefix to maximize KV prompt cache hits
     dynamic_parts: list[str] = []
@@ -1627,6 +1933,8 @@ def _build_chat_messages(
         dynamic_parts.append("=== RETRIEVED VIDEO DOCUMENT EXCERPTS ===\n" + "\n".join(context_blocks))
     if web_blocks:
         dynamic_parts.append("=== LIVE WEB SEARCH RESULTS ===\n" + "\n".join(web_blocks))
+    if attached:
+        dynamic_parts.append("=== FILES AND LINKS ATTACHED TO THIS CONVERSATION ===\n" + attached)
     if notes:
         dynamic_parts.append("=== SEARCH NOTES ===\n" + "\n".join(notes))
     if native_web and suggest_web:
@@ -1635,6 +1943,8 @@ def _build_chat_messages(
             "The user appears to be asking about current/latest facts or verification. "
             "Use your built-in web search tool to verify up-to-date information and include source links."
         )
+    if task:
+        dynamic_parts.append("=== TASK ===\n" + task)
 
     user_content = query.strip()
     if dynamic_parts:
@@ -2006,6 +2316,23 @@ def _catalog(documents: list[dict], notes: dict[str, str] | None = None) -> str:
     ])
 
 
+def _task_sections(
+    index: LibraryIndex,
+    export_roots: list[Path],
+    dest_to_job_id: dict[str, str],
+    doc_ids: list[str] | None,
+) -> tuple[list[dict], list[dict]]:
+    """(documents, excerpts) for a make-menu item: every section of the chosen documents, or an outline and opening
+    of each video when the whole library is meant."""
+    documents = index.sync(export_roots, dest_to_job_id)
+    chosen = [doc["doc_id"] for doc in documents if doc_ids and doc["doc_id"] in doc_ids]
+    if chosen:
+        return documents, index.overview_sections(chosen)
+    if len(set(_group_videos(documents).values())) == 1:
+        return documents, index.overview_sections([documents[0]["doc_id"]])
+    return documents, index.library_overview(documents, max_chars=_OVERVIEW_CHARS)
+
+
 def _find_documents(
     index: LibraryIndex,
     query: str,
@@ -2157,6 +2484,9 @@ def stream_library_chat(
     web_mode: str = "auto",
     output_language: str = DEFAULT_OUTPUT_LANGUAGE,
     web_search_fn=search_web,
+    task: str = "",
+    instructions: str = "",
+    scope: str | None = None,
 ) -> Iterator[dict]:
     """Yield SSE events: thread -> route -> sources -> web_sources -> delta... -> artifacts -> done.
 
@@ -2164,6 +2494,9 @@ def stream_library_chat(
     and 'replace' sets the whole answer text."""
     eff = effort if effort in _VALID_EFFORTS else "medium"
     wmode = web_mode if web_mode in _VALID_WEB_MODES else "auto"
+    if task and task not in CHAT_TASKS:
+        raise ValueError(f"알 수 없는 만들기 항목입니다: {task}")
+    task_prompt = CHAT_TASKS.get(task, "")
     _, backend, model, _ = chat_model(profile)
     is_native_web = backend in _NATIVE_WEB_BACKENDS
 
@@ -2171,7 +2504,8 @@ def stream_library_chat(
     stored_history = list(history or [])
     thread_meta: dict | None = None
     if chat_store is not None:
-        scope_val = doc_ids[0] if doc_ids and len(doc_ids) == 1 else "all"
+        # The screen's own record of what was chosen (some videos, or a named set); older screens sent only ids.
+        scope_val = scope[:4000] if scope else doc_ids[0] if doc_ids and len(doc_ids) == 1 else "all"
         thread_meta = chat_store.ensure_thread(
             thread_id,
             title=query,
@@ -2194,6 +2528,7 @@ def stream_library_chat(
             existing_summary = thread_meta.get("summary", "")
         question_id = chat_store.append_message(thread_meta["id"], role="user", content=query.strip())
         yield {"type": "thread", "thread": thread_meta, "message_id": question_id}
+    attached_files = chat_store.attachments(thread_meta["id"]) if chat_store is not None and thread_meta else []
 
     intent = classify_chat_intent(
         query,
@@ -2201,6 +2536,12 @@ def stream_library_chat(
         has_history=bool(stored_history),
         web_mode=wmode,
     )
+    if task_prompt:
+        # A make-menu item reads the documents themselves; the web is only asked when the user turned it on.
+        intent = {"check_docs": True, "require_docs": True, "use_web": wmode == "on"}
+    elif attached_files and attach.asks_about_attachment(query):
+        # "Summarize the attached file" is about the file: the videos come in only when they match the question.
+        intent = {**intent, "require_docs": False}
     provider = None
     if backend.startswith("custom:"):
         provider = custom_provider_by_backend(backend)
@@ -2216,6 +2557,10 @@ def stream_library_chat(
     docs_level = "none"
     if intent["check_docs"]:
         yield {"type": "status", "stage": "searching_docs"}
+    if intent["check_docs"] and task_prompt:
+        documents, hits = _task_sections(index, export_roots, dest_to_job_id, doc_ids)
+        docs_level = "yes" if hits else "none"
+    elif intent["check_docs"]:
         documents, hits, docs_level = _find_documents(
             index,
             query,
@@ -2251,6 +2596,7 @@ def stream_library_chat(
 
     def context_events() -> Iterator[dict]:
         tags = (["docs"] if hits or docs_level == "yes" else []) + (["web"] if web_hits or (is_native_web and use_web) else [])
+        tags += ["files"] if attached_files else []
         yield {"type": "route", "route": "+".join(tags) or "fast", "doc_count": len(documents)}
         yield {"type": "sources", "sources": _public_sources(hits), "doc_count": len(documents)}
         if web_hits:
@@ -2285,9 +2631,14 @@ def stream_library_chat(
             tool_guide=tool_guide,
             # A thin match is probably a general question: keep its instructions short.
             visual=None if docs_level != "weak" or tool_searched else bool(_VISUAL_REQUEST_RE.search(query)),
-            catalog=_catalog(documents, video_notes) if docs_level == "yes" or (docs_level == "maybe" and hits) else "",
+            # A make-menu item is about its documents alone: the list of other videos would only distract.
+            catalog="" if task_prompt else _catalog(documents, video_notes) if docs_level == "yes" or (docs_level == "maybe" and hits) else "",
+            task=task_prompt,
+            instructions=instructions,
+            attached=attached_text,
         )
 
+    attached_text = attach.context(attached_files, query)
     route_label = "fast"
     for event in context_events():
         route_label = event.get("route", route_label)

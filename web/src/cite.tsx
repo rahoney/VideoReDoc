@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
-import { FileText, Globe, LayoutTemplate } from 'lucide-react'
+import { FileText, Globe, LayoutTemplate, Link2, Paperclip } from 'lucide-react'
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { api, type ChatSource, type ChatWebSource } from './api'
+import { api, type ChatAttachment, type ChatSource, type ChatWebSource } from './api'
 import { useLang } from './i18n'
 
 type HastNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HastNode[] }
 
-// [1], [W2] and [1, 3] as the answer prompt asks models to cite.
-const CITE_MARK = /\[(W?\d{1,3}(?:\s*[,，]\s*W?\d{1,3})*)\]/g
+// [1], [W2], [F1] and [1, 3] as the answer prompt asks models to cite; F marks name the conversation's attachments.
+const CITE_MARK = /\[([WF]?\d{1,3}(?:\s*[,，]\s*[WF]?\d{1,3})*)\]/g
 
 function splitMarks<T>(value: string, text: (part: string) => T, mark: (part: string) => T): T[] {
   const out: T[] = []
@@ -40,8 +40,8 @@ export function rehypeCitations() {
   return (tree: HastNode) => walk(tree)
 }
 
-type CiteTarget = { web: false; source: ChatSource } | { web: true; source: ChatWebSource }
-type CiteLookup = { sources: ChatSource[]; web: ChatWebSource[]; open: (docId: string, sectionId?: string) => void }
+type CiteTarget = { web: false; file?: false; source: ChatSource } | { web: true; file?: false; source: ChatWebSource } | { web: false; file: true; source: ChatAttachment }
+type CiteLookup = { sources: ChatSource[]; web: ChatWebSource[]; files?: ChatAttachment[]; open: (docId: string, sectionId?: string) => void }
 /** The sources of the answer being drawn; outside a chat answer there is none and marks stay text. */
 export const CiteContext = createContext<CiteLookup | null>(null)
 
@@ -49,6 +49,10 @@ function findCite(lookup: CiteLookup, ref: string): CiteTarget | undefined {
   if (ref.startsWith('W')) {
     const source = lookup.web.find(row => row.index === Number(ref.slice(1)))
     return source && { web: true, source }
+  }
+  if (ref.startsWith('F')) {
+    const source = lookup.files?.find(row => row.num === Number(ref.slice(1)))
+    return source && { web: false, file: true, source }
   }
   const source = lookup.sources.find(row => row.index === Number(ref))
   return source && { web: false, source }
@@ -89,11 +93,19 @@ function PeekCard({ id, target, anchor }: { id: string; target: CiteTarget; anch
   const width = Math.min(352, window.innerWidth - 16)
   const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8))
   // Below the mark when the card fits there, otherwise above it. A section card with its screen is the taller one.
-  const need = target.web ? 240 : 440
+  const need = target.web || target.file ? 240 : 440
   const below = window.innerHeight - anchor.bottom > need || anchor.top < window.innerHeight - anchor.bottom
   const place = below ? { top: anchor.bottom + 6 } : { bottom: window.innerHeight - anchor.top + 6 }
   let body: ReactNode
-  if (target.web) {
+  if (target.file) {
+    const { num, name, kind, url, preview } = target.source
+    body = <>
+      <div className="peek-head">{kind === 'link' ? <Link2 size={14} aria-hidden="true" /> : <Paperclip size={14} aria-hidden="true" />}<strong>[F{num}] {name}</strong></div>
+      {url && <div className="peek-heading">{url}</div>}
+      {preview && <p className="peek-snippet">{preview}</p>}
+      <div className="peek-foot">{kind === 'link' ? t('peekOpenWeb') : t('attachPeekFile')}</div>
+    </>
+  } else if (target.web) {
     const { index, title, domain, snippet } = target.source
     body = <>
       <div className="peek-head"><Globe size={14} aria-hidden="true" /><strong>[W{index}] {title}</strong></div>
@@ -147,6 +159,11 @@ export function SourcePeek({ target, className, children }: { target: CiteTarget
     onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') hide() },
   }
   const card = anchor && <PeekCard id={id} target={target} anchor={anchor} />
+  if (target.file) {
+    return target.source.url
+      ? <a className={className + ' web'} href={target.source.url} target="_blank" rel="noreferrer" {...events}>{children}{card}</a>
+      : <span tabIndex={0} className={className} {...events}>{children}{card}</span>
+  }
   if (target.web) {
     return <a className={className + ' web'} href={target.source.url} target="_blank" rel="noreferrer" {...events}>{children}{card}</a>
   }

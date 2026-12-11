@@ -279,6 +279,9 @@ def _export_name_byte_limit(directory):
     return limit if limit > 0 else 255
 
 
+CHAT_INSTRUCTIONS_MAX = 2000
+
+
 class Jobs:
     def __init__(self, root, config):
         self.root = root.resolve()
@@ -334,6 +337,22 @@ class Jobs:
         profile = SYNTHESIS_PROFILE_UPDATES.get(profile, profile)
         with self.db() as db:
             db.execute("INSERT OR REPLACE INTO setting VALUES('synthesis_profile', ?)", (profile,))
+
+    def chat_instructions(self):
+        with self.db() as db:
+            row = db.execute("SELECT value FROM setting WHERE name='chat_instructions'").fetchone()
+        return row["value"] if row else ""
+
+    def set_chat_instructions(self, text):
+        """The user's own instructions for every AI chat, kept short enough to leave the model room."""
+        if not isinstance(text, str):
+            raise ValueError("대화 지침은 글자로 입력하세요")
+        text = text.replace("\r\n", "\n").strip()
+        if len(text) > CHAT_INSTRUCTIONS_MAX:
+            raise ValueError(f"대화 지침은 {CHAT_INSTRUCTIONS_MAX:,}자 이내로 입력하세요")
+        with self.db() as db:
+            db.execute("INSERT OR REPLACE INTO setting VALUES('chat_instructions', ?)", (text,))
+        return text
 
     def update(self, key, *, expected=None, **values):
         with self.db() as db:

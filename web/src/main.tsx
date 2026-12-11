@@ -438,6 +438,7 @@ function App() {
       </div>
       {modelError && <p className="model-error" role="alert">{modelError}</p>}
     </header>
+    {settings.data?.server_outdated && <p className="server-outdated" role="alert">{t('serverOutdated')}</p>}
     {reading ? <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}><Documents id={job} settings={settings.data} /></Suspense> :
       <Workspace settings={settings.data} changingModel={savingModel} />}
     {cliModal && settings.data && <CliSetupModal

@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 .venv/
+.venv-tts/
 venv/
 
 # Python caches, build artifacts, and tool caches

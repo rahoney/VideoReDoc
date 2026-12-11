@@ -23,6 +23,8 @@ export type LibraryDoc = {
   section_count: number
   output_language: string
   mtime: number
+  /** Same for every version of the document made from one video, so saved choices follow the newest. */
+  video_key?: string
 }
 export type LibraryHit = {
   doc_id: string
@@ -75,7 +77,24 @@ export type ChatThreadSummary = {
   updated: number
   message_count?: number
 }
+export type ChatAttachment = {
+  num: number
+  kind: 'file' | 'link'
+  name: string
+  url: string
+  chars: number
+  preview: string
+}
+export type ChatBundle = {
+  id: string
+  name: string
+  members: string[]
+  updated: number
+}
+export type ShareTarget = 'slack' | 'discord' | 'telegram' | 'notion'
+export type ShareSummary = Record<ShareTarget, { ready: boolean; webhook?: string; token?: string; chat_id?: string; page?: string }>
 export type ChatThreadDetail = ChatThreadSummary & {
+  attachments?: ChatAttachment[]
   messages: {
     id: string
     role: 'user' | 'assistant'
@@ -121,6 +140,10 @@ export type Settings = {
   synthesis_models: { id: string; label: string; provider_label?: string; backend?: string; available: boolean }[]
   chat_models?: { id: string; label: string; provider_label?: string; backend?: string; available: boolean }[]
   document_tags?: DocumentTagCatalog
+  chat_instructions?: string
+  audio_available?: boolean
+  /** The app's code changed after this server started: new screens may call what it does not have. */
+  server_outdated?: boolean
 }
 export type CliTestResponse = {
   result: CliProvider
@@ -158,6 +181,25 @@ export function upload(id: string, role: string, file: File, progress: (n: numbe
   })
 }
 
+/** Attach a file to a conversation; the server keeps only its text. */
+export type AttachResult = ChatAttachment & { thread: ChatThreadSummary | null }
+/** Attach a file to a conversation, or to 'new' to open one with it; the server keeps only its text. */
+export function uploadAttachment(threadId: string, file: File, options: Record<string, string>) {
+  return new Promise<AttachResult>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api/library/chats/' + threadId + '/attach?' + new URLSearchParams({ ...options, name: file.name }))
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+    xhr.onload = () => {
+      let body: { error?: string } & Partial<AttachResult> = {}
+      try { body = JSON.parse(xhr.responseText) } catch { /* malformed response */ }
+      if (xhr.status === 200) resolve(body as AttachResult)
+      else reject(new Error(body.error ?? '파일을 첨부하지 못했습니다.'))
+    }
+    xhr.onerror = xhr.onabort = () => reject(new Error('파일을 보내지 못했습니다. 서버가 응답하지 않습니다.'))
+    xhr.send(file)
+  })
+}
+
 export const sizeLabel = (bytes: number) => {
   if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(0) + ' KB'
   if (bytes < 1024 ** 3) return (bytes / 1024 ** 2).toFixed(1) + ' MB'
@@ -179,7 +221,9 @@ export async function streamLibraryChat(
     effort: 'low' | 'medium' | 'high'
     web_mode?: 'auto' | 'on' | 'off'
     doc_ids?: string[]
+    scope?: string
     output_language: string
+    task?: string
   },
   onEvent: (event: ChatStreamEvent) => void,
   signal?: AbortSignal,
