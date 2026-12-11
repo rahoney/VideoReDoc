@@ -697,8 +697,11 @@ class Workspace:
                 else:
                     row["synthesis_label"] = "GPT-6.2 Sol"
                 row["prepare_only"] = options.get("prepare_only", False)
+                row["language"] = options.get("language", "auto")
                 row["output_language"] = options.get("output_language", "ko")
                 row["ocr_language"] = options.get("ocr_language", "auto")
+                if isinstance(options.get("document_tags"), dict):
+                    row["document_tags"] = options["document_tags"]
                 if row["output_mode"] == "subtitle" and row.get("destination"):
                     row["subtitle_filename"] = Path(row["destination"]).name
             else:

@@ -23,8 +23,35 @@ type Job = {
   destination?: string; work_directory?: string; cleaned?: number; bytes?: number | null; error?: string;
   progress: Record<string, Stage>
   output_mode?: OutputMode; subtitle_filename?: string
-  synthesis_label?: string; prepare_only?: boolean; output_language?: string; ocr_language?: string
+  synthesis_label?: string; prepare_only?: boolean; language?: string; output_language?: string; ocr_language?: string
+  document_tags?: DocumentTags
   bars?: { complete: number; total: number; label: string; done: number | null; count: number | null }
+}
+
+const STAGE_LOG_ORDER: Record<OutputMode, string[]> = {
+  document: ['화면 캡처', '음성 전사', 'OCR', '화면 분류', '화면 의미 분석', '근거 확인', '최종 저장'],
+  visual: ['화면 캡처', '음성 전사', 'OCR', '화면 분류', '시각화 문서 정리', '최종 저장'],
+  subtitle: ['음성 전사', '자막 번역', '최종 저장'],
+}
+
+function jobMetaParts(job: Job, mode: OutputMode, lang: Lang, autoLabel: string): string[] {
+  const parts: string[] = []
+  const showModel = mode === 'subtitle'
+    ? job.output_language !== 'original' && Boolean(job.synthesis_label)
+    : Boolean(job.synthesis_label)
+  if (showModel && job.synthesis_label) parts.push(job.synthesis_label)
+  const src = job.language ? (job.language === 'auto' ? autoLabel : formatLanguageName(job.language, lang)) : ''
+  const dst = job.output_language ? formatLanguageName(job.output_language, lang) : ''
+  if (src && dst) parts.push(`${src} → ${dst}`)
+  else if (dst) parts.push(dst)
+  else if (src) parts.push(src)
+  if (mode !== 'subtitle' && job.document_tags) {
+    const { format, topics, screens } = job.document_tags
+    if (format) parts.push(translateTag(format, format, lang))
+    for (const topic of topics ?? []) parts.push(translateTag(topic, topic, lang))
+    for (const screen of screens ?? []) parts.push(translateTag(screen, screen, lang))
+  }
+  return parts
 }
 
 const extensions = /\.(mp4|mov|mkv|webm|avi|m4v|mpeg|mpg|mts|m2ts)$/i
@@ -356,29 +383,31 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
   const heroSubtitle = intakeMode === 'subtitle' ? t('heroSubtitleSubtitle') : intakeMode === 'visual' ? t('heroVisualSubtitle') : t('heroSubtitle')
   return <main className="page space-y-8">
     <div className="workspace-hero">
-      <div className="workspace-mode-bar" role="group" aria-label={t('outputModeLabel')}>
-        <button type="button" disabled={busy} aria-pressed={intakeMode === 'document'}
-          onClick={() => setIntakeMode('document')}>
-          <FileText size={16} /><span>{t('modeDocument')}</span>
-        </button>
-        <button type="button" disabled={busy} aria-pressed={intakeMode === 'subtitle'}
-          onClick={() => setIntakeMode('subtitle')}>
-          <Subtitles size={16} /><span>{t('modeSubtitle')}</span>
-        </button>
-        <button type="button" disabled={busy} aria-pressed={intakeMode === 'visual'}
-          onClick={() => setIntakeMode('visual')}>
-          <LayoutTemplate size={16} /><span>{t('modeVisual')}</span>
-        </button>
+      <div className="workspace-hero-top">
+        <div className="workspace-mode-bar" role="group" aria-label={t('outputModeLabel')}>
+          <button type="button" disabled={busy} aria-pressed={intakeMode === 'document'}
+            onClick={() => setIntakeMode('document')}>
+            <FileText size={16} /><span>{t('modeDocument')}</span>
+          </button>
+          <button type="button" disabled={busy} aria-pressed={intakeMode === 'subtitle'}
+            onClick={() => setIntakeMode('subtitle')}>
+            <Subtitles size={16} /><span>{t('modeSubtitle')}</span>
+          </button>
+          <button type="button" disabled={busy} aria-pressed={intakeMode === 'visual'}
+            onClick={() => setIntakeMode('visual')}>
+            <LayoutTemplate size={16} /><span>{t('modeVisual')}</span>
+          </button>
+        </div>
+        {settings && <div className="disk-summary">
+          <DiskSpace label={t('workDisk')} path={settings.work_directory} free={settings.work_free} />
+          <DiskSpace label={t('exportDisk')} path={settings.destination} free={settings.destination_free} />
+        </div>}
       </div>
       <div className="intro">
         <div>
           <h1>{heroTitle}</h1>
           <p>{heroSubtitle}</p>
         </div>
-        {settings && <div className="disk-summary">
-          <DiskSpace label={t('workDisk')} path={settings.work_directory} free={settings.work_free} />
-          <DiskSpace label={t('exportDisk')} path={settings.destination} free={settings.destination_free} />
-        </div>}
       </div>
     </div>
 
@@ -462,10 +491,12 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
         <thead><tr><th>{t('colVideoOutput')}</th><th>{t('colStatus')}</th><th>{t('colActions')}</th></tr></thead>
         <tbody>{jobs.map(job => {
           const jMode: OutputMode = job.output_mode === 'subtitle' ? 'subtitle' : job.output_mode === 'visual' ? 'visual' : 'document'
+          const meta = jobMetaParts(job, jMode, lang, t('chatWebAuto'))
+          const stageRows = STAGE_LOG_ORDER[jMode]
+            .filter(label => label in job.progress)
+            .map(label => [label, job.progress[label]] as const)
           return <tr key={job.id}>
-          <td><div className="job-name">{jMode === 'subtitle' ? <Subtitles size={19} /> : jMode === 'visual' ? <LayoutTemplate size={19} /> : <FileText size={19} />}<div><strong><span className={'mode-pill mode-' + jMode}>{modeTagLabel(jMode)}</span> {job.name}</strong>{jMode === 'subtitle'
-            ? <small>{job.output_language ? formatLanguageName(job.output_language, lang) : ''}{job.output_language !== 'original' && job.synthesis_label ? ` · ${job.synthesis_label}` : ''}</small>
-            : job.synthesis_label && <small>{job.synthesis_label}{job.output_language && ` · ${formatLanguageName(job.output_language, lang)}`}</small>}{job.destination && <small title={windowsPath(job.destination)}>{windowsPath(job.destination)}</small>}</div></div></td>
+          <td><div className="job-name">{jMode === 'subtitle' ? <Subtitles size={19} /> : jMode === 'visual' ? <LayoutTemplate size={19} /> : <FileText size={19} />}<div><strong><span className={'mode-pill mode-' + jMode}>{modeTagLabel(jMode)}</span> {job.name}</strong>{meta.length > 0 && <small className="job-meta">{meta.map((part, idx) => <span key={idx}>{idx > 0 && <span className="job-meta-sep" aria-hidden="true">|</span>}{part}</span>)}</small>}{job.destination && <small title={windowsPath(job.destination)}>{windowsPath(job.destination)}</small>}</div></div></td>
           <td><span className={'badge ' + job.state}>{translateJobState(job.state, lang)}</span>
             {job.bars && <div className="stages">
               <label><small>{t('overallStages', { complete: job.bars.complete, total: job.bars.total })}</small>
@@ -474,10 +505,10 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
                 <progress value={job.bars.count ? job.bars.done ?? 0 : undefined} max={job.bars.count || undefined} /></label>
               {job.started && <small>{t('elapsed', { time: clock((queue.dataUpdatedAt || Date.now()) / 1000 - job.started) })}</small>}
             </div>}
-            {Object.keys(job.progress).length > 0 && <details><summary>{t('stageLog')}</summary>
+            {stageRows.length > 0 && <details><summary>{t('stageLog')}</summary>
               {job.state === 'running' && job.updated && <small>{t('lastProgress')}{new Date(job.updated * 1000).toLocaleTimeString()}</small>}
               {job.heartbeat && <small>{t('workerHeartbeat')}{new Date(job.heartbeat * 1000).toLocaleTimeString()}</small>}
-              {Object.entries(job.progress).map(([label, step]) => <small key={label}>{translateStage(label, lang)} {step.total != null ? step.done + '/' + step.total : ''} · {new Date(step.at * 1000).toLocaleTimeString()}</small>)}
+              {stageRows.map(([label, step]) => <small key={label}>{translateStage(label, lang)} {step.total != null ? step.done + '/' + step.total : ''} · {new Date(step.at * 1000).toLocaleTimeString()}</small>)}
             </details>}
             {job.error && <small className="error">{job.error}</small>}
             {job.cleaned ? <small>{t('tempCleaned')}</small> : job.state === 'existing' && <small>{t('existingExport')}</small>}
