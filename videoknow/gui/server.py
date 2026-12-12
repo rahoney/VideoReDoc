@@ -20,7 +20,7 @@ import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 import zipfile
 
-from .. import attachments as attach
+from .. import __version__, attachments as attach
 from ..audio import AudioMaker, podcast_keys_in_text
 from .. import tts_api
 from ..config import (
@@ -586,6 +586,7 @@ class Workspace:
         }
         audio = self.audio_settings()
         return {
+            "version": __version__,
             "destination": str(destination),
             "destination_free": shutil.disk_usage(disk).free if disk else None,
             "work_directory": str(self.queue.root),

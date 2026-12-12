@@ -144,6 +144,7 @@ export type AudioSettings = {
   defaults: Record<AudioApiKind, { model: string; base_url: string; voices: Record<AudioRole, string> }>
 }
 export type Settings = {
+  version?: string
   destination: string; destination_free: number | null; work_directory: string; work_free: number
   codex_available: boolean; synthesis_profile: string
   cli_checked?: boolean; cli_ready?: boolean; cli_providers?: CliProvider[]

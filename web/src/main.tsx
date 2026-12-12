@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertCircle, AudioLines, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Trash2, Volume2, VolumeX } from 'lucide-react'
+import { AlertCircle, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Trash2, Volume2, VolumeX } from 'lucide-react'
 import { Workspace } from './workspace'
 import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings } from './api'
 import { type Lang, LangProvider, UI_LANGUAGES, translateCliError, useLang } from './i18n'
@@ -383,7 +383,15 @@ function App() {
   return <>
     <header className="bar">
       <div className="bar-inner">
-        <a href="#" className="brand"><span className="brand-icon"><AudioLines size={23} /></span><span>VideoReDoc</span></a>
+        <a href="#" className="brand" dir="ltr">
+          <svg className="brand-icon" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <path d="M8 13v3m4-6v9m4-13v15m4-11v7m4-9v11m4-8v6m4-4v2"
+              stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+            <path d="M8 25l3 7 3-7m3 7v-7h3a2 2 0 0 1 0 4h-3m3 0 2.5 3m3-7v7H28a3.5 3.5 0 0 0 0-7Z"
+              stroke="#f5fffb" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round" />
+          </svg>
+          <span>VideoReDoc{settings.data?.version && <small className="brand-version">v{settings.data.version}</small>}</span>
+        </a>
         <nav aria-label={t('navMain')} className="nav-items">
           <a href="#" className={!reading ? 'current' : ''}><Layers3 size={17} /> {t('navWorkspace')}</a>
           <a href="#documents" className={reading ? 'current' : ''}
