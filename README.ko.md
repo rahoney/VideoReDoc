@@ -306,7 +306,7 @@ flowchart TD
 | **Node.js** | **20.19+ 또는 22.12+** | 웹 워크스페이스 빌드 및 제목 기반 Markdown 내보내기 |
 | **미디어 도구** | **FFmpeg 9 / ffprobe** | WebP 인코더 포함, `PATH` 등록 필요 |
 | **GPU (권장)** | **NVIDIA GPU (VRAM 4 GiB+)** + **CUDA 12+ 드라이버** | 최소 CUDA 12 이상 (CUDA 13/14 호환 드라이버 지원 · `setup_assets.py`는 CUDA 12/13 `llama-server` 바이너리 제공, GPU 미보유 시 CPU 폴백 가능) |
-| **디스크 공간** | 약 **8~10 GB 이상** 여유 | 로컬 모델·런타임 자산 `data/o-assets/` 약 6.4 GB 포함 |
+| **디스크 공간** | 약 **8~10 GB 이상** 여유 | 로컬 모델·런타임 자산 `data/assets/` 약 6.4 GB 포함 |
 | **오디오 개요 (선택)** | 두 방식 모두 `libmp3lame` 포함 FFmpeg 필요. 로컬 음성은 **Python 3.12** 또는 **`uv`**, 디스크 약 **9 GB** 추가 | `--with-audio`로 설치할 때만 필요: 별도 `.venv-tts`의 PyTorch(약 6.4 GB)와 Qwen3-TTS 모델(약 2.4 GB). NVIDIA GPU 권장(CPU에서는 훨씬 느림). 음성 API는 로컬 모델 설치 생략 가능 |
 | **원격 정리 CLI** | 터미널에서 사용 가능한 **Codex CLI (`codex`)**, **Claude Code (`claude`)**, 또는 **Antigravity CLI (`agy`)** 중 1개 | 별도 API 키 설정 없이 로그인된 터미널 CLI를 활용합니다. 로컬 추출까지만 실행하는 `--prepare-only`는 원격 CLI 없이 완전 오프라인으로 동작합니다. |
 
@@ -320,7 +320,9 @@ git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc && ./scripts/install.sh
 ```
 
-[install.sh](scripts/install.sh)가 필수 환경(Python 3.14, FFmpeg, Node.js, GPU, AI CLI)을 점검한 뒤 `.venv` 생성, `vrd` / `videoredoc` 명령 등록, [setup_assets.py](scripts/setup_assets.py)를 통한 로컬 모델·런타임 자산(`data/o-assets/`, 약 6.4 GB) 다운로드·SHA-256 검증·GPU OCR 자동 설정, 웹 UI 빌드, WSL2에서는 Windows 바탕화면 **VideoReDoc** 바로가기 생성까지 한 번에 완료합니다. 변경 없이 환경만 점검하려면 `./scripts/install.sh --check`를 실행하세요.
+기존 설치에 `data/o-assets/`만 있으면 그 위치를 계속 사용합니다. 두 폴더가 모두 있으면 `data/assets/`를 우선합니다.
+
+[install.sh](scripts/install.sh)가 필수 환경(Python 3.14, FFmpeg, Node.js, GPU, AI CLI)을 점검한 뒤 `.venv` 생성, `vrd` / `videoredoc` 명령 등록, [setup_assets.py](scripts/setup_assets.py)를 통한 로컬 모델·런타임 자산(`data/assets/`, 약 6.4 GB) 다운로드·SHA-256 검증·GPU OCR 자동 설정, 웹 UI 빌드, WSL2에서는 Windows 바탕화면 **VideoReDoc** 바로가기 생성까지 한 번에 완료합니다. 변경 없이 환경만 점검하려면 `./scripts/install.sh --check`를 실행하세요.
 
 | 옵션 | 동작 |
 |---|---|

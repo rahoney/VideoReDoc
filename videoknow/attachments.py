@@ -126,7 +126,7 @@ def _ocr_lines(image, language: str = "ko") -> str:
     """The text in a picture, line by line, with the local OCR the video pipeline uses (on the CPU, so a video
     being processed keeps the GPU)."""
     import numpy as np
-    from .plan_o.local import ocr_engine
+    from .pipeline.local import ocr_engine
 
     image = image.convert("RGB")
     if max(image.size) > _OCR_SIDE:

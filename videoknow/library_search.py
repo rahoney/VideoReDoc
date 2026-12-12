@@ -34,9 +34,9 @@ from .config import (
 from .custom_ai import CustomApiError, custom_provider_by_backend, stream_custom_api_text
 from .delivery import manifest_role_files
 from .embedding import MODEL_NAME, Embedder
-from .plan_o.encoding import CACHE_BREAK
-from .plan_o.route import Budget
-from .plan_o.synthesis import cli_command, cli_result
+from .pipeline.encoding import CACHE_BREAK
+from .pipeline.route import Budget
+from .pipeline.synthesis import cli_command, cli_result
 from .storage import atomic_text
 from .web_search import search_web
 

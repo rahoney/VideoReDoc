@@ -17,8 +17,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ASSETS = ROOT / "data" / "o-assets"
+# Direct execution must use this checkout even before the package is installed.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from videoknow.paths import DEFAULT_ASSETS, ROOT
 
 LLAMA_RELEASE = "b12110"
 LLAMA_BASE_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_RELEASE}"
@@ -151,7 +154,7 @@ def llama_archive_url(backend: str, *, system: str | None = None, machine: str |
         raise RuntimeError(
             f"자동 llama-server 다운로드는 Linux x86_64(WSL 포함)만 지원합니다 (현재: {sys_name}/{arch}). "
             f"https://github.com/ggml-org/llama.cpp/releases/tag/{LLAMA_RELEASE} 에서 직접 내려받아 "
-            "data/o-assets/llama/ 에 배치하세요."
+            "선택한 자산 폴더의 llama/ 에 배치하세요."
         )
     archive = LLAMA_LINUX_X64_ARCHIVES.get(backend)
     if not archive:
@@ -354,7 +357,7 @@ from contextlib import redirect_stdout
 try:
     import numpy as np
     from PIL import Image, ImageDraw
-    from videoknow.plan_o import local, ocr_device as d
+    from videoknow.pipeline import local, ocr_device as d
     s = d.static_status()
     if s.device == "cuda":
         s = d.library_status()
@@ -412,7 +415,7 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="VideoReDoc 로컬 모델·OCR·llama-server 자산을 다운로드하고 검증합니다.",
     )
-    parser.add_argument("--assets", type=Path, default=DEFAULT_ASSETS, help="자산 저장 폴더 (기본: data/o-assets)")
+    parser.add_argument("--assets", type=Path, default=DEFAULT_ASSETS, help="자산 저장 폴더 (기본: %(default)s)")
     parser.add_argument(
         "--llama-backend",
         choices=("auto", "cuda12", "cuda13", "cpu"),

@@ -10,12 +10,12 @@ from pathlib import Path
 from threading import Lock
 import time
 
-from .config import ROOT
+from .paths import DEFAULT_ASSETS
 
 # Vectors of another model cannot be compared, so the name is part of every stored key.
 MODEL_NAME = "embeddinggemma-2-q4"
 MODEL_FILES = ("model_q4.onnx", "model_q4.onnx_data", "tokenizer.json")
-MODEL_DIR = ROOT / "data" / "o-assets" / "models" / "embeddinggemma-2"
+MODEL_DIR = DEFAULT_ASSETS / "models" / "embeddinggemma-2"
 _MAX_TOKENS = 2048
 _THREADS = 4
 _IDLE_SECONDS = 600

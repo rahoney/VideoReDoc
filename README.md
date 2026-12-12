@@ -271,7 +271,7 @@ flowchart TD
 | **Node.js** | **20.19+ or 22.12+** | Builds the web UI and runs GFM export link rewriting |
 | **Media Tools** | **FFmpeg 9 / ffprobe** | Must include WebP encoder and be on `PATH` |
 | **GPU (Recommended)** | **NVIDIA GPU (4 GiB+ VRAM)** + **CUDA 12+ driver** | Minimum CUDA 12 (compatible with CUDA 13/14 drivers; `setup_assets.py` provides CUDA 12/13 `llama-server` binaries; CPU fallback supported) |
-| **Disk Space** | **~8–10 GB free** | Includes ~6.4 GB of local models & runtimes in `data/o-assets/` |
+| **Disk Space** | **~8–10 GB free** | Includes ~6.4 GB of local models & runtimes in `data/assets/` |
 | **Audio Overview (optional)** | FFmpeg with `libmp3lame`, plus **Python 3.12** or **`uv`** and **9 GB** for local voices | Both engines require FFmpeg with `libmp3lame`. Only local voices require Python 3.12, PyTorch (~6.4 GB) and Qwen3-TTS (~2.4 GB), installed with `--with-audio`. An NVIDIA GPU speeds up local synthesis |
 | **Remote Synthesis CLI** | Signed-in **Codex CLI (`codex`)**, **Claude Code (`claude`)**, or **Antigravity CLI (`agy`)** | Required in your terminal `PATH` for the final text synthesis stage (no separate API key setup needed; `--prepare-only` runs completely offline without any remote CLI) |
 
@@ -285,7 +285,9 @@ git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc && ./scripts/install.sh
 ```
 
-[install.sh](scripts/install.sh) checks prerequisites (Python 3.14, FFmpeg, Node.js, GPU, AI CLIs), creates `.venv`, registers `vrd` / `videoredoc`, downloads & SHA-256 verifies local AI assets (`data/o-assets/`, ~6.4 GB) via [setup_assets.py](scripts/setup_assets.py), auto-configures GPU OCR when an NVIDIA GPU is detected, builds the web UI, and on WSL2 creates a **VideoReDoc** shortcut on the Windows Desktop. Run `./scripts/install.sh --check` anytime to inspect prerequisites without modifying files.
+Existing installations keep using `data/o-assets/` if it is the only asset directory. When both exist, `data/assets/` takes priority.
+
+[install.sh](scripts/install.sh) checks prerequisites (Python 3.14, FFmpeg, Node.js, GPU, AI CLIs), creates `.venv`, registers `vrd` / `videoredoc`, downloads & SHA-256 verifies local AI assets (`data/assets/`, ~6.4 GB) via [setup_assets.py](scripts/setup_assets.py), auto-configures GPU OCR when an NVIDIA GPU is detected, builds the web UI, and on WSL2 creates a **VideoReDoc** shortcut on the Windows Desktop. Run `./scripts/install.sh --check` anytime to inspect prerequisites without modifying files.
 
 | Option | Effect |
 |---|---|

@@ -27,7 +27,7 @@ from ..delivery import (
     _document_files, check_markdown_export_runtime, export, export_file_bytes, manifest_role_files,
 )
 from ..document import document, finish_document
-from ..plan_o.synthesis import UsageLimit
+from ..pipeline.synthesis import UsageLimit
 from ..storage import file_hash, write_json
 from ..subtitles import (
     export_subtitle_file, finish_subtitle, needs_translation, prepare_subtitle,

@@ -19,12 +19,11 @@ from ..config import (
     normalize_document_tags,
 )
 from ..media import probe
+from ..paths import DEFAULT_ASSETS
 from ..storage import digest, document_contract, output_lock, write_json
 from .local import extract, read_json
 from .route import Budget, checked_source, plan, split
 from .synthesis import call_cli, execute, write_bundle
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def configure(commands):
@@ -39,7 +38,7 @@ def configure(commands):
         "--duration", type=float, help="추출 JSON에 영상 길이가 없을 때 초 단위 길이"
     )
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--assets", type=Path, default=ROOT / "data/o-assets")
+    parser.add_argument("--assets", type=Path, default=DEFAULT_ASSETS)
     parser.add_argument(
         "--prepare-only", action="store_true", help="추출 및 입력 경로 검사만 수행"
     )
@@ -72,7 +71,7 @@ def run(
     srt=None,
     duration=None,
     out=None,
-    assets=ROOT / "data/o-assets",
+    assets=DEFAULT_ASSETS,
     prepare_only=False,
     force_split=False,
     overlap_minutes=3,

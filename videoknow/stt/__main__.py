@@ -88,8 +88,8 @@ def transcribe(job):
         and stitched.stat().st_size
         and (job["ko_correction"] or use_ko_stock_lexicon)
     ):
-        from ..plan_o.route import Budget
-        from ..plan_o.synthesis import codex
+        from ..pipeline.route import Budget
+        from ..pipeline.synthesis import codex
 
         def review(prompt):
             response = codex(

@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None):
     cmd.add_argument('--out',type=Path,dest='destination',help='내보내기 대상 경로. 생략 시 설정의 내보내기 경로 사용')
     cmd.add_argument('--config',type=Path,help='내보내기 경로를 읽을 TOML 설정')
     cmd.add_argument('--partial',action='store_true',help='미검수 부분 결과로 명시')
-    from .plan_o.cli import configure as configure_analysis
+    from .pipeline.cli import configure as configure_analysis
     configure_analysis(commands)
     from .document import configure as configure_document, document
     configure_document(commands)
@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None):
         elif command == "subtitle":
             checks = run_subtitle_cli(**args, progress=lambda s: print(s, file=sys.stderr, flush=True))
         elif command == "analyze-document":
-            from .plan_o.cli import run as analyze_document
+            from .pipeline.cli import run as analyze_document
             checks = analyze_document(**args)
         elif command in ('search','export'):
             from .delivery import search, export

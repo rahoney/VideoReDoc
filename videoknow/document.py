@@ -14,15 +14,15 @@ from .config import (
     DOCUMENT_TAGS,
     OCR_LANGUAGES,
     OUTPUT_LANGUAGES,
-    ROOT,
     SPEECH_LANGUAGES,
     SYNTHESIS_MODELS,
     normalize_document_tags,
     synthesis_model,
 )
 from .media import probe, probe_media
-from .plan_o.cli import run as analyze_document
-from .plan_o.local import capture_candidates
+from .paths import DEFAULT_ASSETS, resolve_stt_model
+from .pipeline.cli import run as analyze_document
+from .pipeline.local import capture_candidates
 from .storage import digest, document_contract, file_hash, output_lock
 from .stt import transcript
 
@@ -69,7 +69,7 @@ def configure(commands):
     parser.add_argument(
         "--stt-model", default="large-v3", help="설치된 모델 이름 또는 로컬 가중치 경로"
     )
-    parser.add_argument("--assets", type=Path, default=ROOT / "data/o-assets")
+    parser.add_argument("--assets", type=Path, default=DEFAULT_ASSETS)
     parser.add_argument("--synthesis-profile", choices=SYNTHESIS_MODELS, default=DEFAULT_SYNTHESIS,
                         help="최종 문서 정리에 사용할 CLI 모델")
     parser.add_argument(
@@ -116,7 +116,7 @@ def document(
     stt_python=None,
     stt_model="large-v3",
     synthesis_profile=DEFAULT_SYNTHESIS,
-    assets=ROOT / "data/o-assets",
+    assets=DEFAULT_ASSETS,
     prepare_only=False,
     sample_seconds=None,
     document_tags=None,
@@ -166,8 +166,7 @@ def document(
     existing_contract = document_contract(out)
     allow_unknown_tags = tag_hint is not None or existing_contract.is_file()
     normalized_tags = normalize_document_tags(document_tags, allow_unknown=allow_unknown_tags)
-    if stt_model == "large-v3" and (Path(assets) / "stt" / stt_model).is_dir():
-        stt_model = str(Path(assets) / "stt" / stt_model)
+    stt_model = resolve_stt_model(assets, stt_model)
     if srt is not None:
         duration = probe(video)
         media = None

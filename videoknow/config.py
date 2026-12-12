@@ -10,9 +10,9 @@ import tomllib
 from typing import Any
 
 from .custom_ai import custom_providers
+from .paths import ROOT as ROOT
 from .storage import atomic_text
 
-ROOT = Path(__file__).resolve().parents[1]
 DOCUMENT_MODEL = "gpt-6.2-sol"
 DEFAULT_SYNTHESIS = "codex"
 # code: (english_name, japanese_name_for_format, native_label)

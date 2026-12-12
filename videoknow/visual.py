@@ -20,7 +20,6 @@ from .config import (
     DEFAULT_SYNTHESIS,
     OCR_LANGUAGES,
     OUTPUT_LANGUAGES,
-    ROOT,
     SPEECH_LANGUAGES,
     document_tag_prompt_hint,
     has_document_tags,
@@ -29,8 +28,9 @@ from .config import (
     synthesis_model,
 )
 from .media import prepare_frames, probe, probe_media
-from .plan_o.encoding import representation
-from .plan_o.local import (
+from .paths import DEFAULT_ASSETS, resolve_stt_model
+from .pipeline.encoding import representation
+from .pipeline.local import (
     ask,
     frame_observations,
     gpu_ocr_enabled,
@@ -38,9 +38,9 @@ from .plan_o.local import (
     resolve_ocr_language,
     server as local_vlm_server,
 )
-from .plan_o.local_prompts import CLASSIFY_SCHEMA
-from .plan_o.route import Budget, InputLimit, bounds_data
-from .plan_o.synthesis import call_cli
+from .pipeline.local_prompts import CLASSIFY_SCHEMA
+from .pipeline.route import Budget, InputLimit, bounds_data
+from .pipeline.synthesis import call_cli
 from .storage import atomic_text, digest, document_contract, file_hash, output_lock, write_json
 from .stt import transcript
 
@@ -1045,7 +1045,7 @@ def visual_candidate_times(video: Path, duration: float, *, sample_seconds: int 
         raw.append(math.floor(max(0.0, duration - 1.0) * 10) / 10)
         return _downsample_times(raw, duration)
 
-    from .plan_o.visual import decode_window, persistent_edge_mask, state_candidates
+    from .pipeline.visual import decode_window, persistent_edge_mask, state_candidates
 
     settings = {
         "minimum_hold_seconds": 2.5,
@@ -1094,7 +1094,7 @@ def _visual_windows(duration: float, cues: list[dict], *, max_window_sec: float 
     """Split long videos into <=25-minute visual study chapters on speech pauses."""
     if duration <= max_window_sec + 180.0:
         return [{"start": 0.0, "stop": duration, "read_start": 0.0, "route": "g2", "part": False}]
-    from .plan_o.route import boundary
+    from .pipeline.route import boundary
 
     windows: list[dict] = []
     start = 0.0
@@ -1130,7 +1130,7 @@ def prepare_visual(
     stt_python=None,
     stt_model: str = "large-v3",
     synthesis_profile: str = DEFAULT_SYNTHESIS,
-    assets=ROOT / "data/o-assets",
+    assets=DEFAULT_ASSETS,
     sample_seconds: int | None = None,
     document_tags=None,
     tag_hint: str | None = None,
@@ -1163,8 +1163,7 @@ def prepare_visual(
         raise ValueError("기존 자막 사용 시 전사·교정 옵션을 제거하세요")
 
     normalized_tags = normalize_document_tags(document_tags, allow_unknown=tag_hint is not None)
-    if stt_model == "large-v3" and (Path(assets) / "stt" / stt_model).is_dir():
-        stt_model = str(Path(assets) / "stt" / stt_model)
+    stt_model = resolve_stt_model(assets, stt_model)
     if srt is not None:
         duration = probe(video)
         media = None

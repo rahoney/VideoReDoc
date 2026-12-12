@@ -13,7 +13,6 @@ import pysrt
 from .config import (
     DEFAULT_SYNTHESIS,
     OUTPUT_LANGUAGES,
-    ROOT,
     SPEECH_LANGUAGES,
     SUBTITLE_LANGUAGES,
     SYNTHESIS_MODELS,
@@ -22,8 +21,9 @@ from .config import (
     synthesis_model,
 )
 from .media import probe, probe_media
-from .plan_o.route import Budget
-from .plan_o.synthesis import call_cli
+from .paths import DEFAULT_ASSETS, resolve_stt_model
+from .pipeline.route import Budget
+from .pipeline.synthesis import call_cli
 from .storage import atomic_text, file_hash, output_lock, write_json
 from .stt import transcript
 
@@ -428,7 +428,7 @@ def prepare_subtitle(
     stt_python: Path | None = None,
     stt_model: str = "large-v3",
     synthesis_profile: str = DEFAULT_SYNTHESIS,
-    assets: Path = ROOT / "data/o-assets",
+    assets: Path = DEFAULT_ASSETS,
     document_tags: dict | None = None,
     progress=lambda stage: None,
     stage=None,
@@ -444,8 +444,7 @@ def prepare_subtitle(
         raise ValueError("지원하지 않는 오디오 프리셋입니다")
     if not video.is_file():
         raise ValueError(f"영상 파일을 찾을 수 없습니다: {video}")
-    if stt_model == "large-v3" and (Path(assets) / "stt" / stt_model).is_dir():
-        stt_model = str(Path(assets) / "stt" / stt_model)
+    stt_model = resolve_stt_model(assets, stt_model)
 
     normalized_tags = normalize_document_tags(document_tags)
     if srt is not None:
@@ -589,7 +588,7 @@ def configure(commands):
     )
     parser.add_argument("--stt-python", type=Path)
     parser.add_argument("--stt-model", default="large-v3")
-    parser.add_argument("--assets", type=Path, default=ROOT / "data/o-assets")
+    parser.add_argument("--assets", type=Path, default=DEFAULT_ASSETS)
     parser.add_argument(
         "--synthesis-profile", choices=SYNTHESIS_MODELS, default=DEFAULT_SYNTHESIS
     )
@@ -607,7 +606,7 @@ def run_subtitle_cli(
     allow_embedded_subtitles: bool = False,
     stt_python: Path | None = None,
     stt_model: str = "large-v3",
-    assets: Path = ROOT / "data/o-assets",
+    assets: Path = DEFAULT_ASSETS,
     synthesis_profile: str = DEFAULT_SYNTHESIS,
     progress=lambda stage: None,
 ) -> dict:

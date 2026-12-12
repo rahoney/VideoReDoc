@@ -37,8 +37,9 @@ from ..document_notes import reader_note
 from ..embedding import Embedder
 from ..library_search import CHAT_TASKS, ChatStore, LibraryIndex, ask_chat_model, sanitize_artifact_name, stream_library_chat
 from ..media import executable
-from ..plan_o.local import ocr_cuda_available, ocr_files, runtime_files
-from ..plan_o.synthesis import CLI_HEALTH_PROBES, ping_cli
+from ..paths import DEFAULT_ASSETS
+from ..pipeline.local import ocr_cuda_available, ocr_files, runtime_files
+from ..pipeline.synthesis import CLI_HEALTH_PROBES, ping_cli
 from ..share import TARGETS as SHARE_TARGETS, ShareError, ShareSettings, check as share_check, send as share_send
 from .jobs import (
     Jobs, checked_file, progress_bars, read, stage_records, submission_options,
@@ -181,7 +182,7 @@ def code_stamp(root=ROOT) -> float:
     return max((p.stat().st_mtime for p in paths if p.is_file()), default=0.0)
 
 
-def check_local_resources(assets=ROOT / "data/o-assets"):
+def check_local_resources(assets=DEFAULT_ASSETS):
     errors = []
     for tool in ("ffmpeg", "ffprobe"):
         try:
@@ -456,7 +457,7 @@ class Workspace:
             and not path.name.startswith(".") and is_export_bundle(path)
         }
 
-    def preflight(self, items, *, assets=ROOT / "data/o-assets"):
+    def preflight(self, items, *, assets=DEFAULT_ASSETS):
         if not isinstance(items, list) or not items:
             raise ValueError("점검할 작업 목록이 필요합니다")
         has_doc_items = any(

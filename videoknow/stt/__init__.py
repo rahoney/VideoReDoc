@@ -12,6 +12,7 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
+from .. import pipeline
 from ..assemble import read_srt
 from ..config import ROOT
 from ..media import TEXT_SUBTITLE_CODECS, executable, probe_media
@@ -444,9 +445,9 @@ def transcript(
                     },
                 )
                 if settings["ko_correction"]:
-                    o_dir = STT.parent / "plan_o"
+                    pipeline_dir = Path(pipeline.__file__).parent
                     identity["correction_runtime"] = {
-                        p.name: file_hash(p) for p in sorted(o_dir.glob("*.py"))
+                        p.name: file_hash(p) for p in sorted(pipeline_dir.glob("*.py"))
                     }
     if contract.exists() and json.loads(contract.read_text()) != identity:
         raise ValueError(
