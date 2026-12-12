@@ -71,7 +71,15 @@ def tts_python():
         if (env / ".ready").is_file() and all((model / name).is_file() for name in
                                                ("model.safetensors", "speech_tokenizer/model.safetensors")):
             candidates.append(env / "bin/python")
-    candidates.append(ROOT / ".venv-tts/bin/python")
+    # Legacy and manual installs have no marker. Check the package layout without
+    # importing PyTorch or starting a subprocess on each settings poll.
+    env = ROOT / (".venv-tts-alt" if (ROOT / ".venv-tts-alt-active").is_file() else ".venv-tts")
+    packages = env / "lib/python3.12/site-packages"
+    required = ("pip/__init__.py", "torch/__init__.py", "torchaudio/__init__.py",
+                "qwen_tts/__init__.py", "soundfile.py")
+    if (not (env / ".installing").exists() and (env / "pyvenv.cfg").is_file()
+            and all((packages / item).is_file() for item in required)):
+        candidates.append(env / "bin/python")
     parents = Path(sys.executable).parents
     if len(parents) > 2:
         candidates.append(parents[2] / "tts/bin/python")

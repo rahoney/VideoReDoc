@@ -322,6 +322,10 @@ bash scripts/install.sh
 
 **업데이트**할 때는 작업을 마치고 서버를 종료하세요. Mac에서는 메뉴 막대 **VRD → VideoReDoc 종료**를 선택합니다. 기존 저장소에서 `git pull --ff-only` 후 `bash scripts/install.sh`를 다시 실행하세요.
 
+영상 처리·저장 작업이 실행 또는 대기 중이면 설치를 중단합니다. Mac에서는 앱이 열려 있어도 중단하며, 설치 실패 시 백업한 실행 환경과 모델을 복원합니다. 실행 아이콘 자동 복원까지 실패하면 바탕화면의 **VideoReDoc Recovery …** 폴더에 `previous.app`이 남습니다.
+
+WSL2와 Linux에서는 음성 환경 두 개를 저장할 공간이 필요합니다. 패키지 검사와 모델 다운로드를 마친 뒤에만 `.venv-tts`와 `.venv-tts-alt` 사이를 전환합니다. 설치가 실패하면 Python 3.12의 venv 또는 `uv`를 준비하고 같은 명령을 다시 실행하세요. Python이나 pip가 손상된 환경은 `.venv-tts.incomplete.*`에 보존합니다.
+
 | 설치 옵션 | 동작 |
 |---|---|
 | `--check` | `bash scripts/install.sh --check`로 현재 도구만 점검 |

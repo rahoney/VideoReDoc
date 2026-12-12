@@ -4,6 +4,10 @@
 !.env.example
 .venv/
 .venv-tts/
+.venv-tts-alt/
+.venv-tts-alt-active
+.venv-tts.incomplete.*/
+.vrd-backup-*/
 .venv-mlx-tts/
 venv/
 
@@ -31,6 +35,9 @@ AGENTS.md
 docs/
 eval/
 tests/
+!/tests/
+/tests/*
+!/tests/test_installation.py
 scripts/docs.py
 *.sqlite
 *.sqlite-journal

@@ -287,6 +287,10 @@ For final documents and chat scripts, sign in to Codex CLI, Claude Code or Antig
 
 **To update**, finish active jobs and stop the server. On Mac, quit VideoReDoc from the **VRD** menu. In the checkout, run `git pull --ff-only` followed by `bash scripts/install.sh`.
 
+The installer stops while video processing or export jobs are running or queued. On Mac, it also checks that the app is closed and restores the backed-up runtime and models on failure. If restoring the launcher also fails, look for `previous.app` in the **VideoReDoc Recovery …** folder on your desktop.
+
+On WSL2 and Linux, allow disk space for two voice environments. Updates switch between `.venv-tts` and `.venv-tts-alt` only after package checks and model download succeed. Retry with Python 3.12 venv support or `uv`. Environments with broken Python or pip are preserved under `.venv-tts.incomplete.*`.
+
 | Option | Effect |
 |---|---|
 | `--check` | Run `bash scripts/install.sh --check` to check tools without installing |

@@ -1,4 +1,5 @@
 """Build a small local Finder launcher without bundling model weights or secrets."""
+from contextlib import suppress
 from pathlib import Path
 import os
 import plistlib
@@ -22,6 +23,29 @@ def runtime_path():
     paths.extend([Path.home() / ".local/bin", "/opt/homebrew/bin", "/usr/local/bin",
                   "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
     return os.pathsep.join(dict.fromkeys(map(str, paths)))
+
+
+def publish(app, target):
+    if not target.exists():
+        app.rename(target)
+        return
+    # Keep the old bundle outside the disposable build tree until replacement succeeds.
+    recovery = Path(tempfile.mkdtemp(dir=target.parent, prefix="VideoReDoc Recovery "))
+    previous = recovery / "previous.app"
+    try:
+        target.rename(previous)
+        try:
+            app.rename(target)
+        except BaseException:
+            try:
+                previous.rename(target)
+            except BaseException as exc:
+                raise RuntimeError(f"이전 앱을 자동 복원하지 못했습니다. 보존 위치 {previous}") from exc
+            raise
+        shutil.rmtree(previous, ignore_errors=True)
+    finally:
+        with suppress(OSError):
+            recovery.rmdir()  # Only remove an empty directory.
 
 
 def build_app(desktop):
@@ -52,15 +76,7 @@ def build_app(desktop):
                         "-o", contents / "MacOS/VideoReDoc"], check=True)
         subprocess.run(["/usr/bin/codesign", "--sign", "-", "--force", app], check=True)
         subprocess.run(["/usr/bin/codesign", "--verify", "--strict", app], check=True)
-        previous = Path(tmp) / "previous.app"
-        if target.exists():
-            target.rename(previous)
-        try:
-            app.rename(target)
-        except BaseException:
-            if previous.exists():
-                previous.rename(target)
-            raise
+        publish(app, target)
     print(f"설치 완료 · {target}")
 
 
