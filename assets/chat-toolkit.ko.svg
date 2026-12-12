@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 600" width="1120" height="600" font-family="'Pretendard', 'Noto Sans KR', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+<rect width="1120" height="600" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="32" y="40" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">1  대화가 읽는 자료</text>
+<rect x="32" y="64" width="300" height="92" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="78" width="4" height="64" rx="2" fill="#0d9488"/>
+<text x="52" y="94" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">영상 문서</text>
+<text x="52" y="118" fill="#334155" font-size="12" font-weight="400" text-anchor="start">지식화·시각화 문서를</text>
+<text x="52" y="137" fill="#334155" font-size="12" font-weight="400" text-anchor="start">단어와 의미로 검색</text>
+<rect x="32" y="168" width="300" height="92" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="182" width="4" height="64" rx="2" fill="#0d9488"/>
+<text x="52" y="198" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">영상 묶음</text>
+<text x="52" y="222" fill="#334155" font-size="12" font-weight="400" text-anchor="start">함께 이야기할 영상들을</text>
+<text x="52" y="241" fill="#334155" font-size="12" font-weight="400" text-anchor="start">이름 붙여 저장</text>
+<rect x="32" y="272" width="300" height="92" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="286" width="4" height="64" rx="2" fill="#0d9488"/>
+<text x="52" y="302" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">파일·링크 첨부</text>
+<text x="52" y="326" fill="#334155" font-size="12" font-weight="400" text-anchor="start">PDF · Word · PowerPoint · Excel · HWPX</text>
+<text x="52" y="345" fill="#334155" font-size="12" font-weight="400" text-anchor="start">EPUB · 텍스트 · 그림(OCR) · 웹 페이지</text>
+<rect x="32" y="376" width="300" height="92" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="390" width="4" height="64" rx="2" fill="#0d9488"/>
+<text x="52" y="406" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">대화 지침</text>
+<text x="52" y="430" fill="#334155" font-size="12" font-weight="400" text-anchor="start">말투·길이·형식·역할을</text>
+<text x="52" y="449" fill="#334155" font-size="12" font-weight="400" text-anchor="start">한 번 적어 두면 모든 대화에 적용</text>
+<path d="M344 272 L372 272" stroke="#0d9488" stroke-width="3" stroke-linecap="round"/><path d="M362 263 L373 272 L362 281" fill="none" stroke="#0d9488" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="384" y="40" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">2  만들기 메뉴: 고른 대상으로 한 번에</text>
+<rect x="384" y="64" width="380" height="112" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="400" y="90" fill="#0f766e" font-size="13" font-weight="700" text-anchor="start">정리</text>
+<rect x="400.0" y="102" width="168.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="484.0" y="120.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">내용 요약</text>
+<rect x="580.0" y="102" width="168.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="664.0" y="120.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">상세 정리</text>
+<rect x="400.0" y="138" width="168.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="484.0" y="156.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">브리핑 보고서</text>
+<rect x="580.0" y="138" width="168.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="664.0" y="156.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">Q&amp;A</text>
+<rect x="384" y="188" width="380" height="140" rx="12" fill="#f0fdfa" stroke="#0d9488"/>
+<text x="400" y="214" fill="#0f766e" font-size="13" font-weight="700" text-anchor="start">듣기</text>
+<rect x="400.0" y="226" width="168.0" height="28" rx="14" fill="#ffffff" stroke="#0d9488"/>
+<text x="484.0" y="244.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">오디오 개요</text>
+<rect x="580.0" y="226" width="168.0" height="28" rx="14" fill="#ffffff" stroke="#0d9488"/>
+<text x="664.0" y="244.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">오디오 브리핑</text>
+<rect x="400.0" y="262" width="168.0" height="28" rx="14" fill="#ffffff" stroke="#0d9488"/>
+<text x="484.0" y="280.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">오디오 인터뷰</text>
+<rect x="580.0" y="262" width="168.0" height="28" rx="14" fill="#ffffff" stroke="#0d9488"/>
+<text x="664.0" y="280.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">오디오 토론</text>
+<text x="400" y="314" fill="#0f766e" font-size="12" font-weight="600" text-anchor="start">내 PC GPU의 음성 모델로 MP3 생성</text>
+<rect x="384" y="340" width="380" height="80" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="400" y="366" fill="#0f766e" font-size="13" font-weight="700" text-anchor="start">시각</text>
+<rect x="400.0" y="378" width="108.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="454.0" y="396.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">슬라이드</text>
+<rect x="520.0" y="378" width="108.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="574.0" y="396.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">마인드맵</text>
+<rect x="640.0" y="378" width="108.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="694.0" y="396.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">인포그래픽</text>
+<rect x="384" y="432" width="380" height="80" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="400" y="458" fill="#0f766e" font-size="13" font-weight="700" text-anchor="start">학습</text>
+<rect x="400.0" y="470" width="108.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="454.0" y="488.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">플래시카드</text>
+<rect x="520.0" y="470" width="108.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="574.0" y="488.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">퀴즈</text>
+<rect x="640.0" y="470" width="108.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="694.0" y="488.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">학습하기</text>
+<path d="M776 272 L804 272" stroke="#0d9488" stroke-width="3" stroke-linecap="round"/><path d="M794 263 L805 272 L794 281" fill="none" stroke="#0d9488" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="816" y="40" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">3  저장과 보내기</text>
+<rect x="816" y="64" width="272" height="168" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="832" y="92" fill="#0f766e" font-size="13" font-weight="700" text-anchor="start">앱에서 저장</text>
+<circle cx="838" cy="118" r="3" fill="#0d9488"/>
+<text x="850" y="122" fill="#334155" font-size="12" font-weight="400" text-anchor="start">PNG / SVG — 다이어그램, 인포그래픽</text>
+<circle cx="838" cy="146" r="3" fill="#0d9488"/>
+<text x="850" y="150" fill="#334155" font-size="12" font-weight="400" text-anchor="start">HTML — 슬라이드 (전체 화면)</text>
+<circle cx="838" cy="174" r="3" fill="#0d9488"/>
+<text x="850" y="178" fill="#334155" font-size="12" font-weight="400" text-anchor="start">MP3 — 오디오</text>
+<circle cx="838" cy="202" r="3" fill="#0d9488"/>
+<text x="850" y="206" fill="#334155" font-size="12" font-weight="400" text-anchor="start">Markdown — 모든 답변 복사</text>
+<rect x="816" y="244" width="272" height="220" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="832" y="272" fill="#0f766e" font-size="13" font-weight="700" text-anchor="start">답변 보내기</text>
+<rect x="832" y="288" width="116" height="30" rx="15" fill="#f0fdfa" stroke="#0d9488"/>
+<text x="890" y="307.5" fill="#0f766e" font-size="12.5" font-weight="700" text-anchor="middle">Slack</text>
+<rect x="956" y="288" width="116" height="30" rx="15" fill="#f0fdfa" stroke="#0d9488"/>
+<text x="1014" y="307.5" fill="#0f766e" font-size="12.5" font-weight="700" text-anchor="middle">Discord</text>
+<rect x="832" y="328" width="116" height="30" rx="15" fill="#f0fdfa" stroke="#0d9488"/>
+<text x="890" y="347.5" fill="#0f766e" font-size="12.5" font-weight="700" text-anchor="middle">Telegram</text>
+<rect x="956" y="328" width="116" height="30" rx="15" fill="#f0fdfa" stroke="#0d9488"/>
+<text x="1014" y="347.5" fill="#0f766e" font-size="12.5" font-weight="700" text-anchor="middle">Notion</text>
+<text x="832" y="398" fill="#64748b" font-size="11.5" font-weight="400" text-anchor="start">오디오 파일은 Discord·Telegram에</text>
+<text x="832" y="418" fill="#64748b" font-size="11.5" font-weight="400" text-anchor="start">함께 전송 (서비스 용량 한도 안에서)</text>
+<rect x="32" y="534" width="1056" height="38" rx="10" fill="#0f172a" fill-opacity="0.9"/>
+<text x="560.0" y="558" fill="#ffffff" font-size="12.5" font-weight="600" text-anchor="middle">모든 답변에 출처 표시: [1] 영상 구간 · [W1] 웹 페이지 · [F1] 첨부 — 마우스를 올리면 미리보기</text>
+</svg>

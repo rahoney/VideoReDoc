@@ -55,6 +55,10 @@ Generate only the subtitles (`.srt`), in the original language or translated int
 
 Passing documents to an AI one by one gets hard to manage as videos accumulate. The built-in AI chat lets you ask which video contains what, then talk about that video directly. It searches by meaning as well as by words, so a question phrased differently from the video can still find the right part. The search runs on your PC: questions on the CPU, and new documents are indexed on the GPU while no video is being processed.
 
+### Make, listen, and share: turning documents into study material
+
+From the chat's **Make** menu, one click turns the chosen videos into a summary, detailed notes, a briefing report, Q&A, slides, a mind map, an infographic, flashcards, a quiz, or a guided study session. Audio overviews, briefings, interviews, and debates are spoken by a local voice model on your GPU and saved as MP3. You can attach your own files and web pages to a conversation, save groups of videos as named sets, and send any answer to Slack, Discord, Telegram, or Notion.
+
 ### Processed on your PC, with the AI you choose
 
 Videos, audio, and captured frames are processed only on your PC and are never uploaded to the cloud. Only compact text (transcripts, OCR text, short visual notes) is sent to the AI. Use signed-in AI CLIs (Codex, Claude, Antigravity), API models (OpenAI-compatible, Anthropic, Gemini), or local LLMs (Ollama, LM Studio).
@@ -72,7 +76,7 @@ Switch modes at the top of the **Workspace**, then search and converse with your
 | 📘 **Knowledge Document** | Lossless-intent archiving, fact-checked study, and feeding grounded context to AI | `knowledge.md`, `data.json`, `evidence.jsonl`, `images/*.webp`, `graphs.html` |
 | 🎨 **Visual Study Document** | Fast, magazine-style reading for **study, briefing, and team sharing** with inline slides & lightbox zoom | responsive `visual.html`, `visual.json`, `images/*.webp` |
 | 🎬 **Subtitle Generator (`.srt`)** | Standalone `.srt` extraction or 12-language timestamp-preserving translation | `<video>.<lang>.srt` in export root |
-| 💬 **Library Search & AI Chat** | Asking questions, comparing multiple videos, fact-checking, and generating charts/files | Chat answers with interactive charts, KPI cards, Mermaid diagrams, and `artifact:*` files saved to the export folder |
+| 💬 **Library Search & AI Chat** | Asking questions, comparing multiple videos, fact-checking, and turning documents into study material, audio, and shareable answers | Chat answers with interactive charts, KPI cards, and Mermaid diagrams; slides, flashcards, quizzes, infographics, and MP3 audio overviews from the **Make** menu; `artifact:*` files saved to the export folder |
 
 How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode).
 
@@ -94,7 +98,7 @@ How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode)
 
 ![VideoReDoc Web Workspace Preview](assets/gui-workspace.png)
 
-**Document Reader** — Time-indexed TOC, structured prose & tables, interactive source citation drawer, and Markdown/JSON/JSONL downloads.
+**Document Reader** — Time-indexed TOC, structured prose & tables, interactive source citation drawer, and 1-click `.zip` document bundle download.
 
 ![VideoReDoc Document Reader Preview](assets/gui-reader.png)
 
@@ -106,9 +110,25 @@ How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode)
 
 ![VideoReDoc Built-in AI Chat Preview](assets/gui-chat.png)
 
+### AI Chat Toolkit
+
+> The chat reads your video documents plus anything you attach, makes study material from them in one click, and lets you keep or send the result.
+
+![AI Chat toolkit: inputs, the Make menu, and where results go](assets/chat-toolkit.svg)
+
+| Feature | What it does |
+|---|---|
+| 🧰 **Make menu** | Reads every section of the chosen videos, not just search hits (an outline of each video when the whole library is the target). **Write**: Summary · Detailed notes · Briefing report · Q&A. **Visual**: Slides (full screen, save as HTML) · Mind map (save PNG/SVG) · Infographic poster (save PNG/SVG). **Learn**: Flip-card flashcards · Scored multiple-choice quiz · *Study with me* (a tutor that asks one question at a time). |
+| 🎧 **Audio overview** | **Listen**: a two-host overview, a one-voice news-style briefing, an interview, or a three-voice debate. The script is written by the chat model and spoken by a local voice model (Qwen3-TTS) on your GPU, then saved as MP3. Audio waits while videos are being processed so the two never share the GPU. Requires `./scripts/install.sh --with-audio`. |
+| 📎 **Attachments** | Attach files or links to a conversation and cite them as `[F1]`, `[F2]`: PDF (scanned pages via OCR), Word, PowerPoint, Excel, HWPX, EPUB, HTML, any text file, images (local OCR), and web pages. Up to 20 per conversation and 30 MB per file; only the extracted text is kept, and deleting the conversation deletes it. |
+| 🗂️ **Video sets & target** | Choose which videos a chat is about, or save a group as a named set (e.g. a lecture series) and pick it again later. Sets follow re-made documents and point out videos that were deleted. |
+| 📤 **Send an answer** | Send any answer to **Slack**, **Discord** (webhook), **Telegram** (bot), or **Notion** (each answer becomes a page). Long answers are split into several messages, and an audio overview's MP3 goes along to Discord and Telegram within their size limits. Connection details stay in a file on your PC that only you can read. |
+| 📝 **Chat instructions** | Write standing instructions once (tone, length, format, role, focus; up to 2,000 characters) and every chat follows them. |
+| 🔎 **Citation preview** | Hover a `[1]`, `[W1]`, or `[F1]` mark to preview the cited video section, web page, or attachment. |
+
 ### Output Files
 
-Completed **Knowledge Document** jobs output a clean, reader-facing package separated from temporary logs/intermediate caches, and automatically sync to Windows `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` by default. **Subtitle Generator** jobs export a single `<video>.<lang>.srt` file directly into the export folder root (with automatic `-2`, `-3` collision safety and 1-click download in the queue).
+Completed **Knowledge Document** jobs output a clean, reader-facing package separated from temporary logs/intermediate caches, and automatically sync to Windows `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` by default. Each document gets its own folder whose name starts with a mode prefix localized to its output language across all 12 languages — for example `[Knowledge Doc] <video>` / `[Visual Doc] <video>` in English or `[지식화 문서] <video>` / `[시각화 문서] <video>` in Korean — so the two kinds are easy to tell apart. In **Documents**, **Open Output Folder** opens it in Explorer and **Download Docs (.zip)** downloads `knowledge.md`, `data.json`, and `evidence.jsonl` in one file. **Subtitle Generator** jobs export a single `<video>.<lang>.srt` file directly into the export folder root (with automatic `-2`, `-3` collision safety and 1-click download in the queue).
 
 ```text
 <export folder>/
@@ -150,7 +170,9 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 <tr><td>✅ <b>Source Citations, Auto-Repair &amp; Fact Checks</b></td><td>3-pass grounded synthesis + <code>verify.py</code> for Knowledge docs; automatic <code>InputLimit</code> window splitting and JSON/schema repair across Knowledge, Visual, Subtitle, and Custom API jobs.</td></tr>
 <tr><td>🔌 <b>Built-in CLIs + UI Custom API / Local LLM Setup</b></td><td>Use signed-in <b>Codex</b> (<code>Sol / Terra / Luna</code>), <b>Antigravity</b> (<code>Carbon / Neon / Hydrogen</code>), and <b>Claude</b> (<code>Opus / Sonnet / Haiku</code>), OR add up to <b>3 Custom API / Local LLM slots</b> (OpenAI-compatible, Anthropic, Gemini, <b>Ollama / LM Studio</b>) directly from the <b>Model Setup</b> modal — <code>.env</code> is created/updated automatically with live connection tests.</td></tr>
 <tr><td>🌐 <b>Native Web Search &amp; Rich Visual Chat</b></td><td>Built-in CLIs use native web search (<code>codex --search</code>, Claude <code>WebSearch/WebFetch</code>, Antigravity <code>search_web</code>); Custom/Local LLMs use server-side keyless search (Exa → Parallel → Tavily → Wikipedia). Chat renders interactive charts, formulas, highlighted code, KPI cards, step cards, Mermaid 12 diagrams, colored callouts, and saves generated HTML/SVG/code files directly to your export folder.</td></tr>
-<tr><td>🖥️ <b>12-Language Web GUI &amp; Completion Chime</b></td><td>Full 12-language UI (incl. Arabic RTL), clean hash-free export folder names, mode filter pills, real-time CLI progress stages &amp; elapsed timer, and a pleasant Web Audio completion chime with a header mute/unmute toggle.</td></tr>
+<tr><td>🧰 <b>Make Menu &amp; Local Audio Overview</b></td><td>One click turns the chosen videos into summaries, notes, briefing reports, Q&amp;A, slides, mind maps, infographics, flashcards, quizzes, or a guided study session. Audio overviews, briefings, interviews, and debates are spoken by a local Qwen3-TTS voice model on your GPU and saved as MP3.</td></tr>
+<tr><td>📎 <b>Attachments, Video Sets &amp; Sharing</b></td><td>Attach PDFs, Office/HWPX/EPUB files, images (local OCR), and web pages to a chat; save groups of videos as named sets; send any answer to Slack, Discord, Telegram, or Notion; and set standing chat instructions once for every conversation.</td></tr>
+<tr><td>🖥️ <b>12-Language Web GUI &amp; Completion Chime</b></td><td>Full 12-language UI (incl. Arabic RTL), hash-free export folder names prefixed by document type, mode filter pills, real-time CLI progress stages &amp; elapsed timer, and a pleasant Web Audio completion chime with a header mute/unmute toggle.</td></tr>
 </tbody>
 </table>
 
@@ -177,7 +199,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | **Local / Private Videos** | ✅ Uploads audio/video to cloud | △ Mostly YouTube URLs or cloud upload | △ Cloud upload required; no local frame OCR | ✅ **Any local video** (`.mp4/.mkv/.mov`) processed 100% locally |
 | **On-Screen Charts, Code & UI** | ❌ Audio transcript only | ❌ Primarily transcript-based | ❌ Transcript/text-based | ✅ **Local OCR + VLM** preserves screen-only numbers, tables & slides |
 | **Privacy & File Ownership** | Cloud servers · usage limits | Cloud servers | Cloud servers | ✅ **Zero video/image uploads**; all files stay permanently on your PC |
-| **All-in-One Deliverables** | `.srt` / plain transcript | Web summary notes | Web Q&A / Audio overview | ✅ **3 modes + DB**: Knowledge Doc + Visual Briefing HTML + `.srt` + AI Chat |
+| **All-in-One Deliverables** | `.srt` / plain transcript | Web summary notes | Web Q&A / Audio overview | ✅ **3 modes + DB**: Knowledge Doc + Visual Briefing HTML + `.srt` + AI Chat with slides, quizzes, flashcards, infographics & local audio overviews |
 | **AI Model Freedom** | Fixed vendor engine | Fixed vendor models | Fixed vendor model | ✅ **Codex · Claude · Antigravity · Custom API · Local GPU LLM (Ollama)** |
 | **Cost & Limits** | Monthly subscription · minute caps | Monthly subscription · credit caps | Usage tiers · platform lock-in | Local GPU setup · **free open-source (AGPL v3)**, no minute/file limits |
 
@@ -192,12 +214,14 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | Layer | Languages, Frameworks & Models | Role & Design Notes |
 |---|---|---|
 | **Backend & Pipeline** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | Media probing, WebP frame extraction, persistent job queue, hash-verified resume |
-| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12, ECharts, KaTeX, highlight.js | 3-mode Workspace (**Knowledge / Subtitle / Visual**), document & visual viewer, word + meaning search, multi-thread AI Chat with interactive SVG charts/KPI/steps/Mermaid, Custom API/Local LLM `.env` setup modal, 12-language UI (incl. Arabic RTL), Web Audio completion chime |
+| **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12, ECharts, KaTeX, highlight.js | 3-mode Workspace (**Knowledge / Subtitle / Visual**), document & visual viewer, word + meaning search, multi-thread AI Chat with interactive SVG charts/KPI/steps/Mermaid, Make menu (slides, flashcards, quiz, infographic) with PNG/SVG export (`html-to-image`), Custom API/Local LLM `.env` setup modal, 12-language UI (incl. Arabic RTL), Web Audio completion chime |
 | **Local Speech-to-Text** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | Local STT by default (32s chunked VAD + gap re-ASR across 11 languages) with optional external `.srt` or embedded text subtitle fallback |
 | **Visual Change Gating** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120s grayscale change blocks + 30s sweep, corner PIP motion masking, multi-angle camera & ad merging |
 | **Local GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | Auto-switches between Korean and 50-language multilingual recognition models inside an isolated `spawn` CUDA worker (2 GiB VRAM cap, 100% VRAM release on exit, CPU fallback) |
 | **2-Stage Local VLMs** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | Stage 1 classifies `camera` vs `material`; Stage 2 extracts structured JSON facts & speech links only for `material` |
 | **Document Search** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | Splits finished documents into passages and ranks them by words and by meaning together; indexes new documents once in the background (GPU when idle, otherwise CPU) and keeps the index between runs |
+| **Local Text-to-Speech (optional)** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), PyTorch, `soundfile` in a separate Python 3.12 `.venv-tts`; FFmpeg `libmp3lame` | Speaks audio overview scripts by cloning the bundled reference voices (`videoknow/voices/`), one script at a time, and waits while videos are processed |
+| **Chat Attachments & Sharing** | `pypdf`, built-in DOCX/PPTX/XLSX/HWPX/EPUB readers, RapidOCR (CPU); Slack/Discord webhooks, Telegram Bot API, Notion API | Extracts text from attached files and pages (OCR for images and scanned PDF pages, kept off the GPU); formats answers for each service and splits long ones into messages |
 | **Remote & Custom LLMs** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **Custom API / Ollama** (`.env`, up to 3 slots) | Lossless OCR packing, auto-windowing, 3-pass synthesis, Claude 1h / Anthropic / Codex `seed + fork` prompt caching, native CLI web search + universal web fallback |
 | **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
 
@@ -208,7 +232,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | 📘 **Knowledge Document** | Full local STT + dense change detection + GPU OCR + 2-stage local VLMs (`MiniCPM-V` → `LFM3-VL`) + 3-pass grounded synthesis (`Ledger → Draft → Audit`) + `verify.py` |
 | 🎨 **Visual Study Document** | Lightweight 6-stage pipeline: STT + ≤40 keyframes + pixel similarity dedup + GPU OCR + strict `MiniCPM-V` slide gate (drops presenter faces/ads/outros, **skips heavy `LFM3-VL`** for ~20–30× faster visual prep) |
 | 🎬 **Subtitle Generator (`.srt`)** | Local STT only (zero remote AI calls for original language) or chunked JSON translation with automatic retry/binary-split |
-| 💬 **Library Search & AI Chat** | Word (SQLite FTS5, Korean/CJK) + meaning (local embedding model) search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + keyless web search for custom/local models; interactive charts, formulas, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export |
+| 💬 **Library Search & AI Chat** | Word (SQLite FTS5, Korean/CJK) + meaning (local embedding model) search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + keyless web search for custom/local models; interactive charts, formulas, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export; **Make** menu tasks read every section of the chosen documents (an outline of each video for the whole library), audio scripts are spoken by local TTS, and attached files are excerpted to fit each question |
 
 <details>
 <summary><b>Compact Dataflow Diagram (Mermaid)</b></summary>
@@ -248,6 +272,7 @@ flowchart TD
 | **Media Tools** | **FFmpeg 9 / ffprobe** | Must include WebP encoder and be on `PATH` |
 | **GPU (Recommended)** | **NVIDIA GPU (4 GiB+ VRAM)** + **CUDA 12+ driver** | Minimum CUDA 12 (compatible with CUDA 13/14 drivers; `setup_assets.py` provides CUDA 12/13 `llama-server` binaries; CPU fallback supported) |
 | **Disk Space** | **~8–10 GB free** | Includes ~6.4 GB of local models & runtimes in `data/o-assets/` |
+| **Audio Overview (optional)** | **Python 3.12** (`python3.12` on `PATH`) or **`uv`**, FFmpeg with `libmp3lame`, about **9 GB** more disk | Installed only with `--with-audio`: a separate `.venv-tts` with PyTorch (~6.4 GB) and the Qwen3-TTS model (~2.4 GB). An NVIDIA GPU is recommended; on CPU it is much slower |
 | **Remote Synthesis CLI** | Signed-in **Codex CLI (`codex`)**, **Claude Code (`claude`)**, or **Antigravity CLI (`agy`)** | Required in your terminal `PATH` for the final text synthesis stage (no separate API key setup needed; `--prepare-only` runs completely offline without any remote CLI) |
 
 > **💡 WSL Path Recommendation**: Clone and install inside the **Linux native filesystem** (e.g., `~/projects/VideoReDoc`), not `/mnt/c/...`. Frame extraction and model loading are drastically faster and avoid symlink/permission/file-lock issues. Only final exported packages are copied to your Windows folder.
@@ -260,7 +285,15 @@ git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc && ./scripts/install.sh
 ```
 
-[install.sh](scripts/install.sh) checks prerequisites (Python 3.14, FFmpeg, Node.js, GPU, AI CLIs), creates `.venv`, registers `vrd` / `videoredoc`, downloads & SHA-256 verifies local AI assets (`data/o-assets/`, ~6.4 GB) via [setup_assets.py](scripts/setup_assets.py), auto-configures GPU OCR when an NVIDIA GPU is detected, and builds the web UI. Run `./scripts/install.sh --check` anytime to inspect prerequisites without modifying files.
+[install.sh](scripts/install.sh) checks prerequisites (Python 3.14, FFmpeg, Node.js, GPU, AI CLIs), creates `.venv`, registers `vrd` / `videoredoc`, downloads & SHA-256 verifies local AI assets (`data/o-assets/`, ~6.4 GB) via [setup_assets.py](scripts/setup_assets.py), auto-configures GPU OCR when an NVIDIA GPU is detected, builds the web UI, and on WSL2 creates a **VideoReDoc** shortcut on the Windows Desktop. Run `./scripts/install.sh --check` anytime to inspect prerequisites without modifying files.
+
+| Option | Effect |
+|---|---|
+| `--with-audio` | Also installs the local voice model for audio overviews (`.venv-tts` + Qwen3-TTS, ~9 GB) |
+| `--skip-assets` | Skips downloading the ~6.4 GB local AI assets (and the TTS model weights) |
+| `--no-shortcut` | Does not create the Windows Desktop shortcut on WSL2 (`./scripts/create-shortcut.sh` creates it later; `--remove` deletes it) |
+| `--python PATH` | Uses a specific Python 3.14+ executable |
+| `--check` | Checks prerequisites only, without changes |
 
 <details>
 <summary><b>Manual Step-by-Step Setup</b></summary>
@@ -278,6 +311,11 @@ python3 scripts/setup_assets.py          # verify only: --check; after an update
 
 # 3. Build the local web workspace & document reader
 npm ci --prefix web && npm run build --prefix web
+
+# 4. (Optional) Local voice model for audio overviews, in its own Python 3.12 environment
+python3.12 -m venv .venv-tts
+.venv-tts/bin/python -m pip install torch torchaudio qwen-tts soundfile
+.venv-tts/bin/python -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-TTS-12Hz-0.6B-Base")'
 ```
 
 </details>
@@ -290,7 +328,7 @@ Next: see [Usage](#usage) to run your first video.
 
 ### 1. Local Web GUI (Recommended)
 
-- **Windows (WSL)**: Double-click **`Start VideoReDoc.cmd`** in the repository folder — it starts the local server and opens `http://localhost:8766` automatically (no extra setup required; if cloned in WSL Linux, open `\\wsl$\<Distro>\home\<user>\projects\VideoReDoc` in Explorer or pin a desktop shortcut).
+- **Windows (WSL)**: Double-click the **VideoReDoc** icon that the installer puts on the Desktop (runs `wsl.exe` directly with no UNC security warning; re-create anytime via `./scripts/create-shortcut.sh`), or **`Start VideoReDoc.cmd`** in the repository folder — it starts the local server and opens `http://localhost:8766` automatically.
 - **Linux / Terminal**:
   ```bash
   vrd gui
@@ -301,7 +339,16 @@ Next: see [Usage](#usage) to run your first video.
 
 Click **Model Setup** in the top bar (or edit `.env` using [.env.example](.env.example)) to add up to 3 custom endpoints — OpenAI-compatible APIs (DeepSeek, Qwen, OpenRouter, Groq, etc.), Anthropic, Gemini, or **Local LLMs (Ollama / LM Studio)** with no API key required. Custom/Local models can search the web with no key: the search text is sent to free public services (Exa, Parallel, Tavily, Wikipedia), which have usage limits. If you set `TAVILY_API_KEY` or `BRAVE_SEARCH_API_KEY` in `.env`, that service is tried first.
 
-### 3. CLI Quick Start
+### 3. AI Chat: Make, Attach, Listen & Share
+
+1. Open **Documents** → AI chat and choose the target: all videos, a few videos, or a saved set.
+2. Pick an item from **Make** (Write · Listen · Visual · Learn), or type a question. Use the paperclip to attach files or a link first if you want them included.
+3. Save what it made (PNG/SVG, slides as HTML, MP3), copy the answer, or press **Send** to post it to Slack, Discord, Telegram, or Notion. The first time, paste that service's webhook or token in the dialog; **Send a test message** checks the connection.
+4. To make every chat follow your preferences, open **Chat instructions** and write them once.
+
+Audio items stay disabled until `./scripts/install.sh --with-audio` has installed the voice model. Updating VideoReDoc while it runs shows a notice to restart it, so the server and the screen run the same version.
+
+### 4. CLI Quick Start
 
 Pass a video path directly to `vrd` — no subcommand required:
 
@@ -358,4 +405,4 @@ vrd search library/seminar "timeout"
 
 VideoReDoc is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
 
-External models and runtime binaries downloaded at install time by [setup_assets.py](scripts/setup_assets.py) (`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`) are not bundled in this repository and remain subject to their respective upstream licenses.
+External models and runtime binaries downloaded at install time by [setup_assets.py](scripts/setup_assets.py) (`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`) are not bundled in this repository and remain subject to their respective upstream licenses. The same applies to the Qwen3-TTS model and PyTorch installed by `--with-audio`. The reference voices in `videoknow/voices/` are synthetic voices designed with Qwen3-TTS VoiceDesign, not recordings of real people.

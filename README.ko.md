@@ -55,6 +55,10 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 
 문서를 하나씩 AI에 전달하는 방식은 영상이 늘수록 관리하기 어려워집니다. 내장 AI 대화 메뉴에서는 "어떤 영상에 무엇이 있는지" 검색을 요청하고, 찾은 영상을 두고 바로 대화할 수 있습니다. 낱말뿐 아니라 의미로도 찾기 때문에 영상과 다른 표현으로 물어도 해당 부분을 찾을 수 있습니다. 검색은 내 PC에서 실행됩니다. 질문은 CPU로 처리하고, 새 문서는 영상 처리가 없을 때 GPU로 색인합니다.
 
+### 만들기·듣기·보내기: 문서를 학습 자료로
+
+대화창의 **만들기** 메뉴에서 고른 영상을 클릭 한 번으로 내용 요약, 상세 정리, 브리핑 보고서, Q&A, 슬라이드, 마인드맵, 인포그래픽, 플래시카드, 퀴즈, 학습하기(대화형 학습)로 만들 수 있습니다. 오디오 개요·브리핑·인터뷰·토론은 내 PC GPU의 음성 모델이 읽어 MP3로 저장합니다. 대화에 내 파일과 웹 페이지를 첨부하고, 자주 함께 보는 영상을 묶음으로 저장하고, 답변을 Slack·Discord·Telegram·Notion으로 보낼 수도 있습니다.
+
 ### 내 PC에서 처리, 내가 고르는 AI
 
 영상, 오디오, 화면 이미지는 모두 PC에서만 처리되며 클라우드로 올라가지 않습니다. AI에는 정리된 텍스트(대사, 화면 글자, 짧은 시각 메모)만 전달됩니다. AI는 로그인된 AI CLI(Codex·Claude·Antigravity)뿐 아니라 API 모델(OpenAI 호환·Anthropic·Gemini)과 로컬 LLM(Ollama·LM Studio)도 쓸 수 있습니다.
@@ -72,7 +76,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | 📘 **지식화 문서** | 누락 없는 정밀 아카이빙, 수치 검증, 대화형 AI에 근거 자료로 전달 | `knowledge.md`, `data.json`, `evidence.jsonl`, `images/*.webp`, `graphs.html` |
 | 🎨 **시각화 문서** | **학습·브리핑·팀 공유** 목적의 매거진형 시각화 문서 (핵심 슬라이드 확대 지원) | 반응형 `visual.html`, `visual.json`, `images/*.webp` |
 | 🎬 **자막 생성 (`.srt`)** | 원문 `.srt` 단독 추출 또는 타임코드 100% 보존 12개 언어 번역 | 추출 폴더 루트에 `<영상이름>.<언어>.srt` 저장 |
-| 💬 **자연어 검색 & AI 대화** | 완료된 여러 영상 문서를 넘나들며 질문·비교·팩트체크·차트/파일 생성 | 인터랙티브 차트·KPI 카드·Mermaid 다이어그램이 포함된 대화 답변, 추출 폴더에 자동 저장되는 `artifact:*` 파일 |
+| 💬 **자연어 검색 & AI 대화** | 완료된 여러 영상 문서를 넘나들며 질문·비교·팩트체크, 학습 자료·오디오 만들기, 답변 공유 | 인터랙티브 차트·KPI 카드·Mermaid 다이어그램이 포함된 대화 답변, **만들기** 메뉴의 슬라이드·플래시카드·퀴즈·인포그래픽·MP3 오디오, 추출 폴더에 자동 저장되는 `artifact:*` 파일 |
 
 각 모드의 처리 방식은 [모드별 처리 파이프라인](#모드별-처리-파이프라인)에 정리되어 있습니다.
 
@@ -94,7 +98,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 
 ![VideoReDoc 한국어 작업 공간 미리보기](assets/gui-workspace.ko.png)
 
-**문서 리더 (Document Reader)** — 시간 구간별 목차 탐색, 구조화 본문·표 렌더링, 발화·화면 출처 패널 조회 및 Markdown/JSON/JSONL 다운로드
+**문서 리더 (Document Reader)** — 시간 구간별 목차 탐색, 구조화 본문·표 렌더링, 발화·화면 출처 패널 조회 및 원클릭 `.zip` 문서 묶음 다운로드
 
 ![VideoReDoc 한국어 문서 리더 미리보기](assets/gui-reader.ko.png)
 
@@ -106,9 +110,25 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 
 ![VideoReDoc 내장 AI 대화 미리보기](assets/gui-chat.ko.png)
 
+### AI 대화 도구
+
+> 대화창은 영상 문서와 첨부한 자료를 함께 읽고, 클릭 한 번으로 학습 자료를 만들며, 결과를 저장하거나 다른 서비스로 보낼 수 있습니다.
+
+![AI 대화 도구: 읽는 자료, 만들기 메뉴, 결과 저장과 보내기](assets/chat-toolkit.ko.svg)
+
+| 기능 | 설명 |
+|---|---|
+| 🧰 **만들기 메뉴** | 검색으로 찾은 일부가 아니라 고른 영상의 모든 구간을 읽습니다(전체 영상이 대상이면 영상마다 개요). **정리**: 내용 요약 · 상세 정리 · 브리핑 보고서 · Q&A. **시각**: 슬라이드(전체 화면, HTML로 저장) · 마인드맵(PNG/SVG 저장) · 인포그래픽 포스터(PNG/SVG 저장). **학습**: 뒤집는 플래시카드 · 채점되는 객관식 퀴즈 · *학습하기*(한 번에 한 문제씩 묻는 튜터). |
+| 🎧 **오디오 개요** | **듣기**: 두 진행자의 오디오 개요, 앵커 한 명의 뉴스형 브리핑, 인터뷰, 세 사람의 토론. 대화 모델이 대본을 쓰고 내 PC GPU의 음성 모델(Qwen3-TTS)이 읽어 MP3로 저장합니다. 영상 처리 중에는 GPU를 함께 쓰지 않도록 끝날 때까지 기다립니다. `./scripts/install.sh --with-audio` 설치가 필요합니다. |
+| 📎 **첨부** | 대화에 파일이나 링크를 첨부하고 `[F1]`, `[F2]`로 인용합니다. PDF(스캔 페이지는 OCR), Word, PowerPoint, Excel, HWPX, EPUB, HTML, 모든 텍스트 파일, 그림(로컬 OCR), 웹 페이지를 읽습니다. 대화당 20개, 파일당 30 MB까지이며 추출한 글자만 저장하고 대화를 지우면 함께 지워집니다. |
+| 🗂️ **영상 묶음 & 대상** | 대화할 영상을 고르거나, 함께 보는 영상들을 이름 붙인 묶음(예: 투자 강의 시리즈)으로 저장해 다시 고를 수 있습니다. 영상을 다시 처리해도 묶음이 새 문서를 따라가고, 삭제된 영상은 알려 줍니다. |
+| 📤 **답변 보내기** | 답변을 **Slack**, **Discord**(웹훅), **Telegram**(봇), **Notion**(답변마다 새 페이지)으로 보냅니다. 긴 답변은 여러 메시지로 나누고, 오디오 MP3는 서비스 용량 한도 안에서 Discord·Telegram에 함께 보냅니다. 연결 정보는 내 PC에서 나만 읽을 수 있는 파일에만 저장됩니다. |
+| 📝 **대화 지침** | 말투·길이·형식·역할·관심사를 한 번 적어 두면(최대 2,000자) 모든 대화가 따릅니다. |
+| 🔎 **출처 미리보기** | `[1]`, `[W1]`, `[F1]` 표시에 마우스를 올리면 인용한 영상 구간·웹 페이지·첨부 내용을 미리 볼 수 있습니다. |
+
 ### 산출 파일
 
-**지식화 문서** 작업이 완료되면 실행 중간물·로그와 분리된 **독자용 지식 패키지**가 생성되며, 기본 설정 시 Windows의 `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` 폴더로 자동 내보내기됩니다. **자막 생성** 작업은 기본 추출 폴더 루트에 `<영상이름>.<언어>.srt` 단일 파일로 바로 저장되며(동일 파일명 충돌 시 `-2`, `-3` 자동 부여) 작업 목록에서 원클릭 다운로드할 수 있습니다.
+**지식화 문서** 작업이 완료되면 실행 중간물·로그와 분리된 **독자용 지식 패키지**가 생성되며, 기본 설정 시 Windows의 `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` 폴더로 자동 내보내기됩니다. 문서마다 출력 언어에 맞춘 12개 언어 접두어(한국어 `[지식화 문서] <영상이름>` · `[시각화 문서] <영상이름>`, 영어 `[Knowledge Doc] <영상이름>` · `[Visual Doc] <영상이름>` 등)가 붙은 폴더가 만들어져 문서 종류를 바로 구분할 수 있습니다. **문서 보기**의 **결과물 폴더 열기**로 탐색기에서 바로 열고, **문서 다운로드 (.zip)**로 `knowledge.md`·`data.json`·`evidence.jsonl`을 한 파일로 받을 수 있습니다. **자막 생성** 작업은 기본 추출 폴더 루트에 `<영상이름>.<언어>.srt` 단일 파일로 바로 저장되며(동일 파일명 충돌 시 `-2`, `-3` 자동 부여) 작업 목록에서 원클릭 다운로드할 수 있습니다.
 
 ```text
 <추출 폴더>/
@@ -177,8 +197,16 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
       <td>Codex(<code>--search</code>)·Claude(<code>WebSearch/WebFetch</code>)·Antigravity(<code>search_web</code>)는 자체 웹 검색을, 커스텀/로컬 모델은 서버 측 키 없는 검색(Exa → Parallel → Tavily → Wikipedia)을 자동 사용합니다. 대화창에서 차트·수식·코드 색상·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃을 렌더링하고 HTML/SVG/코드 산출물을 추출 폴더에 자동 저장합니다.</td>
     </tr>
     <tr>
+      <td>🧰 <b>만들기 메뉴 &amp; 로컬 오디오 개요</b></td>
+      <td>고른 영상을 클릭 한 번으로 요약·상세 정리·브리핑 보고서·Q&amp;A·슬라이드·마인드맵·인포그래픽·플래시카드·퀴즈·학습하기로 만듭니다. 오디오 개요·브리핑·인터뷰·토론은 내 PC GPU의 Qwen3-TTS 음성 모델이 읽어 MP3로 저장합니다.</td>
+    </tr>
+    <tr>
+      <td>📎 <b>첨부·영상 묶음·공유</b></td>
+      <td>PDF·Office·HWPX·EPUB 파일, 그림(로컬 OCR), 웹 페이지를 대화에 첨부하고, 영상들을 이름 붙인 묶음으로 저장하고, 답변을 Slack·Discord·Telegram·Notion으로 보내며, 모든 대화에 적용할 대화 지침을 한 번에 정할 수 있습니다.</td>
+    </tr>
+    <tr>
       <td>🖥️ <b>12개 언어 웹 GUI &amp; 완료 알림음</b></td>
-      <td>12개 언어 UI(아랍어 RTL 포함), 해시 없는 깔끔한 폴더명, 모드별 태그·필터, 실시간 CLI 단계 진행바·경과 타이머, 그리고 어느 탭에 있든 작업 완료 시 울리는 부드러운 4음 벨 알림음(상단 켜기/끄기 버튼)을 제공합니다.</td>
+      <td>12개 언어 UI(아랍어 RTL 포함), 문서 종류 접두어가 붙는 해시 없는 폴더명, 모드별 태그·필터, 실시간 CLI 단계 진행바·경과 타이머, 그리고 어느 탭에 있든 작업 완료 시 울리는 부드러운 4음 벨 알림음(상단 켜기/끄기 버튼)을 제공합니다.</td>
     </tr>
   </tbody>
 </table>
@@ -206,7 +234,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | **로컬·비공개 영상 지원** | ✅ 가능하나 클라우드 업로드 필수 | △ 주로 유튜브 링크 중심 또는 클라우드 업로드 | △ 클라우드 업로드 필요 · 화면 OCR 미지원 | ✅ **모든 로컬 영상**(`.mp4/.mkv/.mov`) 100% 로컬 처리 |
 | **화면 차트·표·코드·UI** | ❌ 음성 대사만 추출 | ❌ 대부분 자막/대사 기반 요약 | ❌ 텍스트/자막 기반 질의응답 | ✅ **로컬 OCR + VLM**으로 화면 속 수치·슬라이드·UI까지 보존 |
 | **보안 및 데이터 소유권** | 외부 서버 저장 · 시간 제한 | 외부 클라우드 서버 저장 | 외부 클라우드 서버 저장 | ✅ **영상·이미지 외부 전송 0장**, 내 PC에 문서 DB 영구 보관 |
-| **올인원 결과물** | `.srt` / 단순 텍스트 | 웹 요약 노트 | 웹 Q&A · 오디오 오버뷰 | ✅ **3모드+DB**: 지식화 문서 + 시각화 브리핑 HTML + `.srt` + AI 대화 |
+| **올인원 결과물** | `.srt` / 단순 텍스트 | 웹 요약 노트 | 웹 Q&A · 오디오 오버뷰 | ✅ **3모드+DB**: 지식화 문서 + 시각화 브리핑 HTML + `.srt` + 슬라이드·퀴즈·플래시카드·인포그래픽·로컬 오디오 개요를 만드는 AI 대화 |
 | **AI 모델 선택권** | 서비스 고정 엔진 | 서비스 고정 모델 | 단일 공급자 고정 모델 | ✅ **Codex · Claude · Antigravity · 커스텀 API · 로컬 GPU(Ollama)** |
 | **비용 및 사용 한도** | 월 구독 · 분/시간 단위 과금 | 월 구독 · 크레딧 제한 | 사용량 등급 · 플랫폼 종속 | 로컬 GPU 설치 · **무료 오픈소스(AGPL v3)**, 시간·파일 수 제한 없음 |
 
@@ -221,12 +249,14 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | 계층 | 언어 · 프레임워크 · 모델 | 역할 및 설계 특징 |
 |---|---|---|
 | **백엔드 & 파이프라인** | **Python 3.14**, SQLite, `ThreadingHTTPServer`, **FFmpeg 9** | 미디어 분석·WebP 프레임 추출·작업 큐·상태 영속화·해시 검증 재개 |
-| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12, ECharts, KaTeX, highlight.js | 3모드 작업 공간(**지식화 / 자막 / 시각화**), 문서·시각화 뷰어, 낱말·의미 검색, SVG 차트·KPI·단계 카드·Mermaid 지원 AI 대화, 커스텀 API/로컬 LLM `.env` 설정 모달, 12개 언어 UI(아랍어 RTL), Web Audio 완료 알림음 |
+| **로컬 웹 GUI & 리더** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12, ECharts, KaTeX, highlight.js | 3모드 작업 공간(**지식화 / 자막 / 시각화**), 문서·시각화 뷰어, 낱말·의미 검색, SVG 차트·KPI·단계 카드·Mermaid 지원 AI 대화, 만들기 메뉴(슬라이드·플래시카드·퀴즈·인포그래픽)와 PNG/SVG 저장(`html-to-image`), 커스텀 API/로컬 LLM `.env` 설정 모달, 12개 언어 UI(아랍어 RTL), Web Audio 완료 알림음 |
 | **로컬 음성 전사 (STT)** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | 로컬 STT 기본(11개 언어 지원 · 32초 청크 + VAD + 발화 누락 재인식), 선택 외부 `.srt` 첨부 및 영상 내장 자막 허용 모드 지원 |
 | **영상 변화 탐지 & 게이팅** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120초 블록 회색조 변화 탐지 + 30초 보강, 코너 PIP 움직임 마스킹, 다중 앵글 카메라 컷·광고판 병합 |
 | **로컬 GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | 영상 언어에 따라 한국어 전용 모델과 50개 언어 통합 모델을 자동 전환하며, 격리 `spawn` CUDA 워커(2 GiB VRAM 제한)로 실행 후 VRAM 100% 해제 (CPU 자동 폴백) |
 | **로컬 2단계 VLM** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | 1단계 `MiniCPM-V`가 `camera` vs `material` 분류 → 2단계 `LFM3-VL`이 선별 자료 화면만 JSON(`관찰·조건·결과·대사 관계`)으로 해석 |
 | **문서 검색** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | 완성된 문서를 단락으로 나눠 낱말과 의미를 함께 비교해 순위를 매김. 새 문서는 백그라운드에서 한 번만 색인(유휴 시 GPU, 작업 중에는 CPU)하고 다음 실행에도 유지 |
+| **로컬 음성 합성 (선택)** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), PyTorch, `soundfile` (별도 Python 3.12 `.venv-tts`), FFmpeg `libmp3lame` | 함께 배포하는 기준 목소리(`videoknow/voices/`)를 복제해 오디오 대본을 한 번에 하나씩 읽고, 영상 처리 중에는 기다림 |
+| **대화 첨부 & 공유** | `pypdf`, 자체 DOCX/PPTX/XLSX/HWPX/EPUB 판독기, RapidOCR(CPU), Slack/Discord 웹훅, Telegram Bot API, Notion API | 첨부 파일·페이지에서 글자 추출(그림과 스캔 PDF 페이지는 GPU를 쓰지 않는 OCR), 서비스별 형식으로 답변을 바꾸고 긴 답변은 여러 메시지로 분할 |
 | **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
 | **자동 검증 & 내보내기** | `verify.py`, Node.js 20+ (`micromark` GFM 링크 변환기) | 본문·표·그래프 수치와 원본 발화·OCR 교차 대조, SHA-256 무결성 매니페스트 및 자동 내보내기 |
 
@@ -237,7 +267,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | 📘 **지식화 문서** | 로컬 STT + 밀집 변화 탐지 + GPU OCR + 2단계 로컬 VLM(`MiniCPM-V` → `LFM3-VL`) + 3-Pass(`Ledger → Draft → Audit`) + `verify.py` 자동 검증 |
 | 🎨 **시각화 문서** | 전용 경량 6단계 파이프라인: STT + ≤40장 키프레임 + 픽셀 유사도 중복 제거 + GPU OCR + 엄격한 `MiniCPM-V` 자료 선별(인물·광고·오프닝/엔딩 제거, **무거운 `LFM3-VL` 생략**으로 약 20~30배 빠른 화면 분석) |
 | 🎬 **자막 생성 (`.srt`)** | 원문/동일 언어는 외부 AI 호출 없이 로컬 STT만 실행, 번역 시 청크 단위 JSON 번역 + 자동 재시도/이분 분할 |
-| 💬 **자연어 검색 & AI 대화** | 지식화·시각화 문서 최신본 낱말(SQLite FTS5, 한국어/CJK) + 의미(로컬 임베딩 모델) 검색, 대화 목록 사이드바(이어하기·삭제), CLI 네이티브 웹 검색 + 커스텀·로컬 모델용 키 없는 웹 검색, 인터랙티브 차트·수식·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃·`artifact:*` 파일 자동 저장 |
+| 💬 **자연어 검색 & AI 대화** | 지식화·시각화 문서 최신본 낱말(SQLite FTS5, 한국어/CJK) + 의미(로컬 임베딩 모델) 검색, 대화 목록 사이드바(이어하기·삭제), CLI 네이티브 웹 검색 + 커스텀·로컬 모델용 키 없는 웹 검색, 인터랙티브 차트·수식·KPI 카드·단계 카드·Mermaid 12·컬러 콜아웃·`artifact:*` 파일 자동 저장, **만들기** 메뉴는 고른 문서의 모든 구간(전체 영상이면 영상별 개요)을 읽고, 오디오 대본은 로컬 TTS가 읽으며, 첨부 파일은 질문에 맞는 부분을 골라 전달 |
 
 <details>
 <summary><b>세부 데이터 흐름 보기 (Mermaid 다이어그램)</b></summary>
@@ -277,6 +307,7 @@ flowchart TD
 | **미디어 도구** | **FFmpeg 9 / ffprobe** | WebP 인코더 포함, `PATH` 등록 필요 |
 | **GPU (권장)** | **NVIDIA GPU (VRAM 4 GiB+)** + **CUDA 12+ 드라이버** | 최소 CUDA 12 이상 (CUDA 13/14 호환 드라이버 지원 · `setup_assets.py`는 CUDA 12/13 `llama-server` 바이너리 제공, GPU 미보유 시 CPU 폴백 가능) |
 | **디스크 공간** | 약 **8~10 GB 이상** 여유 | 로컬 모델·런타임 자산 `data/o-assets/` 약 6.4 GB 포함 |
+| **오디오 개요 (선택)** | **Python 3.12**(`PATH`의 `python3.12`) 또는 **`uv`**, `libmp3lame` 포함 FFmpeg, 디스크 약 **9 GB** 추가 | `--with-audio`로 설치할 때만 필요: 별도 `.venv-tts`의 PyTorch(약 6.4 GB)와 Qwen3-TTS 모델(약 2.4 GB). NVIDIA GPU 권장(CPU에서는 훨씬 느림) |
 | **원격 정리 CLI** | 터미널에서 사용 가능한 **Codex CLI (`codex`)**, **Claude Code (`claude`)**, 또는 **Antigravity CLI (`agy`)** 중 1개 | 별도 API 키 설정 없이 로그인된 터미널 CLI를 활용합니다. 로컬 추출까지만 실행하는 `--prepare-only`는 원격 CLI 없이 완전 오프라인으로 동작합니다. |
 
 > **💡 WSL 설치 경로 권장**: WSL 환경에서는 Windows 드라이브(`/mnt/c/...`)보다 **Linux 네이티브 경로**(예: `~/projects/VideoReDoc`)에 클론·설치하세요. 프레임 추출·모델 로딩 I/O 속도가 훨씬 빠르고 심볼릭 링크·실행 권한·파일 잠금 문제를 피할 수 있습니다. 최종 결과물만 Windows 폴더로 자동 내보내기됩니다.
@@ -289,7 +320,15 @@ git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc && ./scripts/install.sh
 ```
 
-[install.sh](scripts/install.sh)가 필수 환경(Python 3.14, FFmpeg, Node.js, GPU, AI CLI)을 점검한 뒤 `.venv` 생성, `vrd` / `videoredoc` 명령 등록, [setup_assets.py](scripts/setup_assets.py)를 통한 로컬 모델·런타임 자산(`data/o-assets/`, 약 6.4 GB) 다운로드·SHA-256 검증·GPU OCR 자동 설정, 웹 UI 빌드까지 한 번에 완료합니다. 변경 없이 환경만 점검하려면 `./scripts/install.sh --check`를 실행하세요.
+[install.sh](scripts/install.sh)가 필수 환경(Python 3.14, FFmpeg, Node.js, GPU, AI CLI)을 점검한 뒤 `.venv` 생성, `vrd` / `videoredoc` 명령 등록, [setup_assets.py](scripts/setup_assets.py)를 통한 로컬 모델·런타임 자산(`data/o-assets/`, 약 6.4 GB) 다운로드·SHA-256 검증·GPU OCR 자동 설정, 웹 UI 빌드, WSL2에서는 Windows 바탕화면 **VideoReDoc** 바로가기 생성까지 한 번에 완료합니다. 변경 없이 환경만 점검하려면 `./scripts/install.sh --check`를 실행하세요.
+
+| 옵션 | 동작 |
+|---|---|
+| `--with-audio` | 오디오 개요용 로컬 음성 모델도 설치 (`.venv-tts` + Qwen3-TTS, 약 9 GB) |
+| `--skip-assets` | 약 6.4 GB 로컬 AI 자산(및 TTS 모델) 다운로드 생략 |
+| `--no-shortcut` | WSL2에서 바탕화면 바로가기를 만들지 않음 (나중에 `./scripts/create-shortcut.sh`로 생성, `--remove`로 삭제) |
+| `--python PATH` | 지정한 Python 3.14+ 실행 파일 사용 |
+| `--check` | 변경 없이 필수 환경만 점검 |
 
 <details>
 <summary><b>수동 단계별 설치 방법 보기</b></summary>
@@ -307,6 +346,11 @@ python3 scripts/setup_assets.py          # 상태 점검만 실행: --check, 업
 
 # 3. 웹 워크스페이스 & 문서 리더 빌드
 npm ci --prefix web && npm run build --prefix web
+
+# 4. (선택) 오디오 개요용 로컬 음성 모델 — 별도 Python 3.12 환경
+python3.12 -m venv .venv-tts
+.venv-tts/bin/python -m pip install torch torchaudio qwen-tts soundfile
+.venv-tts/bin/python -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-TTS-12Hz-0.6B-Base")'
 ```
 
 </details>
@@ -319,7 +363,7 @@ npm ci --prefix web && npm run build --prefix web
 
 ### 1. 로컬 웹 GUI 실행 (권장)
 
-- **Windows (WSL)**: 저장소 루트의 **`Start VideoReDoc.cmd`** 를 더블클릭하면 별도 설정 없이 로컬 서버가 켜지고 `http://localhost:8766` 브라우저가 자동으로 열립니다. (WSL Linux 경로에 설치했다면 탐색기에서 `\\wsl$\<배포판>\home\<사용자>\projects\VideoReDoc`을 열거나 바탕화면 바로가기를 만들어 두면 편합니다.)
+- **Windows (WSL)**: 설치 스크립트가 바탕화면에 만든 **VideoReDoc** 아이콘(`wsl.exe`를 직접 실행해 보안 경고창 없이 열림, `./scripts/create-shortcut.sh`로 언제든 재생성 가능)이나 저장소 루트의 **`Start VideoReDoc.cmd`** 를 더블클릭하면 별도 설정 없이 로컬 서버가 켜지고 `http://localhost:8766` 브라우저가 자동으로 열립니다.
 - **Linux / 터미널**:
   ```bash
   vrd gui
@@ -330,7 +374,16 @@ npm ci --prefix web && npm run build --prefix web
 
 상단 **모델 설정** 버튼(또는 [.env.example](.env.example) 참고해 `.env` 편집)에서 OpenAI 호환 API(DeepSeek, Qwen, OpenRouter, Groq, K-EXAONE 등), Anthropic, Gemini, **로컬 LLM(Ollama / LM Studio, API 키 불필요)**을 최대 3개까지 등록할 수 있습니다. 커스텀·로컬 모델의 웹 검색은 키 없이 동작합니다. 검색어는 무료 공개 서비스(Exa, Parallel, Tavily, Wikipedia)로 전송되며 서비스마다 사용 한도가 있습니다. `.env`에 `TAVILY_API_KEY` 또는 `BRAVE_SEARCH_API_KEY`를 넣으면 그 서비스를 먼저 사용합니다.
 
-### 3. CLI 빠른 실행
+### 3. AI 대화: 만들기·첨부·듣기·보내기
+
+1. **문서 보기** → AI 대화에서 대상을 고릅니다: 전체 영상, 일부 영상, 또는 저장한 묶음.
+2. **만들기**(정리·듣기·시각·학습)에서 항목을 고르거나 질문을 입력합니다. 함께 읽힐 자료가 있으면 먼저 클립 버튼으로 파일이나 링크를 첨부합니다.
+3. 만든 결과를 저장(PNG/SVG, 슬라이드 HTML, MP3)하거나 답변을 복사하고, **보내기**로 Slack·Discord·Telegram·Notion에 올립니다. 처음에는 대화상자에 그 서비스의 웹훅이나 토큰을 붙여 넣고 **시험 메시지 보내기**로 연결을 확인합니다.
+4. 모든 대화에 적용할 내용은 **대화 지침**에 한 번 적어 둡니다.
+
+오디오 항목은 `./scripts/install.sh --with-audio`로 음성 모델을 설치하기 전까지 비활성 상태입니다. 실행 중에 VideoReDoc을 업데이트하면 서버와 화면이 같은 버전으로 돌도록 다시 시작하라는 안내가 나타납니다.
+
+### 4. CLI 빠른 실행
 
 서브커맨드 없이 `vrd` 뒤에 바로 영상 경로를 넘겨 실행할 수 있습니다.
 
@@ -387,4 +440,4 @@ vrd search library/seminar "타임아웃"
 
 VideoReDoc은 **GNU Affero General Public License v3.0 (AGPL-3.0)** 을 따릅니다. 전문은 [LICENSE](LICENSE)를 참고하세요.
 
-설치 시 [setup_assets.py](scripts/setup_assets.py)로 내려받는 외부 모델·런타임(`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`)은 본 저장소에 포함되지 않으며, 각 배포처의 원래 라이선스를 따릅니다.
+설치 시 [setup_assets.py](scripts/setup_assets.py)로 내려받는 외부 모델·런타임(`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`)은 본 저장소에 포함되지 않으며, 각 배포처의 원래 라이선스를 따릅니다. `--with-audio`로 설치하는 Qwen3-TTS 모델과 PyTorch도 마찬가지입니다. `videoknow/voices/`의 기준 목소리는 Qwen3-TTS VoiceDesign으로 설계한 합성 음성이며 실존 인물의 녹음이 아닙니다.
