@@ -1,6 +1,7 @@
 """Shared local model paths for the installer, CLI and web workspace."""
 
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,3 +25,8 @@ def resolve_stt_model(assets: Path, model: str) -> str:
         if bundled.is_dir():
             return str(bundled)
     return model
+
+
+def llama_directory(assets: Path) -> Path:
+    """Keep the Metal runtime separate from any WSL installation."""
+    return assets / ("llama-macos-arm64" if sys.platform == "darwin" else "llama")

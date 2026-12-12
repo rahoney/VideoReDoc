@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 from threading import Lock
 import time
@@ -436,7 +437,7 @@ class Jobs:
                 if db.execute("SELECT 1 FROM jobs WHERE id=?", (key,)).fetchone():
                     raise ValueError("등록된 작업의 입력은 변경할 수 없습니다")
             if size > shutil.disk_usage(folder).free:
-                raise ValueError("WSL 여유 공간이 부족합니다")
+                raise ValueError("작업 디스크 여유 공간이 부족합니다")
             temporary = folder / f".{role}.partial"
             try:
                 with temporary.open("wb") as copy:
@@ -662,10 +663,10 @@ class Jobs:
         else:
             directory = Path(value).expanduser()
         if not directory.is_absolute():
-            raise ValueError("Windows 또는 WSL의 전체 경로를 입력하세요")
+            raise ValueError("저장할 폴더의 전체 경로를 입력하세요")
         directory = directory.resolve()
         if not directory.is_dir() or not os.access(directory, os.W_OK | os.X_OK):
-            raise ValueError("WSL에서 쓰기 가능한 기존 폴더를 선택하세요")
+            raise ValueError("쓰기 가능한 기존 폴더를 선택하세요")
         if directory.is_relative_to(self.root):
             raise ValueError("최종 저장 폴더는 작업 공간 밖에 지정하세요")
         with file_lock(self.root / "export-config.lock"):
@@ -780,7 +781,24 @@ class Jobs:
                 return dict(row)
 
 
+def boot_identifier():
+    if sys.platform == "darwin":
+        return subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], text=True).strip()
+    return BOOT_ID.read_text().strip()
+
+
 def live_session(session):
+    if sys.platform == "darwin":
+        # A crashed supervisor may leave a child holding the writer lock.
+        rows = subprocess.check_output(["/bin/ps", "-ax", "-o", "pid=,stat="], text=True)
+        for row in rows.splitlines():
+            pid, state = row.split()
+            try:
+                if not state.startswith("Z") and os.getsid(int(pid)) == session:
+                    return True
+            except (ProcessLookupError, PermissionError):
+                continue
+        return False
     for proc in Path("/proc").glob("[0-9]*/stat"):
         try:
             state, _, _, sid, *_ = proc.read_text().rsplit(") ", 1)[1].split()
@@ -1027,7 +1045,7 @@ def supervise(root, config):
     jobs = Jobs(root, config)
     with file_lock(root / "worker.lock", wait=False):
         owner_file = root / "worker.json"
-        boot = BOOT_ID.read_text().strip()
+        boot = boot_identifier()
         owner = read(owner_file) if owner_file.exists() else {}
         if owner.get("boot") == boot and live_session(owner["session"]):
             return

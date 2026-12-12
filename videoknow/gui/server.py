@@ -161,8 +161,8 @@ def require_cli(profile):
             raise ValueError(f".env에서 커스텀 API 모델({backend}) 설정을 찾을 수 없습니다.")
         return
     if not shutil.which(backend):
-        raise ValueError(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다. "
-                         "설치를 확인한 뒤 Start VideoReDoc.cmd로 서버를 다시 열어 주세요.")
+        raise ValueError(f"실행 환경에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다. "
+                         "설치와 실행 경로를 확인한 뒤 VideoReDoc을 다시 시작하세요.")
 
 
 def check_subtitle_resources():
@@ -501,7 +501,7 @@ class Workspace:
                 if subtitle_may_translate(options):
                     label, backend, _, _ = synthesis_model(options["synthesis_profile"])
                     if not available[backend]:
-                        item_errors.append(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
+                        item_errors.append(f"실행 환경에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
             elif options is not None:
                 if options.get("ocr_language") == "multi":
                     try:
@@ -522,16 +522,16 @@ class Workspace:
                             item_errors.append(export_error)
                     label, backend, _, _ = synthesis_model(options["synthesis_profile"])
                     if not available[backend]:
-                        item_errors.append(f"WSL에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
+                        item_errors.append(f"실행 환경에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
                     if options["ko_correction"] and not available["codex"]:
-                        item_errors.append("한국어 AI 교정에는 WSL의 Codex CLI(codex)가 필요합니다.")
+                        item_errors.append("한국어 AI 교정에는 Codex CLI(codex)가 필요합니다.")
             size = item.get("size")
             if type(size) is not int or size < 1:
                 item_errors.append("영상 파일 크기를 확인할 수 없습니다.")
             elif not item_errors:
                 needed = max(0, size - _already_copied_bytes(self.queue, key, has_srt))
                 if needed > work_free:
-                    item_errors.append("WSL 작업 디스크 여유 공간이 부족합니다.")
+                    item_errors.append("작업 디스크 여유 공간이 부족합니다.")
                 else:
                     work_free -= needed
             results[key] = {"ok": not item_errors, "errors": item_errors, "warnings": warnings}
@@ -795,6 +795,9 @@ class Handler(BaseHTTPRequestHandler):
                 if method != "GET":
                     raise FileNotFoundError
                 relative = unquote(target.path.lstrip("/")) or "index.html"
+                if relative == "favicon.ico":
+                    self.send_file(ROOT / "assets/videoredoc.ico")
+                    return
                 self.send_file(checked_file(self.server.assets, relative))
                 return
             parts = [unquote(part) for part in target.path[5:].split("/")]

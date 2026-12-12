@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 from typing import Any
 
@@ -389,7 +390,8 @@ def downloads_directory():
                     return Path(local) / "Downloads"
         except (OSError, subprocess.SubprocessError):
             pass
-    return Path.home() / "Downloads"
+    # A fresh Mac app should not need access to the protected Downloads folder.
+    return Path.home() if sys.platform == "darwin" else Path.home() / "Downloads"
 
 
 def export_directory(config_path=ROOT / "config/pipeline.toml", *, create_default=False):

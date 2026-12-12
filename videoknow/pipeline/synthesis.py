@@ -673,7 +673,7 @@ def call_cli(directory, prompt, budget, model, effort, *, backend, previous=None
             raise RuntimeError(f"{label} 호출 시간 초과: {directory}") from exc
         except FileNotFoundError as exc:
             write_json(receipt, {"status": "missing_cli"})
-            raise RuntimeError(f"WSL에서 {label} CLI를 찾을 수 없습니다: {directory}") from exc
+            raise RuntimeError(f"실행 환경에서 {label} CLI를 찾을 수 없습니다: {directory}") from exc
     stderr_text = (directory / "stderr.txt").read_text()
     intent_chars = len(prompt)
     try:
@@ -702,7 +702,7 @@ def call_cli(directory, prompt, budget, model, effort, *, backend, previous=None
             raise InputLimit(f"{label} 문맥 한도 초과: {directory}")
         if _USAGE_LIMIT_RE.search(description):
             raise UsageLimit(f"{label} 사용량 한도: {directory}")
-        raise RuntimeError(f"{label} 호출 실패. WSL 로그인과 모델 사용 권한을 확인하세요: {directory}")
+        raise RuntimeError(f"{label} 호출 실패. CLI 로그인과 모델 사용 권한을 확인하세요: {directory}")
     if unexpected:
         write_json(
             receipt,

@@ -65,6 +65,12 @@ def tts_python():
     """The Python that has the TTS model's libraries, or None."""
     named = os.environ.get("VIDEOREDOC_TTS_PYTHON")
     candidates = [Path(named)] if named else []
+    if sys.platform == "darwin":
+        env = ROOT / ".venv-mlx-tts"
+        model = ROOT / "data/assets/tts/qwen3-0.6b-mlx"
+        if (env / ".ready").is_file() and all((model / name).is_file() for name in
+                                               ("model.safetensors", "speech_tokenizer/model.safetensors")):
+            candidates.append(env / "bin/python")
     candidates.append(ROOT / ".venv-tts/bin/python")
     parents = Path(sys.executable).parents
     if len(parents) > 2:
@@ -240,7 +246,7 @@ class AudioMaker:
         if self.path(audio_id).is_file():
             return self.status(audio_id)
         if kind == "local" and not self.local_available():
-            raise ValueError("음성 모델이 설치되지 않았습니다. scripts/install.sh --with-audio로 설치하거나 AI 대화 설정에서 음성 API를 연결하세요")
+            raise ValueError("음성 모델이 설치되지 않았습니다. 기본 설치를 다시 실행하거나 AI 대화 설정에서 음성 API를 연결하세요")
         if kind == "api" and config is not None:
             self._remember(config.tag(), config.label)
         with self.changed:

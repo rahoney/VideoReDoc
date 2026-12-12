@@ -20,6 +20,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from ..assemble import read_srt
+from ..paths import llama_directory
 from ..media import prepare_frames
 from ..storage import atomic_text, digest, file_hash, write_json
 from ..vlm import parse_json
@@ -48,7 +49,7 @@ def read_json(path):
 
 def runtime_files(assets):
     return [
-        assets / "llama" / "llama-server",
+        llama_directory(assets) / "llama-server",
         *[
             assets / "models" / name
             for weight, projector, _ in MODELS.values()
@@ -63,7 +64,7 @@ def server(assets, kind, folder):
 
     session = requests.Session()
     session.trust_env = False
-    bin_dir = assets / "llama"
+    bin_dir = llama_directory(assets)
     weight, projector, context = MODELS[kind]
     # Use a new port to avoid sending video frames to another service.
     with socket.socket() as selector:
@@ -71,14 +72,15 @@ def server(assets, kind, folder):
         port = selector.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
-    libs = [str(bin_dir), "/usr/lib/wsl/lib"]
-    for pkg in site.getsitepackages():
-        libs.extend(
-            str(Path(pkg) / "nvidia" / n / "lib") for n in ("cuda_runtime", "cublas")
-        )
-    if env.get("LD_LIBRARY_PATH"):
-        libs.append(env["LD_LIBRARY_PATH"])
-    env["LD_LIBRARY_PATH"] = ":".join(libs)
+    if sys.platform != "darwin":
+        libs = [str(bin_dir), "/usr/lib/wsl/lib"]
+        for pkg in site.getsitepackages():
+            libs.extend(
+                str(Path(pkg) / "nvidia" / n / "lib") for n in ("cuda_runtime", "cublas")
+            )
+        if env.get("LD_LIBRARY_PATH"):
+            libs.append(env["LD_LIBRARY_PATH"])
+        env["LD_LIBRARY_PATH"] = ":".join(libs)
     cmd = [
         str(bin_dir / "llama-server"),
         "-m",

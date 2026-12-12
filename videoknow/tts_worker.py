@@ -1,6 +1,6 @@
 """Speak a script in cloned voices with Qwen3-TTS on the GPU and write one WAV file.
 
-Runs in its own Python environment (torch, qwen-tts, soundfile), apart from the app:
+Runs in its own Python environment (MLX on Apple Silicon, PyTorch on Linux):
     python tts_worker.py < job.json
 job.json: {"out": "/path/file.wav", "language": "Korean",
            "voices": {"anchor_m": {"audio": "/path/anchor_m.flac", "text": "what the reference recording says"}},
@@ -9,7 +9,10 @@ Each voice is cloned from its reference recording (in-context, so the clone keep
 Prints "progress <done> <total>" lines as it goes and "ok <seconds>" at the end.
 """
 
+import importlib.util
 import json
+import os
+from pathlib import Path
 import re
 import sys
 
@@ -55,10 +58,7 @@ def most_frames(text):
     return int(100 + 5 * len(text))
 
 
-def main():
-    job = json.load(sys.stdin)
-    import numpy as np
-    import soundfile as sf
+def torch_speaker(job):
     import torch
     from qwen_tts import Qwen3TTSModel
 
@@ -71,6 +71,53 @@ def main():
         for name, voice in job["voices"].items()
     }
 
+    def speak(voice, text, cap, seed):
+        torch.manual_seed(seed)
+        wavs, rate = model.generate_voice_clone(text=[text], language=[job["language"]], voice_clone_prompt=prompts[voice],
+                                                max_new_tokens=cap, temperature=TEMPERATURE, subtalker_temperature=TEMPERATURE)
+        return wavs[0], rate
+
+    return speak
+
+
+def mlx_speaker(job):
+    # Only the installer downloads weights. Never contact the hub during synthesis.
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    import mlx.core as mx
+    import numpy as np
+    from mlx_audio.tts.utils import load_model
+
+    path = Path(__file__).resolve().parents[1] / "data/assets/tts/qwen3-0.6b-mlx"
+    if not mx.metal.is_available() or mx.default_device() != mx.gpu:
+        raise RuntimeError("MLX Metal GPU를 사용할 수 없습니다.")
+    model = load_model(str(path))
+    if not model.speech_tokenizer.has_encoder or model.speaker_encoder is None:
+        raise RuntimeError("Qwen3-TTS 음성 복제 모델이 불완전합니다.")
+    print(f"MLX {mx.default_device()}", flush=True)
+
+    def speak(voice, text, cap, seed):
+        ref = job["voices"][voice]
+        mx.random.seed(seed)
+        results = model.generate(text=text, lang_code=job["language"].lower(), ref_audio=ref["audio"],
+                                 ref_text=ref["text"], temperature=TEMPERATURE, max_tokens=cap)
+        samples = [np.asarray(part.audio, dtype=np.float32).reshape(-1) for part in results]
+        return np.concatenate(samples), model.sample_rate
+
+    return speak
+
+
+def main():
+    import numpy as np
+    import soundfile as sf
+
+    if sys.argv[1:] == ["--check-mlx"]:
+        mlx_speaker({})
+        return
+    job = json.load(sys.stdin)
+    use_mlx = sys.platform == "darwin" and importlib.util.find_spec("mlx_audio") is not None
+    speak = mlx_speaker(job) if use_mlx else torch_speaker(job)
+
     items = []  # (turn index, voice, text)
     for turn, line in enumerate(job["lines"]):
         for part in pieces(line["text"]):
@@ -82,10 +129,10 @@ def main():
     for i, (_, voice, text) in enumerate(items):
         cap = most_frames(text)
         for attempt in range(2):
-            torch.manual_seed(1000 * attempt + i)  # the same script sounds the same when made again
-            wavs, rate = model.generate_voice_clone(text=[text], language=[job["language"]], voice_clone_prompt=prompts[voice],
-                                                    max_new_tokens=cap, temperature=TEMPERATURE, subtalker_temperature=TEMPERATURE)
-            wav = np.asarray(wavs[0], dtype=np.float32)
+            samples, rate = speak(voice, text, cap, 1000 * attempt + i)
+            wav = np.asarray(samples, dtype=np.float32)
+            if not wav.size or not np.isfinite(wav).all() or not np.any(wav):
+                raise ValueError("음성 모델이 유효한 오디오를 생성하지 못했습니다.")
             if len(wav) / rate * FRAMES_PER_SECOND < cap - 2:
                 break
             print(f"line {i + 1} ran past {cap} frames; trying again", flush=True)

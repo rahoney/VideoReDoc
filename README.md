@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Vite-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript React" />
   <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
   <img src="https://img.shields.io/badge/CUDA-12%2B%20(4%20GiB%2B%20VRAM)-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA 12+" />
-  <img src="https://img.shields.io/badge/Platform-Linux%20%2F%20WSL2%20x86__64-162e29?style=flat-square&logo=linux&logoColor=white" alt="Linux WSL2" />
+  <img src="https://img.shields.io/badge/Platform-WSL2%20%2F%20Linux%20%2F%20Apple%20Silicon-162e29?style=flat-square" alt="WSL2, Linux, Apple Silicon" />
   <img src="https://img.shields.io/badge/Modes-Knowledge%20%C2%B7%20Visual%20%C2%B7%20Subtitle-0d9488?style=flat-square" alt="3 Modes" />
   <img src="https://img.shields.io/badge/Privacy-Videos%20Stay%20on%20Your%20PC-0f766e?style=flat-square" alt="Videos stay on your PC" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL%20v3-1d5f9e?style=flat-square" alt="License: AGPL v3" /></a>
@@ -37,7 +37,7 @@ VideoReDoc interprets a video's speech and on-screen information together and tu
 
 It also captures what appears only on screen: charts, tables, graphs, code, software UI, formulas, and diagrams.
 
-> **Want to start right away?** See [Installation](#requirements--installation) and [Usage](#usage) at the bottom of this page. Requirements: NVIDIA GPU (CUDA 12+, 4 GiB+ VRAM) and Linux or WSL2.
+> **Want to start right away?** See [Installation](#requirements--installation) and [Usage](#usage) at the bottom of this page. Use `bash scripts/install.sh` on Windows WSL2, Linux and Apple Silicon Macs.
 
 ### Knowledge document: a record that replaces the video
 
@@ -119,7 +119,7 @@ How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode)
 | Feature | What it does |
 |---|---|
 | 🧰 **Make menu** | Reads every section of the chosen videos, not just search hits (an outline of each video when the whole library is the target). **Write**: Summary · Detailed notes · Briefing report · Q&A. **Visual**: Slides (full screen, save as HTML) · Mind map (save PNG/SVG) · Infographic poster (save PNG/SVG). **Learn**: Flip-card flashcards · Scored multiple-choice quiz · *Study with me* (a tutor that asks one question at a time). |
-| 🎧 **Audio overview** | **Listen**: a two-host overview, a one-voice news-style briefing, an interview, or a three-voice debate. The chat model writes a script. Local Qwen3-TTS (`./scripts/install.sh --with-audio`) waits for video processing to finish before using the GPU. A speech API can read the script during video processing. Both options produce MP3. |
+| 🎧 **Audio overview** | **Listen**: a two-host overview, a one-voice news-style briefing, an interview, or a three-voice debate. The chat model writes a script. Local Qwen3-TTS waits for video processing to finish. A speech API can read the script during video processing. Both options produce MP3. |
 | 📎 **Attachments** | Attach files or links to a conversation and cite them as `[F1]`, `[F2]`: PDF (scanned pages via OCR), Word, PowerPoint, Excel, HWPX, EPUB, HTML, any text file, images (local OCR), and web pages. Up to 20 per conversation and 30 MB per file; only the extracted text is kept, and deleting the conversation deletes it. |
 | 🗂️ **Video sets & target** | Choose which videos a chat is about, or save a group as a named set (e.g. a lecture series) and pick it again later. Sets follow re-made documents and point out videos that were deleted. |
 | 📤 **Send an answer** | Send any answer to **Slack**, **Discord** (webhook), **Telegram** (bot), or **Notion** (each answer becomes a page). Long answers are split into several messages, and an audio overview's MP3 goes along to Discord and Telegram within their size limits. Connection details stay in a file on your PC that only you can read. |
@@ -128,7 +128,7 @@ How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode)
 
 ### Output Files
 
-Completed **Knowledge Document** jobs output a clean, reader-facing package separated from temporary logs/intermediate caches, and automatically sync to Windows `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract` by default. Each document gets its own folder whose name starts with a mode prefix localized to its output language across all 12 languages — for example `[Knowledge Doc] <video>` / `[Visual Doc] <video>` in English or `[지식화 문서] <video>` / `[시각화 문서] <video>` in Korean — so the two kinds are easy to tell apart. In **Documents**, **Open Output Folder** opens it in Explorer and **Download Docs (.zip)** downloads `knowledge.md`, `data.json`, and `evidence.jsonl` in one file. **Subtitle Generator** jobs export a single `<video>.<lang>.srt` file directly into the export folder root (with automatic `-2`, `-3` collision safety and 1-click download in the queue).
+Completed **Knowledge Document** jobs output a clean, reader-facing package separated from temporary logs/intermediate caches, and automatically sync to `VideoReDoc_Result_Extract` by default. Each document gets its own folder whose name starts with a mode prefix localized to its output language across all 12 languages — for example `[Knowledge Doc] <video>` / `[Visual Doc] <video>` in English or `[지식화 문서] <video>` / `[시각화 문서] <video>` in Korean — so the two kinds are easy to tell apart. In **Documents**, **Open Output Folder** opens it in your file manager and **Download Docs (.zip)** downloads `knowledge.md`, `data.json`, and `evidence.jsonl` in one file. **Subtitle Generator** jobs export a single `<video>.<lang>.srt` file directly into the export folder root (with automatic `-2`, `-3` collision safety and 1-click download in the queue).
 
 ```text
 <export folder>/
@@ -165,7 +165,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 <tbody>
 <tr><td>🔒 <b>Zero Remote Image Upload</b></td><td>Videos, audio tracks, and captured frames stay 100% on your machine. Remote models receive text, including scripts if you enable a speech API.</td></tr>
 <tr><td>🎯 <b>Smart 2-Stage Local Visual Gating</b></td><td>Grayscale change blocks, corner PIP presenter-motion masking, perceptual dedup, and <code>MiniCPM-V</code> classification filter out presenter faces, ads, subtitles, and intros. Knowledge mode runs <code>LFM3-VL</code> on distinct data slides; Visual mode skips <code>LFM3-VL</code> for rapid ~1-minute visual prep.</td></tr>
-<tr><td>🧩 <b>4 GiB+ VRAM Isolated GPU Workers</b></td><td>RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before <code>llama-server</code> loads local VLMs sequentially.</td></tr>
+<tr><td>🧩 <b>Isolated OCR on NVIDIA GPUs</b></td><td>RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before <code>llama-server</code> loads local VLMs sequentially.</td></tr>
 <tr><td>⚡ <b>Prompt Caching &amp; Token Efficiency</b></td><td>Lossless OCR packing, auto-windowing (≤25m), <code>CACHE_BREAK</code> bit-identical static prefix KV caching (Claude 1h / Anthropic / OpenAI / Gemini), chat history observation masking, rolling episodic thread memory, and fast-path intent routing.</td></tr>
 <tr><td>✅ <b>Source Citations, Auto-Repair &amp; Fact Checks</b></td><td>3-pass grounded synthesis + <code>verify.py</code> for Knowledge docs; automatic <code>InputLimit</code> window splitting and JSON/schema repair across Knowledge, Visual, Subtitle, and Custom API jobs.</td></tr>
 <tr><td>🔌 <b>Built-in CLIs + UI Custom API / Local LLM Setup</b></td><td>Use signed-in <b>Codex</b> (<code>Sol / Terra / Luna</code>), <b>Antigravity</b> (<code>Carbon / Neon / Hydrogen</code>), and <b>Claude</b> (<code>Opus / Sonnet / Haiku</code>), OR add up to <b>3 Custom API / Local LLM slots</b> (OpenAI-compatible, Anthropic, Gemini, <b>Ollama / LM Studio</b>) directly from the <b>Model Setup</b> modal — <code>.env</code> is created/updated automatically with live connection tests.</td></tr>
@@ -217,10 +217,10 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | **Local Web GUI & Reader** | **TypeScript 6**, **React 19**, **Vite 8**, **Tailwind CSS 4**, TanStack Query, `react-markdown`, `mermaid` 12, ECharts, KaTeX, highlight.js | 3-mode Workspace (**Knowledge / Subtitle / Visual**), document & visual viewer, word + meaning search, multi-thread AI Chat with interactive SVG charts/KPI/steps/Mermaid, Make menu (slides, flashcards, quiz, infographic) with PNG/SVG export (`html-to-image`), Custom API/Local LLM `.env` setup modal, 12-language UI (incl. Arabic RTL), Web Audio completion chime |
 | **Local Speech-to-Text** | **faster-whisper (`large-v3`)**, CTranslate2, PyAV | Local STT by default (32s chunked VAD + gap re-ASR across 11 languages) with optional external `.srt` or embedded text subtitle fallback |
 | **Visual Change Gating** | OpenCV, Pillow, `imagehash`, Shapely, `pyclipper` | 120s grayscale change blocks + 30s sweep, corner PIP motion masking, multi-angle camera & ad merging |
-| **Local GPU OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime-gpu` | Auto-switches between Korean and 50-language multilingual recognition models inside an isolated `spawn` CUDA worker (2 GiB VRAM cap, 100% VRAM release on exit, CPU fallback) |
+| **Local OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime` or `onnxruntime-gpu` | Auto-switches between Korean and 50-language multilingual recognition models on CPU or an isolated CUDA worker (2 GiB VRAM cap) |
 | **2-Stage Local VLMs** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | Stage 1 classifies `camera` vs `material`; Stage 2 extracts structured JSON facts & speech links only for `material` |
-| **Document Search** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | Splits finished documents into passages and ranks them by words and by meaning together; indexes new documents once in the background (GPU when idle, otherwise CPU) and keeps the index between runs |
-| **Local Text-to-Speech (optional)** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), PyTorch, `soundfile` in a separate Python 3.12 `.venv-tts`; FFmpeg `libmp3lame` | Speaks audio overview scripts by cloning the bundled reference voices (`videoknow/voices/`), one script at a time, and waits while videos are processed |
+| **Document Search** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | Splits finished documents into passages and ranks them by words and by meaning together; indexes new documents once in the background (idle CUDA GPU or CPU) and keeps the index between runs |
+| **Local Text-to-Speech** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), MLX or PyTorch, Python 3.12, FFmpeg `libmp3lame` | Speaks audio overview scripts by cloning the bundled reference voices (`videoknow/voices/`), one script at a time, and waits while videos are processed |
 | **Chat Attachments & Sharing** | `pypdf`, built-in DOCX/PPTX/XLSX/HWPX/EPUB readers, RapidOCR (CPU); Slack/Discord webhooks, Telegram Bot API, Notion API | Extracts text from attached files and pages (OCR for images and scanned PDF pages, kept off the GPU); formats answers for each service and splits long ones into messages |
 | **Remote & Custom LLMs** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **Custom API / Ollama** (`.env`, up to 3 slots) | Lossless OCR packing, auto-windowing, 3-pass synthesis, Claude 1h / Anthropic / Codex `seed + fork` prompt caching, native CLI web search + universal web fallback |
 | **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
@@ -229,8 +229,8 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 
 | Mode / Feature | Pipeline |
 |---|---|
-| 📘 **Knowledge Document** | Full local STT + dense change detection + GPU OCR + 2-stage local VLMs (`MiniCPM-V` → `LFM3-VL`) + 3-pass grounded synthesis (`Ledger → Draft → Audit`) + `verify.py` |
-| 🎨 **Visual Study Document** | Lightweight 6-stage pipeline: STT + ≤40 keyframes + pixel similarity dedup + GPU OCR + strict `MiniCPM-V` slide gate (drops presenter faces/ads/outros, **skips heavy `LFM3-VL`** for ~20–30× faster visual prep) |
+| 📘 **Knowledge Document** | Full local STT + dense change detection + OCR + 2-stage local VLMs (`MiniCPM-V` → `LFM3-VL`) + 3-pass grounded synthesis (`Ledger → Draft → Audit`) + `verify.py` |
+| 🎨 **Visual Study Document** | Lightweight 6-stage pipeline: STT + ≤40 keyframes + pixel similarity dedup + OCR + strict `MiniCPM-V` slide gate (drops presenter faces/ads/outros, **skips heavy `LFM3-VL`** for ~20–30× faster visual prep) |
 | 🎬 **Subtitle Generator (`.srt`)** | Local STT only (zero remote AI calls for original language) or chunked JSON translation with automatic retry/binary-split |
 | 💬 **Library Search & AI Chat** | Word (SQLite FTS5, Korean/CJK) + meaning (local embedding model) search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + keyless web search for custom/local models; interactive charts, formulas, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export; **Make** menu tasks read every section of the chosen documents (an outline of each video for the whole library), audio scripts are spoken locally or by a speech API, and attached files are excerpted to fit each question |
 
@@ -242,7 +242,7 @@ flowchart TD
     V[Video File / Optional SRT] --> A[FFmpeg 16 kHz Audio / Embedded Subtitle Check]
     V --> F[Change Detection + PIP Mask + Multi-Angle Merge]
     A --> STT[faster-whisper large-v3]
-    F --> OCR[RapidOCR Isolated CUDA Worker]
+    F --> OCR[RapidOCR · CUDA or CPU]
     OCR --> CLS{MiniCPM-V 4.7 1B<br/>Scene Gate}
     CLS -->|camera: presenters / subtitles / ads| SKIP[Skip VLM]
     CLS -->|material: charts / tables / UI / code| LFM[LFM3-VL 2B Structured Analysis]
@@ -262,43 +262,42 @@ flowchart TD
 
 ## Requirements & Installation
 
-### System Requirements
+### One installer for Windows WSL2, Linux and Mac
 
-| Component | Requirement | Notes |
+Run the same commands in **Ubuntu under WSL2** on Windows, a Linux shell or **Terminal** on an Apple Silicon Mac. The [installer](scripts/install.sh) detects the platform.
+
+| Requirement | Windows WSL2 / Linux (x86_64) | Mac (Apple Silicon, arm64) |
 |---|---|---|
-| **OS** | Linux / WSL2 (`x86_64`) | On Windows, WSL2 Ubuntu is recommended |
-| **Python** | **3.14** | Tested with pinned `requirements.txt` |
-| **Node.js** | **20.19+ or 22.12+** | Builds the web UI and runs GFM export link rewriting |
-| **Media Tools** | **FFmpeg 9 / ffprobe** | Must include WebP encoder and be on `PATH` |
-| **GPU (Recommended)** | **NVIDIA GPU (4 GiB+ VRAM)** + **CUDA 12+ driver** | Minimum CUDA 12 (compatible with CUDA 13/14 drivers; `setup_assets.py` provides CUDA 12/13 `llama-server` binaries; CPU fallback supported) |
-| **Disk Space** | **~8–10 GB free** | Includes ~6.4 GB of local models & runtimes in `data/assets/` |
-| **Audio Overview (optional)** | FFmpeg with `libmp3lame`, plus **Python 3.12** or **`uv`** and **9 GB** for local voices | Both engines require FFmpeg with `libmp3lame`. Only local voices require Python 3.12, PyTorch (~6.4 GB) and Qwen3-TTS (~2.4 GB), installed with `--with-audio`. An NVIDIA GPU speeds up local synthesis |
-| **Remote Synthesis CLI** | Signed-in **Codex CLI (`codex`)**, **Claude Code (`claude`)**, or **Antigravity CLI (`agy`)** | Required in your terminal `PATH` for the final text synthesis stage (no separate API key setup needed; `--prepare-only` runs completely offline without any remote CLI) |
+| Tools | Git, Python 3.14 with venv, Python 3.12 or `uv`, Node.js 20.19+ (20.x) or 22.12+ with npm, FFmpeg 9 and ffprobe | Xcode Command Line Tools (`xcode-select --install`) and Homebrew. The installer adds missing uv, Node.js and FFmpeg and provisions Python 3.14 and 3.12. |
+| Video | NVIDIA GPU with 4 GiB+ VRAM and CUDA 12+ driver recommended. GPU OCR available | Metal for vision, experimental MPS FP16 for Whisper with CPU fallback, CPU for OCR and search |
+| Local speech | PyTorch and Qwen3-TTS on CUDA or CPU | MLX and Qwen3-TTS on Metal |
+| Storage | Allow ~17–19 GB including ~9 GB for speech | Model assets and runtimes used ~8.5 GiB on an M4 Pro (24 GB), including ~2.5 GB of speech weights. Allow extra space for dependencies and jobs |
 
-> **💡 WSL Path Recommendation**: Clone and install inside the **Linux native filesystem** (e.g., `~/projects/VideoReDoc`), not `/mnt/c/...`. Frame extraction and model loading are drastically faster and avoid symlink/permission/file-lock issues. Only final exported packages are copied to your Windows folder.
-
-### Quick Install (Recommended)
+FFmpeg needs both `libwebp` and `libmp3lame`. First install requires Internet access for models. Use your Linux home on WSL2 to avoid slow I/O under `/mnt/c`. Intel Macs and Rosetta are unsupported.
 
 ```bash
-# Clone into a Linux native path and run the one-command installer
 git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
-cd ~/projects/VideoReDoc && ./scripts/install.sh
+cd ~/projects/VideoReDoc
+bash scripts/install.sh
 ```
 
-Existing installations keep using `data/o-assets/` if it is the only asset directory. When both exist, `data/assets/` takes priority.
+For an existing checkout, run the last command from its root. On Mac you can also double-click **Install VideoReDoc.command**. The default install includes the web UI and **local speech** without extra flags or a speech API key.
 
-[install.sh](scripts/install.sh) checks prerequisites (Python 3.14, FFmpeg, Node.js, GPU, AI CLIs), creates `.venv`, registers `vrd` / `videoredoc`, downloads & SHA-256 verifies local AI assets (`data/assets/`, ~6.4 GB) via [setup_assets.py](scripts/setup_assets.py), auto-configures GPU OCR when an NVIDIA GPU is detected, builds the web UI, and on WSL2 creates a **VideoReDoc** shortcut on the Windows Desktop. Run `./scripts/install.sh --check` anytime to inspect prerequisites without modifying files.
+For final documents and chat scripts, sign in to Codex CLI, Claude Code or Antigravity CLI, or connect an API or local model in **Model Setup**. Original-language subtitles and `--prepare-only` run locally once models are installed.
+
+**To update**, finish active jobs and stop the server. On Mac, quit VideoReDoc from the **VRD** menu. In the checkout, run `git pull --ff-only` followed by `bash scripts/install.sh`.
 
 | Option | Effect |
 |---|---|
-| `--with-audio` | Also installs the local voice model for audio overviews (`.venv-tts` + Qwen3-TTS, ~9 GB) |
-| `--skip-assets` | Skips downloading the ~6.4 GB local AI assets (and the TTS model weights) |
-| `--no-shortcut` | Does not create the Windows Desktop shortcut on WSL2 (`./scripts/create-shortcut.sh` creates it later; `--remove` deletes it) |
-| `--python PATH` | Uses a specific Python 3.14+ executable |
-| `--check` | Checks prerequisites only, without changes |
+| `--check` | Run `bash scripts/install.sh --check` to check tools without installing |
+| `--skip-assets` | Skip model downloads and voice setup |
+| `--no-shortcut` | Skip the WSL2 shortcut. On Mac install into the checkout without creating an app |
+| `--python PATH` | Select a Python 3.14 executable on WSL2 or Linux |
 
 <details>
-<summary><b>Manual Step-by-Step Setup</b></summary>
+<summary><b>Manual setup for WSL2 and Linux</b></summary>
+
+Models live in `data/assets/`. Existing installations keep `data/o-assets/` if it is the only asset directory.
 
 ```bash
 # 1. Create a Python 3.14 virtual environment, install dependencies & register `vrd` / `videoredoc`
@@ -314,7 +313,7 @@ python3 scripts/setup_assets.py          # verify only: --check; after an update
 # 3. Build the local web workspace & document reader
 npm ci --prefix web && npm run build --prefix web
 
-# 4. (Optional) Local voice model for audio overviews, in its own Python 3.12 environment
+# 4. Local voice model for audio overviews, in its own Python 3.12 environment
 python3.12 -m venv .venv-tts
 .venv-tts/bin/python -m pip install torch torchaudio qwen-tts soundfile
 .venv-tts/bin/python -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-TTS-12Hz-0.6B-Base")'
@@ -330,12 +329,13 @@ Next: see [Usage](#usage) to run your first video.
 
 ### 1. Local Web GUI (Recommended)
 
-- **Windows (WSL)**: Double-click the **VideoReDoc** icon that the installer puts on the Desktop (runs `wsl.exe` directly with no UNC security warning; re-create anytime via `./scripts/create-shortcut.sh`), or **`Start VideoReDoc.cmd`** in the repository folder — it starts the local server and opens `http://localhost:8766` automatically.
-- **Linux / Terminal**:
-  ```bash
-  vrd gui
-  ```
-  Then open `http://localhost:8766` (checks Codex / Antigravity / Claude / Custom APIs in parallel at startup; switch between **Knowledge Document**, **Subtitle Generator**, and **Visual Document** at the top of the Workspace; search & chat with all completed documents under **Documents**; add Custom APIs or local Ollama/LM Studio models anytime via the **Model Setup** button).
+On Windows and Mac, double-click the desktop icon to start the local server and open your default browser.
+
+- **Windows WSL2** — Open **VideoReDoc** or **Start VideoReDoc.cmd**. To recreate the shortcut, run `bash scripts/create-shortcut.sh` in WSL2. Results default to `%USERPROFILE%\Downloads\VideoReDoc_Result_Extract`.
+- **Mac** — Open **VideoReDoc.app**. Use the **VRD** menu to reopen the page, view logs, restart or quit. Results default to `~/VideoReDoc_Result_Extract`. The app keeps code, models, settings and jobs in `~/Library/Application Support/VideoReDoc`. It does not import checkout API keys or jobs.
+- **Linux or an in-place install** — Run `source .venv/bin/activate` in the checkout, then `vrd gui`. Use this environment for CLI commands too.
+
+If the browser stays closed, open `http://127.0.0.1:8766` once the server is ready. Choose a mode in **Workspace**. For audio, open **Documents → AI chat → Make → Listen**.
 
 ### 2. Custom API & Local LLM Setup (Optional)
 
@@ -348,7 +348,7 @@ Click **Model Setup** in the top bar (or edit `.env` using [.env.example](.env.e
 3. Save what it made (PNG/SVG, slides as HTML, MP3), copy the answer, or press **Send** to post it to Slack, Discord, Telegram, or Notion. The first time, paste that service's webhook or token in the dialog; **Send a test message** checks the connection.
 4. To make every chat follow your preferences, open **AI chat settings** (⚙️) and write them once.
 
-Audio items stay disabled until `./scripts/install.sh --with-audio` has installed the voice model or a checked speech API is switched on. Updating VideoReDoc while it runs shows a notice to restart it, so the server and the screen run the same version.
+Local speech requires no speech API. Updating VideoReDoc while it runs shows a notice to restart it, so the server and the screen run the same version.
 
 ### 4. CLI Quick Start
 
@@ -407,4 +407,4 @@ vrd search library/seminar "timeout"
 
 VideoReDoc is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
 
-External models and runtime binaries downloaded at install time by [setup_assets.py](scripts/setup_assets.py) (`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`) are not bundled in this repository and remain subject to their respective upstream licenses. The same applies to the Qwen3-TTS model and PyTorch installed by `--with-audio`. The reference voices in `videoknow/voices/` are synthetic voices designed with Qwen3-TTS VoiceDesign, not recordings of real people.
+External models and runtime binaries downloaded at install time by [setup_assets.py](scripts/setup_assets.py) (`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`) are not bundled in this repository and remain subject to their respective upstream licenses. The same applies to the Qwen3-TTS, MLX and PyTorch. The reference voices in `videoknow/voices/` are synthetic voices designed with Qwen3-TTS VoiceDesign, not recordings of real people.

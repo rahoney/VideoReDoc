@@ -144,7 +144,7 @@ function loadPending(): Draft[] {
 function windowsPath(path: string) {
   return path.replace(/^\/mnt\/([a-z])(?:\/|$)/, (_, drive: string) => drive.toUpperCase() + ':/').replace(/^(\w:.*)$/, value => value.replaceAll('/', '\\'))
 }
-const diskName = (path: string) => windowsPath(path).match(/^[A-Z]:/)?.[0] ?? 'WSL'
+const diskName = (path: string) => windowsPath(path).match(/^[A-Z]:/)?.[0] ?? (/^Mac/.test(navigator.platform) ? 'Mac' : 'WSL')
 const canOpenDocument = (job: Job) => job.output_mode !== 'subtitle' && ['saved', 'existing', 'cleanup_failed', 'cleaning', 'document', 'export_queued', 'export_failed'].includes(job.state)
 const canDownloadSubtitle = (job: Job) => job.output_mode === 'subtitle' && ['saved', 'cleanup_failed', 'cleaning', 'export_failed'].includes(job.state)
 const canDelete = (job: Job) => !['queued', 'running', 'cloud_queued', 'export_queued', 'cleaning'].includes(job.state)

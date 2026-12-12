@@ -28,8 +28,14 @@ from .stt_hallucination import SUPPORTED_LANGUAGES, find_suspects, group_windows
 from .stt_quality import audit_srt_file
 
 # ===== 설정 =====
-DEVICE = "cuda"
-COMPUTE_TYPE = "int8_float16"
+if sys.platform == "darwin":
+    import ctranslate2
+
+    DEVICE = "mps" if ctranslate2.get_mps_device_count() else "cpu"
+    COMPUTE_TYPE = "float16" if DEVICE == "mps" else "float32"
+else:
+    DEVICE = "cuda"
+    COMPUTE_TYPE = "int8_float16"
 
 BEAM_SIZE = 4
 TEMPERATURE = 0

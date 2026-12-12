@@ -27,6 +27,8 @@ def model_identity(name):
     import faster_whisper
     from faster_whisper.utils import download_model
 
+    from .engine import COMPUTE_TYPE, DEVICE
+
     folder = Path(name)
     if not folder.is_dir():
         folder = Path(download_model(name, local_files_only=True))
@@ -35,6 +37,7 @@ def model_identity(name):
     vad = Path(faster_whisper.__file__).parent / "assets"
     return {
         "path": str(folder),
+        **({"device": DEVICE, "compute_type": COMPUTE_TYPE} if sys.platform == "darwin" else {}),
         "weights": assets,
         "vad": {p.name: file_hash(p) for p in sorted(vad.glob("*.onnx"))},
         "packages": {

@@ -21,10 +21,11 @@ from typing import Iterable
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from videoknow.paths import DEFAULT_ASSETS, ROOT
+from videoknow.paths import DEFAULT_ASSETS, ROOT, llama_directory
 
 LLAMA_RELEASE = "b12110"
 LLAMA_BASE_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_RELEASE}"
+MAC_ARM64_SHA256 = "4f5b8de12e0b9516658ca6a5764c6ffb3d7c659c3dd538556b1413c7b4050662"
 LLAMA_LINUX_X64_ARCHIVES = {
     "cuda12": f"llama-{LLAMA_RELEASE}-bin-ubuntu-cuda-12.8-x64.tar.gz",
     "cuda13": f"llama-{LLAMA_RELEASE}-bin-ubuntu-cuda-13.4-x64.tar.gz",
@@ -139,6 +140,8 @@ def rapidocr_models_dir() -> Path:
 def detect_llama_backend(requested: str) -> str:
     if requested != "auto":
         return requested
+    if sys.platform == "darwin":
+        return "metal"
     nvidia_smi = shutil.which("nvidia-smi")
     if nvidia_smi:
         probe = subprocess.run([nvidia_smi, "-L"], capture_output=True, check=False)
@@ -150,9 +153,11 @@ def detect_llama_backend(requested: str) -> str:
 def llama_archive_url(backend: str, *, system: str | None = None, machine: str | None = None) -> str:
     sys_name = (system or platform.system()).lower()
     arch = (machine or platform.machine()).lower()
+    if sys_name == "darwin" and arch == "arm64" and backend == "metal":
+        return f"{LLAMA_BASE_URL}/llama-{LLAMA_RELEASE}-bin-macos-arm64.tar.gz"
     if sys_name != "linux" or arch not in ("x86_64", "amd64"):
         raise RuntimeError(
-            f"자동 llama-server 다운로드는 Linux x86_64(WSL 포함)만 지원합니다 (현재: {sys_name}/{arch}). "
+            f"자동 llama-server 다운로드는 Linux x86_64(WSL 포함)와 Apple Silicon만 지원합니다 (현재: {sys_name}/{arch}). "
             f"https://github.com/ggml-org/llama.cpp/releases/tag/{LLAMA_RELEASE} 에서 직접 내려받아 "
             "선택한 자산 폴더의 llama/ 에 배치하세요."
         )
@@ -312,7 +317,7 @@ def ensure_llama_server(
     check_only: bool = False,
     force: bool = False,
 ) -> list[str]:
-    llama_dir = assets / "llama"
+    llama_dir = llama_directory(assets)
     server_bin = llama_dir / "llama-server"
     if not force and server_bin.is_file() and os.access(server_bin, os.X_OK):
         print(f"[OK] llama-server: {server_bin}")
@@ -325,7 +330,7 @@ def ensure_llama_server(
     assets.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".llama-dl-", dir=assets) as tmp:
         archive = Path(tmp) / Path(url).name
-        download_url(url, archive)
+        download_url(url, archive, expected_sha256=MAC_ARM64_SHA256 if chosen == "metal" else None)
         _safe_extract_llama_archive(archive, llama_dir)
     print(f"[OK] llama-server: {server_bin}")
     return []
@@ -418,9 +423,9 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--assets", type=Path, default=DEFAULT_ASSETS, help="자산 저장 폴더 (기본: %(default)s)")
     parser.add_argument(
         "--llama-backend",
-        choices=("auto", "cuda12", "cuda13", "cpu"),
+        choices=("auto", "cuda12", "cuda13", "cpu", "metal"),
         default="auto",
-        help="llama-server Linux x86_64 배포본 선택 (기본: auto)",
+        help="llama-server 배포본 선택 (기본: auto)",
     )
     parser.add_argument("--skip-vlm", action="store_true", help="화면 분석 모델(GGUF 4종)과 문서 의미 검색 모델 건너뛰기")
     parser.add_argument("--skip-ocr", action="store_true", help="RapidOCR ONNX 3종 건너뛰기")
@@ -444,7 +449,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         issues.extend(ensure_vlm_models(assets, check_only=args.check, force=args.force))
     if not args.skip_ocr:
         issues.extend(ensure_ocr_models(assets, check_only=args.check, force=args.force))
-    if not args.skip_gpu_ocr:
+    if not args.skip_gpu_ocr and sys.platform != "darwin":
         issues.extend(ensure_gpu_ocr(check_only=args.check))
     if not args.skip_stt:
         issues.extend(ensure_stt_model(assets, check_only=args.check, force=args.force))
