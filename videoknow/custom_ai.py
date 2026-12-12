@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+from threading import Lock
 import time
 from typing import Iterator
 from urllib.error import HTTPError, URLError
@@ -182,15 +183,21 @@ def list_custom_provider_configs(env_path: Path | None = None) -> list[dict]:
     return items
 
 
-def _rewrite_env_slot(env_path: Path, slot: int, updates: dict[str, str] | None) -> None:
-    prefix = f"CUSTOM_AI_{slot}_"
-    existing_lines: list[str] = []
-    if env_path.is_file():
+_ENV_WRITE_LOCK = Lock()
+
+
+def rewrite_env_prefix(env_path: Path, prefix: str, updates: dict[str, str] | None) -> None:
+    """Replace every .env line whose key starts with `prefix` by `updates` (none: just remove them), keeping the rest."""
+    # The GUI handles chat model and speech settings on separate threads.
+    with _ENV_WRITE_LOCK:
         try:
             existing_lines = env_path.read_text(encoding="utf-8").splitlines()
-        except OSError:
+        except FileNotFoundError:
             existing_lines = []
+        atomic_text(env_path, _updated_env(existing_lines, prefix, updates))
 
+
+def _updated_env(existing_lines: list[str], prefix: str, updates: dict[str, str] | None) -> str:
     kept: list[str] = []
     for line in existing_lines:
         stripped = line.strip()
@@ -210,8 +217,7 @@ def _rewrite_env_slot(env_path: Path, slot: int, updates: dict[str, str] | None)
             if val != "":
                 kept.append(f"{key}={_quote_env_value(val)}")
 
-    text = "\n".join(kept) + ("\n" if kept else "")
-    atomic_text(env_path, text)
+    return "\n".join(kept) + ("\n" if kept else "")
 
 
 def save_custom_provider(
@@ -265,7 +271,7 @@ def save_custom_provider(
     if clean_effort:
         updates[prefix + "EFFORT"] = clean_effort
 
-    _rewrite_env_slot(path, slot, updates)
+    rewrite_env_prefix(path, prefix, updates)
     # Keep os.environ synchronized if user had previously exported CUSTOM_AI_{slot}_*
     for suffix in ("NAME", "BASE_URL", "API_KEY", "MODEL", "FORMAT", "EFFORT"):
         env_key = prefix + suffix
@@ -291,8 +297,8 @@ def delete_custom_provider(slot: int, env_path: Path | None = None) -> None:
     if not isinstance(slot, int) or slot < 1 or slot > _MAX_CUSTOM_SLOTS:
         raise ValueError(f"슬롯 번호는 1~{_MAX_CUSTOM_SLOTS} 사이여야 합니다.")
     path = env_path or _default_env_path()
-    _rewrite_env_slot(path, slot, None)
     prefix = f"CUSTOM_AI_{slot}_"
+    rewrite_env_prefix(path, prefix, None)
     for suffix in ("NAME", "BASE_URL", "API_KEY", "MODEL", "FORMAT", "EFFORT"):
         os.environ.pop(prefix + suffix, None)
 

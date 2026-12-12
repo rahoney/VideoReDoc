@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeft, BookOpen, ChartPie, Check, ChevronDown, ClipboardList, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderOpen, Globe, GraduationCap, Headphones, Image as ImageIcon, ImageDown, Info, Layers, LayoutTemplate, Lightbulb, List, ListChecks, Loader2, Maximize2, MessageCircleQuestion, MessageSquare, Mic, Network, NotebookPen, Plus, Presentation, Quote, Radio, ScrollText, Paperclip, Search, Send, Share2, Sparkles, Square, Trash2, Undo2, Users, WandSparkles, X, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, BookOpen, ChartPie, Check, ChevronDown, ClipboardList, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderOpen, Globe, GraduationCap, Headphones, Image as ImageIcon, ImageDown, Info, Layers, LayoutTemplate, Lightbulb, List, ListChecks, Loader2, Maximize2, MessageCircleQuestion, MessageSquare, Mic, Network, NotebookPen, Plus, Presentation, Quote, Radio, Paperclip, Search, Send, Settings2, Share2, Sparkles, Square, Trash2, Undo2, Users, WandSparkles, X, type LucideIcon } from 'lucide-react'
 import { Children, cloneElement, createContext, isValidElement, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkCjkFriendly from 'remark-cjk-friendly'
@@ -13,6 +13,7 @@ import { CiteContext, CiteMark, SourcePeek, rehypeCitations } from './cite'
 import { FlashcardDeck, QuizBlock, SlideDeck, studyAsText } from './study'
 import { InfographicBlock } from './infographic'
 import { AudioOverview } from './audio'
+import { ChatSettingsDialog } from './chatSettings'
 import { fileName, savePng, saveSvgText } from './export'
 import { type MessageKey, translateCheckStatus, translateMeaningLabel, useLang } from './i18n'
 import { Modal } from './ui'
@@ -697,48 +698,8 @@ const MAKE_GROUPS: [MessageKey, [MakeTask, MessageKey, LucideIcon][]][] = [
   ['chatMakeVisual', [['slides', 'taskSlides', Presentation], ['mindmap', 'taskMindmap', Network], ['infographic', 'taskInfographic', ChartPie]]],
   ['chatMakeLearn', [['flashcards', 'taskFlashcards', Layers], ['quiz', 'taskQuiz', ListChecks], ['study', 'taskStudy', GraduationCap]]],
 ]
-const INSTRUCTIONS_MAX = 2000
 /** The largest file the server reads (attachments.MAX_FILE_BYTES). */
 const ATTACH_MAX_MB = 30
-
-/** Instructions the user writes once for every chat. The server keeps them and adds them to each request. */
-function InstructionsDialog({ initial, onClose }: { initial: string; onClose: () => void }) {
-  const { t } = useLang()
-  const queryClient = useQueryClient()
-  const [text, setText] = useState(initial)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  async function save() {
-    setSaving(true)
-    setError('')
-    try {
-      queryClient.setQueryData(['settings'], await api<Settings>('/settings', { chat_instructions: text }))
-      onClose()
-    } catch (err) {
-      setError(String(err))
-    } finally {
-      setSaving(false)
-    }
-  }
-  return <Modal title={t('chatInstructions')} onClose={onClose}>
-    <p className="guide-help">{t('chatInstructionsHelp')}</p>
-    <textarea className="guide-input" rows={11} maxLength={INSTRUCTIONS_MAX} value={text} autoFocus
-      placeholder={t('chatInstructionsPlaceholder')} onChange={e => setText(e.target.value)} />
-    <div className="guide-meta">
-      <span className={text.length >= INSTRUCTIONS_MAX ? 'full' : ''}>
-        {t('chatInstructionsCount', { count: text.length.toLocaleString(), max: INSTRUCTIONS_MAX.toLocaleString() })}
-      </span>
-      {text && <button type="button" className="guide-clear" onClick={() => setText('')}>{t('chatInstructionsClear')}</button>}
-    </div>
-    {error && <p className="error" role="alert">{error}</p>}
-    <div className="dialog-actions">
-      <button type="button" className="button secondary" onClick={onClose}>{t('cancel')}</button>
-      <button type="button" className="button primary" disabled={saving || text.trim() === initial.trim()} onClick={() => void save()}>
-        {saving && <Loader2 size={14} className="spin" />} {t('save')}
-      </button>
-    </div>
-  </Modal>
-}
 
 function LibraryChat({ settings, documents, onOpenSource }: {
   settings?: Settings
@@ -1053,11 +1014,10 @@ function LibraryChat({ settings, documents, onOpenSource }: {
             aria-label={t('chatClear')} title={t('chatClear')} onClick={startNewChat}>
             <Plus size={16} aria-hidden="true" />
           </button>
-          <button type="button" className={'icon-button chat-guide-btn' + (instructions ? ' set' : '')}
-            aria-label={instructions ? t('chatInstructionsSet') : t('chatInstructions')}
-            title={instructions ? t('chatInstructionsSet') : t('chatInstructions')}
+          <button type="button" className={'icon-button chat-guide-btn' + (instructions || settings?.audio?.engine === 'api' ? ' set' : '')}
+            aria-label={t('chatSettings')} title={t('chatSettings')}
             onClick={() => setEditingGuide(true)}>
-            <ScrollText size={16} aria-hidden="true" />
+            <Settings2 size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -1227,7 +1187,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
     </Modal>}
     {sharing && <ShareDialog title={messages[messages.indexOf(sharing) - 1]?.content ?? ''}
       markdown={answerText(sharing, t('chatSourcesLabel'), t, attachments)} raw={sharing.content} onClose={() => setSharing(null)} />}
-    {editingGuide && <InstructionsDialog initial={instructions} onClose={() => setEditingGuide(false)} />}
+    {editingGuide && <ChatSettingsDialog settings={settings} onClose={() => setEditingGuide(false)} />}
     {deleting && <Modal title={t('chatDeleteThread')} onClose={() => setDeleting(null)}>
       <p><strong>{deleting.title}</strong></p>
       <p>{t('chatDeleteConfirm')}</p>

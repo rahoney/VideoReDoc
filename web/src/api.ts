@@ -132,6 +132,17 @@ export type CustomProviderConfig = {
   has_api_key: boolean
   api_key_masked: string
 }
+export type AudioApiKind = 'openai' | 'gemini' | 'elevenlabs'
+export type AudioRole = 'anchor_m' | 'panel_m' | 'panel_f'
+/** How audio overviews are spoken: the local voices or the one speech API the user connected. */
+export type AudioSettings = {
+  engine: 'local' | 'api'
+  local_available: boolean
+  api: null | { kind: AudioApiKind; model: string; base_url: string; voices: Record<AudioRole, string>; has_key: boolean; key_masked: string; label: string }
+  /** The saved connection passed its check and has not changed since: only then can the API be switched on. */
+  api_checked: boolean
+  defaults: Record<AudioApiKind, { model: string; base_url: string; voices: Record<AudioRole, string> }>
+}
 export type Settings = {
   destination: string; destination_free: number | null; work_directory: string; work_free: number
   codex_available: boolean; synthesis_profile: string
@@ -142,6 +153,7 @@ export type Settings = {
   document_tags?: DocumentTagCatalog
   chat_instructions?: string
   audio_available?: boolean
+  audio?: AudioSettings
   /** The app's code changed after this server started: new screens may call what it does not have. */
   server_outdated?: boolean
 }

@@ -18,9 +18,9 @@
 <text x="52" y="345" fill="#334155" font-size="12" font-weight="400" text-anchor="start">EPUB · text · images (OCR) · web pages</text>
 <rect x="32" y="376" width="300" height="92" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
 <rect x="32" y="390" width="4" height="64" rx="2" fill="#0d9488"/>
-<text x="52" y="406" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">Chat instructions</text>
-<text x="52" y="430" fill="#334155" font-size="12" font-weight="400" text-anchor="start">Your standing rules for tone,</text>
-<text x="52" y="449" fill="#334155" font-size="12" font-weight="400" text-anchor="start">length, format and role</text>
+<text x="52" y="406" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">AI chat settings ⚙</text>
+<text x="52" y="430" fill="#334155" font-size="12" font-weight="400" text-anchor="start">Standing instructions for every chat</text>
+<text x="52" y="449" fill="#334155" font-size="12" font-weight="400" text-anchor="start">Optional speech API for faster audio</text>
 <path d="M344 272 L372 272" stroke="#0d9488" stroke-width="3" stroke-linecap="round"/><path d="M362 263 L373 272 L362 281" fill="none" stroke="#0d9488" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="384" y="40" fill="#0f172a" font-size="14" font-weight="700" text-anchor="start">2  Make menu: one click over the chosen target</text>
 <rect x="384" y="64" width="380" height="112" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
@@ -43,7 +43,7 @@
 <text x="484.0" y="280.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">Audio interview</text>
 <rect x="580.0" y="262" width="168.0" height="28" rx="14" fill="#ffffff" stroke="#0d9488"/>
 <text x="664.0" y="280.5" fill="#0f172a" font-size="12" font-weight="600" text-anchor="middle">Audio debate</text>
-<text x="400" y="314" fill="#0f766e" font-size="12" font-weight="600" text-anchor="start">Local voice model on your GPU → MP3</text>
+<text x="400" y="314" fill="#0f766e" font-size="12" font-weight="600" text-anchor="start">Local voice model (GPU) or a speech API → MP3</text>
 <rect x="384" y="340" width="380" height="80" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
 <text x="400" y="366" fill="#0f766e" font-size="13" font-weight="700" text-anchor="start">Visual</text>
 <rect x="400.0" y="378" width="108.0" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1"/>

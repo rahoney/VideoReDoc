@@ -1,11 +1,11 @@
-import { Download, Headphones, RotateCcw } from 'lucide-react'
+import { Cpu, Download, Headphones, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { downloadBlob, fileName } from './export'
 import { useLang, type MessageKey } from './i18n'
 
 /** Audio made from a chat: the model writes a script (an overview, briefing, interview or debate) and the app speaks
- * it with a local voice model, one voice per speaker. */
+ * it with a local voice model, or the speech API chosen in the chat settings, one voice per speaker. */
 
 export type AudioFormat = 'overview' | 'briefing' | 'interview' | 'debate'
 type Speaker = 'A' | 'B' | 'C'
@@ -21,7 +21,11 @@ const ROLES: Record<AudioFormat, Partial<Record<Speaker, MessageKey>>> = {
 const TITLES: Record<AudioFormat, MessageKey> = {
   overview: 'taskAudio', briefing: 'taskAudioBriefing', interview: 'taskAudioInterview', debate: 'taskAudioDebate',
 }
-type AudioStatus = { key: string; state: 'queued' | 'waiting' | 'running' | 'done' | 'error' | 'missing'; done: number; total: number; error: string; ahead: number }
+type AudioStatus = {
+  key: string; state: 'queued' | 'waiting' | 'running' | 'done' | 'error' | 'missing'; done: number; total: number; error: string; ahead: number
+  /** Who speaks it: the local voices, or a speech API (named by `label`). */
+  engine?: 'local' | 'api'; label?: string; local_available?: boolean
+}
 
 export function parsePodcast(code: string): Podcast | undefined {
   const text = code.trim()
@@ -59,6 +63,7 @@ export function AudioOverview({ code, streaming }: { code: string; streaming?: b
   const [error, setError] = useState('')
   const [url, setUrl] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [local, setLocal] = useState(false)
   const blob = useRef<Blob | null>(null)
   const body = spec && JSON.stringify(spec)
 
@@ -81,9 +86,9 @@ export function AudioOverview({ code, streaming }: { code: string; streaming?: b
       }
     }
     setError('')
-    void api<AudioStatus>('/library/audio', { script: JSON.parse(body) }).then(follow).catch(e => !stopped && setError(String(e.message ?? e)))
+    void api<AudioStatus>('/library/audio', { script: JSON.parse(body), ...(local ? { engine: 'local' } : {}) }).then(follow).catch(e => !stopped && setError(String(e.message ?? e)))
     return () => { stopped = true; window.clearTimeout(timer) }
-  }, [body, attempt])
+  }, [body, attempt, local])
   useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
 
   if (!spec) return streaming ? <div className="visual-pending">{t('chatVisualPending')}</div> : <pre><code>{code}</code></pre>
@@ -94,6 +99,9 @@ export function AudioOverview({ code, streaming }: { code: string; streaming?: b
     <div className="study-head">
       <Headphones size={17} aria-hidden="true" className="audio-icon" />
       <strong>{spec.title || t(TITLES[spec.format])}</strong>
+      {status?.engine && <span className="audio-engine-tag" title={t('audioEngineLabel')}>
+        <Cpu size={12} aria-hidden="true" /> {status.engine === 'api' ? status.label || t('audioEngineApi') : t('audioEngineLocal')}
+      </span>}
       {url && <button type="button" className="study-tool" onClick={() => blob.current && downloadBlob(blob.current, fileName(spec.title, 'audio-' + spec.format) + '.mp3')}>
         <Download size={14} aria-hidden="true" /> {t('audioDownload')}
       </button>}
@@ -101,7 +109,12 @@ export function AudioOverview({ code, streaming }: { code: string; streaming?: b
     {url ? <audio className="audio-player" controls preload="metadata" src={url} />
       : failed || missing ? <div className="audio-status audio-error">
         <span>{failed ? `${t('audioFailed')}: ${failed}` : t('audioFailed')}</span>
-        <button type="button" className="study-tool" onClick={() => setAttempt(n => n + 1)}><RotateCcw size={14} aria-hidden="true" /> {t('audioRetry')}</button>
+        <span className="audio-error-actions">
+          <button type="button" className="study-tool" onClick={() => setAttempt(n => n + 1)}><RotateCcw size={14} aria-hidden="true" /> {t('audioRetry')}</button>
+          {status?.engine === 'api' && status.local_available && <button type="button" className="study-tool" onClick={() => { setLocal(true); setAttempt(n => n + 1) }}>
+            <Cpu size={14} aria-hidden="true" /> {t('audioRetryLocal')}
+          </button>}
+        </span>
       </div>
       : <div className="audio-status">
         <span>{status?.state === 'waiting' ? t('audioWaiting')

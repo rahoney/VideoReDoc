@@ -296,6 +296,32 @@ input[type="checkbox"] { accent-color: var(--accent); width: 1rem; height: 1rem;
 .chat-make-group button svg { color: var(--accent); }
 .chat-make-scope { flex-basis: 100%; font-size: .74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .guide-help { margin-top: .8rem; font-size: .86rem; line-height: 1.55; color: #34463f; }
+/* AI chat settings: instructions and audio */
+.chat-settings-section + .chat-settings-section { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.chat-settings-section h3 { display: flex; align-items: center; gap: .4rem; margin: .9rem 0 0; font-size: .95rem; color: #192b27; }
+.chat-settings-section h3 svg { color: var(--accent); }
+.chat-settings-section .guide-input { min-height: 8rem; }
+.audio-engine { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .75rem; }
+.audio-engine button { display: grid; gap: .15rem; padding: .55rem .75rem; text-align: start; border: 1px solid #cfded5; border-radius: .55rem; background: #fff; color: #23403a; }
+.audio-engine button strong { font-size: .88rem; }
+.audio-engine button small { font-size: .74rem; color: var(--muted); overflow-wrap: anywhere; }
+.audio-engine button.on { border-color: var(--accent); background: #edf6f0; box-shadow: inset 0 0 0 1px var(--accent); }
+.audio-engine button:disabled:not(.on) { opacity: .55; cursor: not-allowed; }
+.audio-api-card { margin-top: .75rem; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .55rem; background: #f7faf8; }
+.audio-api-card p { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0; font-size: .86rem; }
+.audio-api-card p + p { margin-top: .3rem; }
+.audio-api-ok { display: inline-flex; align-items: center; gap: .2rem; color: var(--accent); font-size: .78rem; font-weight: 650; }
+.audio-api-warn { color: #a5641a; font-size: .78rem; font-weight: 650; }
+.audio-api-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .5rem; }
+.audio-api-actions .link-button { margin-inline-start: 0; margin-inline-end: .6rem; }
+.link-button.danger { color: #b4232c; }
+.audio-api-form { display: grid; gap: .55rem; margin-top: .75rem; }
+.audio-api-form .share-targets { margin-top: 0; }
+.audio-voices { display: grid; gap: .45rem; }
+.audio-voices summary { display: inline-flex; align-items: center; gap: .25rem; cursor: pointer; font-size: .8rem; font-weight: 650; color: var(--accent); list-style: none; }
+.audio-voices summary::-webkit-details-marker { display: none; }
+.audio-voices[open] summary svg { transform: rotate(180deg); }
+.audio-voices label { margin-top: .35rem; }
 .guide-input { width: 100%; margin-top: .8rem; resize: vertical; min-height: 12rem; border: 1px solid #cfded5; border-radius: .55rem; padding: .65rem .8rem; font: inherit; font-size: .9rem; line-height: 1.55; background: #f7faf8; color: #192b27; }
 .guide-input:focus { outline: 2px solid var(--accent); background: #fff; }
 .guide-meta { display: flex; justify-content: space-between; align-items: center; margin-top: .35rem; font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -600,7 +626,9 @@ td details small, td > small { display: block; overflow-wrap: anywhere; }
 .audio-status { display: flex; flex-direction: column; gap: .45rem; margin: .2rem 0 .7rem; font-size: .84rem; color: var(--muted); }
 .audio-bar { height: .4rem; border-radius: 1rem; background: #e3eee8; overflow: hidden; }
 .audio-bar i { display: block; height: 100%; background: var(--accent); border-radius: 1rem; transition: width .6s ease; }
-.audio-error { flex-direction: row; align-items: center; justify-content: space-between; color: #a23b2c; }
+.audio-error { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; color: #a23b2c; }
+.audio-error-actions { display: flex; flex-wrap: wrap; gap: .35rem; flex: none; }
+.audio-engine-tag { display: inline-flex; align-items: center; gap: .25rem; padding: .1rem .45rem; border-radius: 999px; background: #eef4f1; color: #4b6b60; font-size: .72rem; font-weight: 650; }
 .audio-script summary { cursor: pointer; font-size: .82rem; font-weight: 650; color: var(--accent); }
 .audio-script ol { list-style: none; margin: .6rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .4rem; max-height: 22rem; overflow-y: auto; }
 .audio-line { display: grid; grid-template-columns: 5.6rem 1fr; gap: .5rem; font-size: .86rem; line-height: 1.55; }

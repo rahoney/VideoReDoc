@@ -57,11 +57,11 @@ Passing documents to an AI one by one gets hard to manage as videos accumulate. 
 
 ### Make, listen, and share: turning documents into study material
 
-From the chat's **Make** menu, one click turns the chosen videos into a summary, detailed notes, a briefing report, Q&A, slides, a mind map, an infographic, flashcards, a quiz, or a guided study session. Audio overviews, briefings, interviews, and debates are spoken by a local voice model on your GPU and saved as MP3. You can attach your own files and web pages to a conversation, save groups of videos as named sets, and send any answer to Slack, Discord, Telegram, or Notion.
+From the chat's **Make** menu, one click turns the chosen videos into a summary, detailed notes, a briefing report, Q&A, slides, a mind map, an infographic, flashcards, a quiz, or a guided study session. Audio overviews, briefings, interviews, and debates are spoken by local voices or a speech API and saved as MP3. You can attach your own files and web pages to a conversation, save groups of videos as named sets, and send any answer to Slack, Discord, Telegram, or Notion.
 
 ### Processed on your PC, with the AI you choose
 
-Videos, audio, and captured frames are processed only on your PC and are never uploaded to the cloud. Only compact text (transcripts, OCR text, short visual notes) is sent to the AI. Use signed-in AI CLIs (Codex, Claude, Antigravity), API models (OpenAI-compatible, Anthropic, Gemini), or local LLMs (Ollama, LM Studio).
+Source videos, audio tracks, and captured frames are processed only on your PC and are never uploaded to the cloud. AI models receive text such as transcripts, OCR, visual notes and, if you enable a speech API, scripts. Use signed-in AI CLIs (Codex, Claude, Antigravity), API models (OpenAI-compatible, Anthropic, Gemini), or local LLMs (Ollama, LM Studio).
 
 ---
 
@@ -119,11 +119,11 @@ How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode)
 | Feature | What it does |
 |---|---|
 | 🧰 **Make menu** | Reads every section of the chosen videos, not just search hits (an outline of each video when the whole library is the target). **Write**: Summary · Detailed notes · Briefing report · Q&A. **Visual**: Slides (full screen, save as HTML) · Mind map (save PNG/SVG) · Infographic poster (save PNG/SVG). **Learn**: Flip-card flashcards · Scored multiple-choice quiz · *Study with me* (a tutor that asks one question at a time). |
-| 🎧 **Audio overview** | **Listen**: a two-host overview, a one-voice news-style briefing, an interview, or a three-voice debate. The script is written by the chat model and spoken by a local voice model (Qwen3-TTS) on your GPU, then saved as MP3. Audio waits while videos are being processed so the two never share the GPU. Requires `./scripts/install.sh --with-audio`. |
+| 🎧 **Audio overview** | **Listen**: a two-host overview, a one-voice news-style briefing, an interview, or a three-voice debate. The chat model writes a script. Local Qwen3-TTS (`./scripts/install.sh --with-audio`) waits for video processing to finish before using the GPU. A speech API can read the script during video processing. Both options produce MP3. |
 | 📎 **Attachments** | Attach files or links to a conversation and cite them as `[F1]`, `[F2]`: PDF (scanned pages via OCR), Word, PowerPoint, Excel, HWPX, EPUB, HTML, any text file, images (local OCR), and web pages. Up to 20 per conversation and 30 MB per file; only the extracted text is kept, and deleting the conversation deletes it. |
 | 🗂️ **Video sets & target** | Choose which videos a chat is about, or save a group as a named set (e.g. a lecture series) and pick it again later. Sets follow re-made documents and point out videos that were deleted. |
 | 📤 **Send an answer** | Send any answer to **Slack**, **Discord** (webhook), **Telegram** (bot), or **Notion** (each answer becomes a page). Long answers are split into several messages, and an audio overview's MP3 goes along to Discord and Telegram within their size limits. Connection details stay in a file on your PC that only you can read. |
-| 📝 **Chat instructions** | Write standing instructions once (tone, length, format, role, focus; up to 2,000 characters) and every chat follows them. |
+| ⚙️ **AI chat settings** | Write standing instructions once (tone, length, format, role, focus; up to 2,000 characters) and every chat follows them. Connect one speech API (OpenAI-compatible, Gemini, or ElevenLabs). The app saves the key in `.env` and tests three voices. After the check, select **Speech API** to send script text to that service. |
 | 🔎 **Citation preview** | Hover a `[1]`, `[W1]`, or `[F1]` mark to preview the cited video section, web page, or attachment. |
 
 ### Output Files
@@ -163,14 +163,14 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 <table>
 <thead><tr><th width="28%" align="left">Area</th><th width="72%" align="left">Highlights</th></tr></thead>
 <tbody>
-<tr><td>🔒 <b>Zero Remote Image Upload</b></td><td>Videos, audio tracks, and captured frames stay 100% on your machine. Only structured transcripts, OCR text, and local visual observations leave the device.</td></tr>
+<tr><td>🔒 <b>Zero Remote Image Upload</b></td><td>Videos, audio tracks, and captured frames stay 100% on your machine. Remote models receive text, including scripts if you enable a speech API.</td></tr>
 <tr><td>🎯 <b>Smart 2-Stage Local Visual Gating</b></td><td>Grayscale change blocks, corner PIP presenter-motion masking, perceptual dedup, and <code>MiniCPM-V</code> classification filter out presenter faces, ads, subtitles, and intros. Knowledge mode runs <code>LFM3-VL</code> on distinct data slides; Visual mode skips <code>LFM3-VL</code> for rapid ~1-minute visual prep.</td></tr>
 <tr><td>🧩 <b>4 GiB+ VRAM Isolated GPU Workers</b></td><td>RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before <code>llama-server</code> loads local VLMs sequentially.</td></tr>
 <tr><td>⚡ <b>Prompt Caching &amp; Token Efficiency</b></td><td>Lossless OCR packing, auto-windowing (≤25m), <code>CACHE_BREAK</code> bit-identical static prefix KV caching (Claude 1h / Anthropic / OpenAI / Gemini), chat history observation masking, rolling episodic thread memory, and fast-path intent routing.</td></tr>
 <tr><td>✅ <b>Source Citations, Auto-Repair &amp; Fact Checks</b></td><td>3-pass grounded synthesis + <code>verify.py</code> for Knowledge docs; automatic <code>InputLimit</code> window splitting and JSON/schema repair across Knowledge, Visual, Subtitle, and Custom API jobs.</td></tr>
 <tr><td>🔌 <b>Built-in CLIs + UI Custom API / Local LLM Setup</b></td><td>Use signed-in <b>Codex</b> (<code>Sol / Terra / Luna</code>), <b>Antigravity</b> (<code>Carbon / Neon / Hydrogen</code>), and <b>Claude</b> (<code>Opus / Sonnet / Haiku</code>), OR add up to <b>3 Custom API / Local LLM slots</b> (OpenAI-compatible, Anthropic, Gemini, <b>Ollama / LM Studio</b>) directly from the <b>Model Setup</b> modal — <code>.env</code> is created/updated automatically with live connection tests.</td></tr>
 <tr><td>🌐 <b>Native Web Search &amp; Rich Visual Chat</b></td><td>Built-in CLIs use native web search (<code>codex --search</code>, Claude <code>WebSearch/WebFetch</code>, Antigravity <code>search_web</code>); Custom/Local LLMs use server-side keyless search (Exa → Parallel → Tavily → Wikipedia). Chat renders interactive charts, formulas, highlighted code, KPI cards, step cards, Mermaid 12 diagrams, colored callouts, and saves generated HTML/SVG/code files directly to your export folder.</td></tr>
-<tr><td>🧰 <b>Make Menu &amp; Local Audio Overview</b></td><td>One click turns the chosen videos into summaries, notes, briefing reports, Q&amp;A, slides, mind maps, infographics, flashcards, quizzes, or a guided study session. Audio overviews, briefings, interviews, and debates are spoken by a local Qwen3-TTS voice model on your GPU and saved as MP3.</td></tr>
+<tr><td>🧰 <b>Make Menu &amp; Audio Overview</b></td><td>One click turns the chosen videos into summaries, notes, briefing reports, Q&amp;A, slides, mind maps, infographics, flashcards, quizzes, or a guided study session. Audio overviews, briefings, interviews, and debates are spoken by local Qwen3-TTS or a speech API and saved as MP3.</td></tr>
 <tr><td>📎 <b>Attachments, Video Sets &amp; Sharing</b></td><td>Attach PDFs, Office/HWPX/EPUB files, images (local OCR), and web pages to a chat; save groups of videos as named sets; send any answer to Slack, Discord, Telegram, or Notion; and set standing chat instructions once for every conversation.</td></tr>
 <tr><td>🖥️ <b>12-Language Web GUI &amp; Completion Chime</b></td><td>Full 12-language UI (incl. Arabic RTL), hash-free export folder names prefixed by document type, mode filter pills, real-time CLI progress stages &amp; elapsed timer, and a pleasant Web Audio completion chime with a header mute/unmute toggle.</td></tr>
 </tbody>
@@ -232,7 +232,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | 📘 **Knowledge Document** | Full local STT + dense change detection + GPU OCR + 2-stage local VLMs (`MiniCPM-V` → `LFM3-VL`) + 3-pass grounded synthesis (`Ledger → Draft → Audit`) + `verify.py` |
 | 🎨 **Visual Study Document** | Lightweight 6-stage pipeline: STT + ≤40 keyframes + pixel similarity dedup + GPU OCR + strict `MiniCPM-V` slide gate (drops presenter faces/ads/outros, **skips heavy `LFM3-VL`** for ~20–30× faster visual prep) |
 | 🎬 **Subtitle Generator (`.srt`)** | Local STT only (zero remote AI calls for original language) or chunked JSON translation with automatic retry/binary-split |
-| 💬 **Library Search & AI Chat** | Word (SQLite FTS5, Korean/CJK) + meaning (local embedding model) search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + keyless web search for custom/local models; interactive charts, formulas, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export; **Make** menu tasks read every section of the chosen documents (an outline of each video for the whole library), audio scripts are spoken by local TTS, and attached files are excerpted to fit each question |
+| 💬 **Library Search & AI Chat** | Word (SQLite FTS5, Korean/CJK) + meaning (local embedding model) search across latest Knowledge & Visual docs; persistent multi-thread chat sidebar; native CLI web search + keyless web search for custom/local models; interactive charts, formulas, KPI cards, step flows, sanitized Mermaid 12 diagrams, colored callouts, and `artifact:*` file export; **Make** menu tasks read every section of the chosen documents (an outline of each video for the whole library), audio scripts are spoken locally or by a speech API, and attached files are excerpted to fit each question |
 
 <details>
 <summary><b>Compact Dataflow Diagram (Mermaid)</b></summary>
@@ -272,7 +272,7 @@ flowchart TD
 | **Media Tools** | **FFmpeg 9 / ffprobe** | Must include WebP encoder and be on `PATH` |
 | **GPU (Recommended)** | **NVIDIA GPU (4 GiB+ VRAM)** + **CUDA 12+ driver** | Minimum CUDA 12 (compatible with CUDA 13/14 drivers; `setup_assets.py` provides CUDA 12/13 `llama-server` binaries; CPU fallback supported) |
 | **Disk Space** | **~8–10 GB free** | Includes ~6.4 GB of local models & runtimes in `data/o-assets/` |
-| **Audio Overview (optional)** | **Python 3.12** (`python3.12` on `PATH`) or **`uv`**, FFmpeg with `libmp3lame`, about **9 GB** more disk | Installed only with `--with-audio`: a separate `.venv-tts` with PyTorch (~6.4 GB) and the Qwen3-TTS model (~2.4 GB). An NVIDIA GPU is recommended; on CPU it is much slower |
+| **Audio Overview (optional)** | FFmpeg with `libmp3lame`, plus **Python 3.12** or **`uv`** and **9 GB** for local voices | Both engines require FFmpeg with `libmp3lame`. Only local voices require Python 3.12, PyTorch (~6.4 GB) and Qwen3-TTS (~2.4 GB), installed with `--with-audio`. An NVIDIA GPU speeds up local synthesis |
 | **Remote Synthesis CLI** | Signed-in **Codex CLI (`codex`)**, **Claude Code (`claude`)**, or **Antigravity CLI (`agy`)** | Required in your terminal `PATH` for the final text synthesis stage (no separate API key setup needed; `--prepare-only` runs completely offline without any remote CLI) |
 
 > **💡 WSL Path Recommendation**: Clone and install inside the **Linux native filesystem** (e.g., `~/projects/VideoReDoc`), not `/mnt/c/...`. Frame extraction and model loading are drastically faster and avoid symlink/permission/file-lock issues. Only final exported packages are copied to your Windows folder.
@@ -344,9 +344,9 @@ Click **Model Setup** in the top bar (or edit `.env` using [.env.example](.env.e
 1. Open **Documents** → AI chat and choose the target: all videos, a few videos, or a saved set.
 2. Pick an item from **Make** (Write · Listen · Visual · Learn), or type a question. Use the paperclip to attach files or a link first if you want them included.
 3. Save what it made (PNG/SVG, slides as HTML, MP3), copy the answer, or press **Send** to post it to Slack, Discord, Telegram, or Notion. The first time, paste that service's webhook or token in the dialog; **Send a test message** checks the connection.
-4. To make every chat follow your preferences, open **Chat instructions** and write them once.
+4. To make every chat follow your preferences, open **AI chat settings** (⚙️) and write them once.
 
-Audio items stay disabled until `./scripts/install.sh --with-audio` has installed the voice model. Updating VideoReDoc while it runs shows a notice to restart it, so the server and the screen run the same version.
+Audio items stay disabled until `./scripts/install.sh --with-audio` has installed the voice model or a checked speech API is switched on. Updating VideoReDoc while it runs shows a notice to restart it, so the server and the screen run the same version.
 
 ### 4. CLI Quick Start
 

@@ -368,6 +368,23 @@ class Jobs:
             db.execute("INSERT OR REPLACE INTO setting VALUES('chat_instructions', ?)", (text,))
         return text
 
+    def audio_settings(self):
+        """The engine chosen for audio overviews ('local' or 'api') and the signature of the API connection that last
+        passed its check; the API is used only while the saved connection still has that signature."""
+        with self.db() as db:
+            rows = {row["name"]: row["value"] for row in db.execute(
+                "SELECT name, value FROM setting WHERE name IN ('audio_engine', 'audio_api_checked')")}
+        return {"engine": "api" if rows.get("audio_engine") == "api" else "local", "checked": rows.get("audio_api_checked", "")}
+
+    def set_audio_settings(self, *, engine=None, checked=None):
+        with self.db() as db:
+            if engine is not None:
+                if engine not in ("local", "api"):
+                    raise ValueError("오디오 엔진은 local 또는 api입니다")
+                db.execute("INSERT OR REPLACE INTO setting VALUES('audio_engine', ?)", (engine,))
+            if checked is not None:
+                db.execute("INSERT OR REPLACE INTO setting VALUES('audio_api_checked', ?)", (checked,))
+
     def update(self, key, *, expected=None, **values):
         with self.db() as db:
             sql = ", ".join(f"{name} = ?" for name in values)

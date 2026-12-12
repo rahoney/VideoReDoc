@@ -22,6 +22,7 @@ import zipfile
 
 from .. import attachments as attach
 from ..audio import AudioMaker, podcast_keys_in_text
+from .. import tts_api
 from ..config import (
     DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_PROFILE_UPDATES, all_chat_models,
     all_synthesis_models, document_tag_catalog, export_directory, short_model_label,
@@ -223,7 +224,7 @@ class Workspace:
         self.share = ShareSettings(queue.root / "share.json")
         self.started_code = code_stamp()
         self._code_checked = (0.0, False)
-        self.audio = AudioMaker(queue.root / "audio", busy=self.processing_videos)
+        self.audio = AudioMaker(queue.root / "audio", busy=self.processing_videos, engine=self.audio_engine)
         # Drop orphaned audio files and leftover temp folders from deleted chats or prior crashes.
         self.audio.prune(self.chat_store.referenced_audio_keys(), clean_temp=True)
 
@@ -298,6 +299,60 @@ class Workspace:
             )
             thread_id = thread["id"]
         return {**self.chat_store.add_attachment(thread_id, **attachment), "thread": thread}
+
+    def audio_engine(self):
+        """('api', its settings) while the user chose the speech API and its saved connection passed its check;
+        otherwise ('local', None)."""
+        chosen = self.queue.audio_settings()
+        if chosen["engine"] == "api":
+            config = tts_api.load_config()
+            if config is not None and config.signature() == chosen["checked"]:
+                return "api", config
+        return "local", None
+
+    def audio_settings(self):
+        chosen = self.queue.audio_settings()
+        config = tts_api.load_config()
+        checked = config is not None and config.signature() == chosen["checked"]
+        return {
+            "engine": chosen["engine"] if checked else "local",
+            "local_available": self.audio.local_available(),
+            "api": tts_api.public_config(config),
+            "api_checked": checked,
+            "defaults": {kind: {"model": d["model"], "base_url": d["base_url"], "voices": d["voices"]}
+                         for kind, d in tts_api.DEFAULTS.items()},
+        }
+
+    def save_audio_api(self, body, *, check=tts_api.check):
+        """Save the speech API connection and check it at once, as the chat models are. A connection that passes
+        can be switched on; one that fails, or a change after the check, leaves audio on the local voices."""
+        if not isinstance(body, dict):
+            raise TypeError("잘못된 요청 형식입니다")
+        config = tts_api.save_config(body)
+        return self.check_audio_api(check=check, config=config)
+
+    def check_audio_api(self, *, check=tts_api.check, config=None):
+        config = config or tts_api.load_config()
+        if config is None:
+            raise ValueError("먼저 음성 API 연결 정보를 저장하세요")
+        result = check(config)
+        # Checking a new connection unlocks the switch. Only the user can turn it on.
+        signature = config.signature() if result["ok"] else ""
+        keep_engine = signature and signature == self.queue.audio_settings()["checked"]
+        self.queue.set_audio_settings(engine=None if keep_engine else "local", checked=signature)
+        return {"result": result, "settings": self.settings()}
+
+    def delete_audio_api(self):
+        tts_api.delete_config()
+        self.queue.set_audio_settings(engine="local", checked="")
+        return self.settings()
+
+    def set_audio_engine(self, engine):
+        if engine == "api":
+            config = tts_api.load_config()
+            if config is None or config.signature() != self.queue.audio_settings()["checked"]:
+                raise ValueError("음성 API 연결을 확인한 뒤에 켤 수 있습니다")
+        self.queue.set_audio_settings(engine=engine)
 
     def save_custom_ai(self, body, *, probe=ping_cli):
         if not isinstance(body, dict):
@@ -529,6 +584,7 @@ class Workspace:
         provider_ok = {
             p["backend"]: (p["ok"] if checked else p["installed"]) for p in providers
         }
+        audio = self.audio_settings()
         return {
             "destination": str(destination),
             "destination_free": shutil.disk_usage(disk).free if disk else None,
@@ -541,7 +597,8 @@ class Workspace:
             "custom_providers": list_custom_provider_configs(),
             "synthesis_profile": self.queue.synthesis_profile(),
             "chat_instructions": self.queue.chat_instructions(),
-            "audio_available": self.audio.available(),
+            "audio_available": audio["engine"] == "api" or audio["local_available"],
+            "audio": audio,
             "server_outdated": self.outdated(),
             "synthesis_models": [
                 {
@@ -763,6 +820,8 @@ class Handler(BaseHTTPRequestHandler):
                     queue.change_export_directory(body["directory"])
                 elif body.keys() == {"synthesis_profile"}:
                     queue.set_synthesis_profile(body["synthesis_profile"])
+                elif body.keys() == {"audio_engine"}:
+                    ws.set_audio_engine(body["audio_engine"])
                 elif body.keys() == {"chat_instructions"}:
                     queue.set_chat_instructions(body["chat_instructions"])
                 else:
@@ -862,8 +921,9 @@ class Handler(BaseHTTPRequestHandler):
             # The answer's own audio goes with it where the service takes files.
             audio = None
             for key in podcast_keys_in_text(str(body.get("raw") or "")):
-                if ws.audio.status(key)["state"] == "done":
-                    audio = ws.audio.path(key)
+                found = ws.audio.find(key)
+                if found is not None:
+                    audio = found
                     break
             try:
                 self.send_json(share_send(target, conf, title=str(body.get("title") or ""), markdown=markdown, audio=audio))
@@ -876,7 +936,14 @@ class Handler(BaseHTTPRequestHandler):
             ws.audio.prune(keep_audio, cancel=before_audio - keep_audio)
             self.send_json({"thread_exists": kept})
         elif method == "POST" and parts == ["library", "audio"]:
-            self.send_json(ws.audio.request(self.read_json(limit=131_072).get("script")))
+            body = self.read_json(limit=131_072)
+            self.send_json(ws.audio.request(body.get("script"), engine="local" if body.get("engine") == "local" else None))
+        elif method == "POST" and parts == ["audio-api", "save"]:
+            self.send_json(ws.save_audio_api(self.read_json()))
+        elif method == "POST" and parts == ["audio-api", "test"]:
+            self.send_json(ws.check_audio_api())
+        elif method == "POST" and parts == ["audio-api", "delete"]:
+            self.send_json(ws.delete_audio_api())
         elif method == "GET" and len(parts) == 3 and parts[:2] == ["library", "audio"] and parts[2].endswith(".mp3"):
             target = ws.audio.path(parts[2][:-4])
             if ws.audio.status(parts[2][:-4])["state"] != "done":
