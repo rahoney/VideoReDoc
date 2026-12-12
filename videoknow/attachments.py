@@ -11,11 +11,12 @@ import re
 import socket
 from threading import Lock
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import xml.etree.ElementTree as ET
 import zipfile
 
 MAX_FILE_BYTES = 30 * 1024 * 1024
+MAX_ZIP_BYTES = 100 * 1024 * 1024
 MAX_PAGE_BYTES = 8 * 1024 * 1024
 MAX_TEXT_CHARS = 1_000_000
 MAX_PER_THREAD = 20
@@ -231,8 +232,27 @@ _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
+def _trailing_num(name: str) -> int:
+    found = re.search(r"(\d+)\.xml$", name)
+    return int(found.group(1)) if found else 0
+
+
+def _read_zip_member(archive: zipfile.ZipFile, name: str, budget: list[int]) -> bytes:
+    """Read one ZIP member while bounding total uncompressed bytes against ZIP bombs."""
+    info = archive.getinfo(name)
+    if info.file_size > budget[0]:
+        raise AttachmentError("압축 해제된 문서 크기가 너무 큽니다")
+    with archive.open(info, "r") as stream:
+        data = stream.read(budget[0] + 1)
+    if len(data) > budget[0]:
+        raise AttachmentError("압축 해제된 문서 크기가 너무 큽니다")
+    budget[0] -= len(data)
+    return data
+
+
 def _docx_text(archive: zipfile.ZipFile) -> str:
-    root = ET.fromstring(archive.read("word/document.xml"))
+    budget = [MAX_ZIP_BYTES]
+    root = ET.fromstring(_read_zip_member(archive, "word/document.xml", budget))
     body = root.find(_W + "body")
     lines: list[str] = []
     for block in body if body is not None else []:
@@ -246,30 +266,32 @@ def _docx_text(archive: zipfile.ZipFile) -> str:
 
 
 def _pptx_text(archive: zipfile.ZipFile) -> str:
+    budget = [MAX_ZIP_BYTES]
     names = [n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]
-    names.sort(key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
+    names.sort(key=_trailing_num)
     slides = []
     for number, name in enumerate(names, start=1):
-        texts = [t for t in _xml_texts(ET.fromstring(archive.read(name)), _A + "p", _A + "t") if t.strip()]
+        texts = [t for t in _xml_texts(ET.fromstring(_read_zip_member(archive, name, budget)), _A + "p", _A + "t") if t.strip()]
         if texts:
             slides.append(f"[slide {number}]\n" + "\n".join(texts))
     return "\n\n".join(slides)
 
 
 def _xlsx_text(archive: zipfile.ZipFile, *, max_rows: int = 2000) -> str:
+    budget = [MAX_ZIP_BYTES]
     shared: list[str] = []
     if "xl/sharedStrings.xml" in archive.namelist():
-        root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
+        root = ET.fromstring(_read_zip_member(archive, "xl/sharedStrings.xml", budget))
         shared = ["".join(t.text or "" for t in item.iter(_S + "t")) for item in root.iter(_S + "si")]
     titles = []
     if "xl/workbook.xml" in archive.namelist():
-        titles = [sheet.get("name") or "" for sheet in ET.fromstring(archive.read("xl/workbook.xml")).iter(_S + "sheet")]
+        titles = [sheet.get("name") or "" for sheet in ET.fromstring(_read_zip_member(archive, "xl/workbook.xml", budget)).iter(_S + "sheet")]
     names = [n for n in archive.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)]
-    names.sort(key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
+    names.sort(key=_trailing_num)
     out = []
     for i, name in enumerate(names):
         rows = []
-        for row in ET.fromstring(archive.read(name)).iter(_S + "row"):
+        for row in ET.fromstring(_read_zip_member(archive, name, budget)).iter(_S + "row"):
             cells = []
             for cell in row.iter(_S + "c"):
                 value = cell.find(_S + "v")
@@ -290,11 +312,11 @@ def _xlsx_text(archive: zipfile.ZipFile, *, max_rows: int = 2000) -> str:
 
 
 def _hwpx_text(archive: zipfile.ZipFile) -> str:
-    names = sorted((n for n in archive.namelist() if re.fullmatch(r"Contents/section\d+\.xml", n)),
-                   key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
+    budget = [MAX_ZIP_BYTES]
+    names = sorted((n for n in archive.namelist() if re.fullmatch(r"Contents/section\d+\.xml", n)), key=_trailing_num)
     lines = []
     for name in names:
-        for para in ET.fromstring(archive.read(name)).iter():
+        for para in ET.fromstring(_read_zip_member(archive, name, budget)).iter():
             if para.tag.endswith("}p"):
                 text = "".join(node.text or "" for node in para.iter() if node.tag.endswith("}t"))
                 if text.strip():
@@ -303,8 +325,9 @@ def _hwpx_text(archive: zipfile.ZipFile) -> str:
 
 
 def _epub_text(archive: zipfile.ZipFile) -> str:
+    budget = [MAX_ZIP_BYTES]
     names = sorted(n for n in archive.namelist() if n.lower().endswith((".xhtml", ".html", ".htm")))
-    return "\n\n".join(html_text(_decode(archive.read(n)))[1] for n in names)
+    return "\n\n".join(html_text(_decode(_read_zip_member(archive, n, budget)))[1] for n in names)
 
 
 _ZIPPED = {".docx": _docx_text, ".pptx": _pptx_text, ".xlsx": _xlsx_text, ".hwpx": _hwpx_text, ".epub": _epub_text}
@@ -352,18 +375,32 @@ def _check_host(url: str) -> None:
         raise AttachmentError(f"주소를 찾을 수 없습니다: {parsed.hostname}") from exc
     for info in infos:
         address = ipaddress.ip_address(info[4][0])
-        # This computer's own services, including this app, are not pages to attach.
-        if address.is_loopback or address.is_unspecified:
+        # This computer's own services and link-local/metadata endpoints are not pages to attach.
+        if address.is_loopback or address.is_unspecified or address.is_link_local:
             raise AttachmentError("이 컴퓨터 안의 주소는 첨부할 수 없습니다")
 
 
-def link_text(url: str, *, timeout: int = 20, opener=urlopen) -> tuple[str, str]:
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    """Validate every redirect hop before urllib connects to the target host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_host(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _default_opener(request: Request, timeout: int):
+    return build_opener(_SafeRedirectHandler).open(request, timeout=timeout)
+
+
+def link_text(url: str, *, timeout: int = 20, language: str = "ko", opener=None) -> tuple[str, str]:
     """(title, text) of a web page or online PDF/text file."""
     url = url.strip()
+    language = language if language in ("ko", "multi") else "ko"
     _check_host(url)
+    fetch = opener or _default_opener
     request = Request(url, headers={"User-Agent": _USER_AGENT, "Accept": "text/html,application/pdf,text/plain;q=0.9,*/*;q=0.5"})
     try:
-        with opener(request, timeout=timeout) as response:
+        with fetch(request, timeout=timeout) as response:
             kind = (response.headers.get("Content-Type") or "").lower()
             final = response.geturl() if hasattr(response, "geturl") else url
             data = response.read(MAX_PAGE_BYTES + 1)
@@ -377,7 +414,7 @@ def link_text(url: str, *, timeout: int = 20, opener=urlopen) -> tuple[str, str]
         raise AttachmentError("페이지가 너무 큽니다")
     path = urlparse(final).path.lower()
     if "pdf" in kind or path.endswith(".pdf"):
-        title, text = path.rsplit("/", 1)[-1] or final, _pdf_text(data)
+        title, text = path.rsplit("/", 1)[-1] or final, _pdf_text(data, language)
     elif "html" in kind or "xml" in kind or not kind:
         charset = re.search(r"charset=([\w-]+)", kind)
         try:
@@ -454,10 +491,10 @@ def context(attachments: list[dict], query: str, *, budget: int = CONTEXT_CHARS)
             left -= len(part)
     blocks = []
     for a in attachments:
-        parts = sorted(chosen.get(a["num"], []))
-        whole = len(parts) == 1 and parts[0][1] == a["text"]
+        picked = sorted(chosen.get(a["num"], []))
+        whole = len(picked) == 1 and picked[0][1] == a["text"]
         source = a["url"] or "file"
-        body = "\n[…]\n".join(text for _, text in parts)
+        body = "\n[…]\n".join(text for _, text in picked)
         note = "" if whole else f" (excerpts of {len(a['text']):,} characters)"
         blocks.append(f"[F{a['num']}] {a['name']} — {source}{note}\n<<<\n{body}\n>>>")
     return (

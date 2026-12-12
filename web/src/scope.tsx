@@ -116,7 +116,7 @@ export function ScopePicker({ scope, onChange, docs, bundles, disabled }: {
     const keys = new Set(checked)
     if (keys.has(key)) keys.delete(key)
     else keys.add(key)
-    onChange(keys.size ? { kind: 'docs', keys: docs.map(docKey).filter(k => keys.has(k)) } : { kind: 'all' })
+    onChange(keys.size ? { kind: 'docs', keys: [...new Set(docs.map(docKey).filter(k => keys.has(k)))] } : { kind: 'all' })
   }
 
   function pickBundle(bundle: ChatBundle) {
@@ -243,7 +243,7 @@ function BundleDialog({ docs, bundles, members, onClose, onSaved, onDeleted }: {
     setBusy(true)
     setError('')
     try {
-      const saved = await api<ChatBundle>('/library/bundles', { id: editing ?? undefined, name, members: docs.map(docKey).filter(k => picked.has(k)) })
+      const saved = await api<ChatBundle>('/library/bundles', { id: editing ?? undefined, name, members: [...new Set(docs.map(docKey).filter(k => picked.has(k)))] })
       queryClient.setQueryData<ChatBundle[]>(['chat-bundles'], list => [...(list ?? []).filter(b => b.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)))
       setEditing(saved.id)
       onSaved(saved)
@@ -271,7 +271,7 @@ function BundleDialog({ docs, bundles, members, onClose, onSaved, onDeleted }: {
   }
 
   const unchanged = !!current && name.trim() === current.name
-    && bundleDocs(current, docs).map(docKey).sort().join() === [...picked].sort().join()
+    && [...new Set(bundleDocs(current, docs).map(docKey))].sort().join() === [...picked].sort().join()
   return <Modal title={t('bundleTitle')} onClose={onClose} wide>
     <div className="bundle-layout">
       <aside className="bundle-list">

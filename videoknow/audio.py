@@ -54,7 +54,10 @@ def tts_python():
     """The Python that has the TTS model's libraries, or None."""
     named = os.environ.get("VIDEOREDOC_TTS_PYTHON")
     candidates = [Path(named)] if named else []
-    candidates += [ROOT / ".venv-tts/bin/python", Path(sys.executable).parents[2] / "tts/bin/python"]
+    candidates.append(ROOT / ".venv-tts/bin/python")
+    parents = Path(sys.executable).parents
+    if len(parents) > 2:
+        candidates.append(parents[2] / "tts/bin/python")
     for path in candidates:
         if path.is_file() and os.access(path, os.X_OK):
             return path
@@ -88,7 +91,7 @@ def clean_script(script):
         if not isinstance(line, dict):
             continue
         text = str(line.get("text") or "")
-        text = re.sub(r"\[(?:W?\d+(?:\s*[,\-–]\s*W?\d+)*)\]", "", text)  # citation marks
+        text = re.sub(r"\[(?:[WF]?\d+(?:\s*[,\-–]\s*[WF]?\d+)*)\]", "", text)  # citation marks
         text = re.sub(r"[*_`#>|]+", "", text)
         text = re.sub(r"\s+", " ", text).strip()[:MAX_LINE_CHARS]
         speaker = str(line.get("speaker", "")).strip().upper()
@@ -214,7 +217,7 @@ class AudioMaker:
                     if key not in keep_set and (key not in active or key in cancel_set):
                         entry.unlink(missing_ok=True)
                         removed += 1
-                elif clean_temp and entry.is_dir():
+                elif clean_temp and not active and entry.is_dir():
                     shutil.rmtree(entry, ignore_errors=True)
                     removed += 1
         return removed

@@ -221,7 +221,7 @@ function MermaidFigure({ svg, code }: { svg: string; code: string }) {
       <button type="button" className="study-tool" disabled={busy} onClick={() => {
         if (!box.current) return
         setBusy(true)
-        void savePng(box.current, name).finally(() => setBusy(false))
+        void savePng(box.current, name).catch(() => { /* ignore export failure */ }).finally(() => setBusy(false))
       }}><ImageDown size={14} aria-hidden="true" /> {t('savePng')}</button>
       <button type="button" className="study-tool" onClick={() => saveSvgText(svg, name)}><Download size={14} aria-hidden="true" /> {t('saveSvg')}</button>
       <button type="button" className="study-tool" onClick={() => void box.current?.requestFullscreen?.()}><Maximize2 size={14} aria-hidden="true" /> {t('slidesFullscreen')}</button>
@@ -766,6 +766,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
   const [sharing, setSharing] = useState<ChatMessage | null>(null)
   // The conversation attachments go to; a ref, so files dropped together all reach the one the first opened.
   const attachThread = useRef<string | null>(null)
+  const attachEpoch = useRef(0)
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [streaming, setStreaming] = useState(false)
@@ -806,10 +807,12 @@ function LibraryChat({ settings, documents, onOpenSource }: {
 
   async function selectThread(id: string) {
     if (streaming || id === threadId) return
+    attachEpoch.current += 1
     setLoadingThread(true)
     try {
       const detail = await api<ChatThreadDetail>('/library/chats/' + id)
       follow.current = true
+      attachThread.current = detail.id
       setThreadId(detail.id)
       setMessages(detail.messages.map(m => ({ ...m, saved: true })))
       if (availableModels.some(m => m.id === detail.profile)) setProfile(detail.profile)
@@ -824,6 +827,8 @@ function LibraryChat({ settings, documents, onOpenSource }: {
 
   function startNewChat() {
     if (streaming) return
+    attachEpoch.current += 1
+    attachThread.current = null
     setThreadId(null)
     setMessages([])
     setAttachments([])
@@ -846,25 +851,33 @@ function LibraryChat({ settings, documents, onOpenSource }: {
   const attachOptions = () => ({ profile: activeProfile, effort, scope: scopeText(scope), ocr: lang === 'ko' ? 'ko' : 'multi' })
 
   async function attachFiles(files: File[]) {
+    const epoch = attachEpoch.current
     const ids = files.map(() => crypto.randomUUID())
     setPending(prev => [...prev, ...files.map((file, i) => ({ id: ids[i], name: file.name }))])
     for (const [i, file] of files.entries()) {
+      if (attachEpoch.current !== epoch) return
       if (file.size > ATTACH_MAX_MB * 1024 * 1024) {
         // Refused before sending: a server that stops reading mid-upload looks like a broken connection.
         setPending(prev => prev.map(p => p.id === ids[i] ? { ...p, error: t('attachTooBig', { max: ATTACH_MAX_MB }) } : p))
         continue
       }
       try {
-        attached(await uploadAttachment(attachThread.current ?? 'new', file, attachOptions()))
+        const result = await uploadAttachment(attachThread.current ?? 'new', file, attachOptions())
+        if (attachEpoch.current !== epoch) return
+        attached(result)
         setPending(prev => prev.filter(p => p.id !== ids[i]))
       } catch (err) {
+        if (attachEpoch.current !== epoch) return
         setPending(prev => prev.map(p => p.id === ids[i] ? { ...p, error: String((err as Error).message ?? err) } : p))
       }
     }
   }
 
   async function attachLink(url: string) {
-    attached(await api<AttachResult>('/library/chats/' + (attachThread.current ?? 'new') + '/link', { url, ...attachOptions() }))
+    const epoch = attachEpoch.current
+    const result = await api<AttachResult>('/library/chats/' + (attachThread.current ?? 'new') + '/link', { url, ...attachOptions() })
+    if (attachEpoch.current !== epoch) return
+    attached(result)
   }
 
   async function removeAttachment(num: number) {
@@ -888,6 +901,8 @@ function LibraryChat({ settings, documents, onOpenSource }: {
     }
     setDeleting(null)
     if (threadId === id) {
+      attachEpoch.current += 1
+      attachThread.current = null
       setThreadId(null)
       setMessages([])
       setAttachments([])

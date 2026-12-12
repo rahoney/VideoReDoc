@@ -20,48 +20,29 @@ import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 import zipfile
 
-
-_WSL_FOCUS_CS = r"""
-using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Threading;
-
-static class Program {
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int n);
-    [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-
-    [STAThread]
-    static void Main(string[] args) {
-        if (args.Length < 1 || string.IsNullOrWhiteSpace(args[0])) return;
-        string target = args[0];
-        Process.Start(new ProcessStartInfo("explorer.exe", "\"" + target + "\"") { UseShellExecute = true });
-        string norm = target.TrimEnd('\\').ToLowerInvariant();
-        Type shType = Type.GetTypeFromProgID("Shell.Application");
-        if (shType == null) return;
-        dynamic sh = Activator.CreateInstance(shType);
-        for (int i = 0; i < 40; i++) {
-            try {
-                foreach (dynamic w in sh.Windows()) {
-                    try {
-                        string loc = w.Document.Folder.Self.Path;
-                        if (!string.IsNullOrEmpty(loc) && loc.TrimEnd('\\').ToLowerInvariant() == norm) {
-                            IntPtr h = new IntPtr((long)w.HWND);
-                            keybd_event(0x12, 0, 0, UIntPtr.Zero);
-                            ShowWindowAsync(h, 9);
-                            SetForegroundWindow(h);
-                            keybd_event(0x12, 0, 2, UIntPtr.Zero);
-                            return;
-                        }
-                    } catch {}
-                }
-            } catch {}
-            Thread.Sleep(25);
-        }
-    }
-}
-"""
+from .. import attachments as attach
+from ..audio import AudioMaker, podcast_keys_in_text
+from ..config import (
+    DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_PROFILE_UPDATES, all_chat_models,
+    all_synthesis_models, document_tag_catalog, export_directory, short_model_label,
+    synthesis_model, synthesis_provider_label,
+)
+from ..custom_ai import (
+    custom_provider_by_backend, custom_providers, delete_custom_provider,
+    list_custom_provider_configs, save_custom_provider,
+)
+from ..delivery import MarkdownExportUnavailable, _document_files, check_markdown_export_runtime, manifest_role_files
+from ..document_notes import reader_note
+from ..embedding import Embedder
+from ..library_search import CHAT_TASKS, ChatStore, LibraryIndex, ask_chat_model, sanitize_artifact_name, stream_library_chat
+from ..media import executable
+from ..plan_o.local import ocr_cuda_available, ocr_files, runtime_files
+from ..plan_o.synthesis import CLI_HEALTH_PROBES, ping_cli
+from ..share import TARGETS as SHARE_TARGETS, ShareError, ShareSettings, check as share_check, send as share_send
+from .jobs import (
+    Jobs, checked_file, progress_bars, read, stage_records, submission_options,
+    subtitle_may_translate,
+)
 
 
 def _to_windows_path(path: Path, wslpath: str) -> str:
@@ -75,55 +56,6 @@ def _to_windows_path(path: Path, wslpath: str) -> str:
     return subprocess.check_output([wslpath, "-w", raw], text=True).strip()
 
 
-def _wsl_native_temp_dir() -> Path | None:
-    """Return a native Windows NTFS temp directory under /mnt/c/Users/*/AppData/Local/Temp if available."""
-    users = Path("/mnt/c/Users")
-    if not users.is_dir():
-        return None
-    for entry in users.iterdir():
-        if entry.name in {"Public", "Default", "Default User", "All Users"}:
-            continue
-        cand = entry / "AppData/Local/Temp"
-        if cand.is_dir() and os.access(cand, os.W_OK):
-            return cand
-    return None
-
-
-@lru_cache(maxsize=1)
-def _ensure_wsl_focus_helper(wslpath: str) -> Path | None:
-    """Compile a tiny windowless .NET helper once on native NTFS so Explorer pops instantly."""
-    native_dir = _wsl_native_temp_dir() or (ROOT / "logs")
-    exe = native_dir / "vrd-focus-v2.exe"
-    if exe.is_file():
-        if not os.access(exe, os.X_OK):
-            try:
-                exe.chmod(0o755)
-            except OSError:
-                pass
-        return exe
-    csc = Path("/mnt/c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
-    if not csc.is_file():
-        return None
-    exe.parent.mkdir(parents=True, exist_ok=True)
-    src = exe.parent / "vrd-focus-v2.cs"
-    src.write_text(_WSL_FOCUS_CS, encoding="utf-8")
-    win_src = _to_windows_path(src, wslpath)
-    win_exe = _to_windows_path(exe, wslpath)
-    res = subprocess.run(
-        [str(csc), "/nologo", "/target:winexe", "/r:Microsoft.CSharp.dll", f"/out:{win_exe}", win_src],
-        cwd=str(csc.parent),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    if res.returncode == 0 and exe.is_file():
-        try:
-            exe.chmod(0o755)
-        except OSError:
-            pass
-        return exe
-    return None
-
-
 def _open_local_directory(path: Path) -> None:
     """Open a local directory in Windows Explorer (under WSL) or the OS file manager."""
     target = path.resolve()
@@ -132,19 +64,9 @@ def _open_local_directory(path: Path) -> None:
     explorer = shutil.which("explorer.exe")
     if wslpath and explorer:
         win_path = _to_windows_path(target, wslpath)
-        explorer_dir = str(Path(explorer).parent)
-        helper = _ensure_wsl_focus_helper(wslpath)
-        if helper is not None:
-            subprocess.Popen(
-                [str(helper), win_path],
-                cwd=explorer_dir,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return
         subprocess.Popen(
             [explorer, win_path],
-            cwd=explorer_dir,
+            cwd=str(Path(explorer).parent),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -156,30 +78,6 @@ def _open_local_directory(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return
     raise RuntimeError(f"폴더를 열 수 있는 파일 관리자를 찾지 못했습니다: {target}")
-
-from ..config import (
-    DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_PROFILE_UPDATES, all_chat_models,
-    all_synthesis_models, document_tag_catalog, export_directory, short_model_label,
-    synthesis_model, synthesis_provider_label,
-)
-from ..custom_ai import (
-    custom_provider_by_backend, custom_providers, delete_custom_provider,
-    list_custom_provider_configs, save_custom_provider,
-)
-from .. import attachments as attach
-from ..audio import AudioMaker, podcast_keys_in_text
-from ..delivery import MarkdownExportUnavailable, _document_files, check_markdown_export_runtime, manifest_role_files
-from ..document_notes import reader_note
-from ..embedding import Embedder
-from ..library_search import CHAT_TASKS, ChatStore, LibraryIndex, ask_chat_model, sanitize_artifact_name, stream_library_chat
-from ..media import executable
-from ..plan_o.local import ocr_cuda_available, ocr_files, runtime_files
-from ..plan_o.synthesis import CLI_HEALTH_PROBES, ping_cli
-from ..share import TARGETS as SHARE_TARGETS, ShareError, ShareSettings, check as share_check, send as share_send
-from .jobs import (
-    Jobs, checked_file, progress_bars, read, stage_records, submission_options,
-    subtitle_may_translate,
-)
 
 
 @lru_cache(maxsize=128)
@@ -880,6 +778,8 @@ class Handler(BaseHTTPRequestHandler):
                     dest = Path(row["destination"]) if row and row.get("destination") else None
                     if dest and dest.is_dir():
                         target = dest
+                    elif dest and dest.is_file() and dest.parent.is_dir():
+                        target = dest.parent
                 except (OSError, KeyError, TypeError):
                     pass
             _open_local_directory(target)
@@ -915,7 +815,7 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "link":
             body = self.read_json()
             url = str(body.get("url") or "").strip()
-            title, text = attach.link_text(url)
+            title, text = attach.link_text(url, language=str(body.get("ocr") or "ko"))
             self.send_json(ws.attach_to(parts[2], body, kind="link", name=title, text=text, url=url))
         elif (method == "POST" and len(parts) == 6 and parts[:2] == ["library", "chats"] and parts[3] == "attachments"
               and parts[5] == "delete" and parts[4].isdigit()):
@@ -976,7 +876,7 @@ class Handler(BaseHTTPRequestHandler):
             ws.audio.prune(keep_audio, cancel=before_audio - keep_audio)
             self.send_json({"thread_exists": kept})
         elif method == "POST" and parts == ["library", "audio"]:
-            self.send_json(ws.audio.request(self.read_json().get("script")))
+            self.send_json(ws.audio.request(self.read_json(limit=131_072).get("script")))
         elif method == "GET" and len(parts) == 3 and parts[:2] == ["library", "audio"] and parts[2].endswith(".mp3"):
             target = ws.audio.path(parts[2][:-4])
             if ws.audio.status(parts[2][:-4])["state"] != "done":

@@ -16,3 +16,6 @@ videoredoc = "videoknow.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["videoknow*"]
+
+[tool.setuptools.package-data]
+videoknow = ["voices/voices.json", "voices/*/*.flac"]

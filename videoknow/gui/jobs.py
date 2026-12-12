@@ -53,6 +53,20 @@ OPTIONS = {
     "synthesis_profile": tuple(SYNTHESIS_MODELS),
 }
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+MODE_FOLDER_LABELS: dict[str, tuple[str, str]] = {
+    "ko": ("지식화 문서", "시각화 문서"),
+    "en": ("Knowledge Doc", "Visual Doc"),
+    "ja": ("ナレッジ文書", "ビジュアル文書"),
+    "zh-Hans": ("知识文档", "可视化文档"),
+    "zh-Hant": ("知識文件", "視覺化文件"),
+    "es": ("Conocimiento", "Visual"),
+    "fr": ("Connaissances", "Visuel"),
+    "de": ("Wissen", "Visuell"),
+    "pt": ("Conhecimento", "Visual"),
+    "id": ("Pengetahuan", "Visual"),
+    "tr": ("Bilgi Belgesi", "Görsel Belge"),
+    "ar": ("مستند معرفي", "مستند مرئي"),
+}
 LOCAL_STAGES = ("음성 전사", "화면 캡처", "OCR", "화면 분류", "화면 의미 분석")
 VISUAL_LOCAL_STAGES = ("음성 전사", "화면 캡처", "OCR", "화면 분류")
 DOCUMENT_STAGES = (*LOCAL_STAGES, "최종 문서 정리", "근거 확인", "최종 저장")
@@ -555,11 +569,19 @@ class Jobs:
             stem = stem.strip(" .") or "video"
             if _windows_reserved_name(stem):
                 stem = "_" + stem
+            raw_options = row["options"] if "options" in row.keys() else None
             try:
-                mode = json.loads(row["options"] or "{}").get("output_mode")
+                opts = (
+                    json.loads(raw_options or "{}")
+                    if isinstance(raw_options, str)
+                    else (raw_options if isinstance(raw_options, dict) else {})
+                )
             except (TypeError, ValueError):
-                mode = None
-            prefix = "[시각화 문서] " if mode == "visual" else "[지식화 문서] "
+                opts = {}
+            mode = opts.get("output_mode")
+            out_lang = opts.get("output_language") or DEFAULT_OUTPUT_LANGUAGE
+            doc_label, visual_label = MODE_FOLDER_LABELS.get(out_lang, MODE_FOLDER_LABELS["en"])
+            prefix = f"[{visual_label if mode == 'visual' else doc_label}] "
             base_stem = stem if stem.startswith(prefix) else f"{prefix}{stem}"
 
             def _fit(base: str, suffix: str = "") -> str:

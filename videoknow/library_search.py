@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, suppress
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from itertools import accumulate
@@ -222,8 +222,8 @@ def _section_plain_text(section: dict, tables: list[dict]) -> str:
 
 def _bundle_video_key(bundle_dir: Path, manifest: dict, data_path: Path) -> str:
     """Identify the logical source video so only the latest export per video is indexed."""
-    for field in ("video_sha256", "source_video_sha256"):
-        val = manifest.get(field)
+    for key_field in ("video_sha256", "source_video_sha256"):
+        val = manifest.get(key_field)
         if isinstance(val, str) and val:
             return f"sha:{val}"
     try:
@@ -891,7 +891,8 @@ class ChatStore:
                 if gone:
                     conn.execute("DELETE FROM chat_threads WHERE id = ?", (thread_id,))
             if gone:
-                conn.execute("VACUUM")
+                with suppress(sqlite3.OperationalError):
+                    conn.execute("VACUUM")
             return not gone
 
     def thread_audio_keys(self, thread_id: str) -> set[str]:
@@ -924,7 +925,8 @@ class ChatStore:
                 cur = conn.execute("DELETE FROM chat_threads WHERE id = ?", (thread_id,))
                 if cur.rowcount == 0:
                     raise FileNotFoundError("대화를 찾을 수 없습니다")
-            conn.execute("VACUUM")
+            with suppress(sqlite3.OperationalError):
+                conn.execute("VACUUM")
 
     def create_thread(self, *, title: str, profile: str, effort: str, scope: str) -> dict:
         """A conversation with no question yet, to hold what is attached before the first question."""
@@ -963,7 +965,8 @@ class ChatStore:
                 cur = conn.execute("DELETE FROM chat_attachments WHERE thread_id = ? AND num = ?", (thread_id, num))
                 if not cur.rowcount:
                     raise FileNotFoundError("첨부를 찾을 수 없습니다")
-            conn.execute("VACUUM")
+            with suppress(sqlite3.OperationalError):
+                conn.execute("VACUUM")
 
     def list_bundles(self) -> list[dict]:
         with self._conn() as conn:
@@ -1351,10 +1354,11 @@ class LibraryIndex:
 
     def _nearness(self, store: _PassageStore, query: str):
         """How close each passage is in meaning, or None when the library cannot be searched by meaning yet."""
-        if not self.by_meaning:
+        query_vector = self._query_vector
+        if not self.by_meaning or query_vector is None:
             return None
         try:
-            return store.vectors @ self._query_vector(query)
+            return store.vectors @ query_vector(query)
         except Exception as exc:  # a damaged model must not stop the chat: words still find documents
             print(f"의미 검색을 쓸 수 없어 낱말 검색만 사용합니다: {exc}", file=sys.stderr, flush=True)
             self._embedder = None
@@ -2280,7 +2284,7 @@ def ask_chat_model(profile: str, system: str, text: str) -> str:
         provider = custom_provider_by_backend(backend)
         if provider is None:
             raise RuntimeError("설정된 커스텀 API 모델을 찾을 수 없습니다.")
-        return "".join(stream_custom_api_text(provider, messages, system=system, effort="low"))
+        return "".join(chunk for chunk in stream_custom_api_text(provider, messages, system=system, effort="low") if isinstance(chunk, str))
     answer = ""
     for event in _stream_cli_events(backend, model, "low", system, messages):
         if event.get("type") == "replace":
@@ -2325,9 +2329,9 @@ def _task_sections(
     """(documents, excerpts) for a make-menu item: every section of the chosen documents, or an outline and opening
     of each video when the whole library is meant."""
     documents = index.sync(export_roots, dest_to_job_id)
-    chosen = [doc["doc_id"] for doc in documents if doc_ids and doc["doc_id"] in doc_ids]
-    if chosen:
-        return documents, index.overview_sections(chosen)
+    if doc_ids is not None:
+        chosen = [doc["doc_id"] for doc in documents if doc["doc_id"] in doc_ids]
+        return documents, index.overview_sections(chosen) if chosen else []
     if len(set(_group_videos(documents).values())) == 1:
         return documents, index.overview_sections([documents[0]["doc_id"]])
     return documents, index.library_overview(documents, max_chars=_OVERVIEW_CHARS)

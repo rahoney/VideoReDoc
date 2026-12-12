@@ -3,10 +3,11 @@ set -euo pipefail
 
 # VideoReDoc one-command installer for Linux / WSL2 (x86_64)
 # Usage:
-#   ./scripts/install.sh                # Full install (.venv, vrd CLI, local AI assets, web UI)
+#   ./scripts/install.sh                # Full install (.venv, vrd CLI, local AI assets, web UI, WSL shortcut)
 #   ./scripts/install.sh --with-audio   # Also install local TTS (.venv-tts + Qwen3-TTS) for Audio Overview
 #   ./scripts/install.sh --check        # Check prerequisites only (no changes)
 #   ./scripts/install.sh --skip-assets  # Skip downloading ~6.4 GB local AI assets (and TTS weights)
+#   ./scripts/install.sh --no-shortcut  # Skip creating the Windows Desktop shortcut on WSL2
 #   ./scripts/install.sh --python PATH  # Use a specific Python 3.14+ executable
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -15,6 +16,7 @@ ROOT="$(pwd -P)"
 CHECK_ONLY=0
 SKIP_ASSETS=0
 WITH_AUDIO=0
+NO_SHORTCUT=0
 PYTHON_BIN=""
 
 while [[ $# -gt 0 ]]; do
@@ -31,6 +33,10 @@ while [[ $# -gt 0 ]]; do
             WITH_AUDIO=1
             shift
             ;;
+        --no-shortcut)
+            NO_SHORTCUT=1
+            shift
+            ;;
         --python)
             if [[ $# -lt 2 ]]; then
                 echo "Error: --python requires a path argument" >&2
@@ -40,7 +46,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         -h|--help)
-            sed -n '3,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '4,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -184,11 +190,19 @@ if [[ "$WITH_AUDIO" -eq 1 ]]; then
     fi
 fi
 
+# Step 5 (WSL2): Create Windows Desktop shortcut pointing to wsl.exe (no UNC security warning)
+if [[ "$NO_SHORTCUT" -eq 0 ]] && command -v powershell.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then
+    info "Creating Windows Desktop shortcut (VideoReDoc)"
+    if ! bash scripts/create-shortcut.sh; then
+        warn "Could not create Windows Desktop shortcut; you can re-run ./scripts/create-shortcut.sh later."
+    fi
+fi
+
 info "VideoReDoc installation complete!"
 cat <<'EOF'
 
 Next steps:
-  1. Web GUI (Windows / WSL): Double-click "Start VideoReDoc.cmd"
+  1. Web GUI (Windows / WSL): Double-click the "VideoReDoc" Desktop icon (or "Start VideoReDoc.cmd")
   2. Web GUI (Terminal):      source .venv/bin/activate && vrd gui
   3. CLI Quick Start:         source .venv/bin/activate && vrd "lecture.mp4" --out library/sample
 

@@ -71,7 +71,7 @@ export function AudioOverview({ code, streaming }: { code: string; streaming?: b
       if (stopped) return
       setStatus(next)
       if (next.state === 'done') {
-        void fetch(`/api/library/audio/${next.key}.mp3`).then(r => r.ok ? r.blob() : Promise.reject(new Error(r.statusText))).then(file => {
+        void fetch(`/api/library/audio/${next.key}.mp3`).then(r => r.ok ? r.blob() : Promise.reject(new Error(r.statusText || String(r.status)))).then(file => {
           if (stopped) return
           blob.current = file
           setUrl(URL.createObjectURL(file))
@@ -88,6 +88,7 @@ export function AudioOverview({ code, streaming }: { code: string; streaming?: b
 
   if (!spec) return streaming ? <div className="visual-pending">{t('chatVisualPending')}</div> : <pre><code>{code}</code></pre>
   const failed = error || (status?.state === 'error' ? status.error : '')
+  const missing = !url && !failed && status?.state === 'missing'
   const percent = status?.total ? Math.round(status.done / status.total * 100) : 0
   return <div className="study-block audio-block">
     <div className="study-head">
@@ -98,8 +99,8 @@ export function AudioOverview({ code, streaming }: { code: string; streaming?: b
       </button>}
     </div>
     {url ? <audio className="audio-player" controls preload="metadata" src={url} />
-      : failed ? <div className="audio-status audio-error">
-        <span>{t('audioFailed')}: {failed}</span>
+      : failed || missing ? <div className="audio-status audio-error">
+        <span>{failed ? `${t('audioFailed')}: ${failed}` : t('audioFailed')}</span>
         <button type="button" className="study-tool" onClick={() => setAttempt(n => n + 1)}><RotateCcw size={14} aria-hidden="true" /> {t('audioRetry')}</button>
       </div>
       : <div className="audio-status">

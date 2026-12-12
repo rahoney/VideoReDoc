@@ -97,7 +97,8 @@ class ShareSettings:
         if target not in TARGETS:
             raise ValueError("알 수 없는 보낼 곳입니다")
         data = self._read()
-        old = data.get(target) if isinstance(data.get(target), dict) else {}
+        raw_old = data.get(target)
+        old: dict = raw_old if isinstance(raw_old, dict) else {}
         conf = {}
         for field in FIELDS[target]:
             value = str(values.get(field) or "").strip()
@@ -185,10 +186,10 @@ _SHAPE_RE = re.compile(r"^[\w-]*\s*(?:\(\(|\)\)|\{\{|\(|\[|\))(.+?)(?:\)\)|\(\(|
 
 def _mindmap_list(code: str) -> str | None:
     """A Mermaid mindmap as an indented list, for services that draw no diagrams."""
-    lines = [l for l in code.split("\n") if l.strip() and not l.strip().startswith(("::", "%%"))]
+    lines = [line for line in code.split("\n") if line.strip() and not line.strip().startswith(("::", "%%"))]
     if not lines or lines[0].strip() != "mindmap":
         return None
-    rows = [(len(l) - len(l.lstrip()), l.strip()) for l in lines[1:]]
+    rows = [(len(line) - len(line.lstrip()), line.strip()) for line in lines[1:]]
     if not rows:
         return None
     depths = sorted({d for d, _ in rows})
@@ -263,53 +264,126 @@ def _paragraphs(blocks: list[tuple[str, str]], render) -> list[str]:
     parts: list[str] = []
     for kind, body in blocks:
         if kind == "text":
-            parts.extend(render(kind, p.strip("\n")) for p in re.split(r"\n\s*\n", body) if p.strip())
+            for p in re.split(r"\n\s*\n", body):
+                if p.strip():
+                    rendered = render(kind, p.strip("\n"))
+                    parts.extend(rendered if isinstance(rendered, list) else [rendered])
         else:
-            parts.append(render(kind, body))
+            rendered = render(kind, body)
+            parts.extend(rendered if isinstance(rendered, list) else [rendered])
     return parts
 
 
-def _code_fence(body: str, limit: int) -> list[str]:
-    """A code block too long for one message, as several closed blocks."""
-    lines = body.split("\n")
-    head, inner = lines[0], lines[1:-1]
-    out, current = [], []
+def _line_pieces(line: str, width: int, escape=None) -> list[str]:
+    """A line in pieces of at most `width` characters, escaped first when `escape` is given; an escape such as
+    &amp; is never cut in two."""
+    if escape is None:
+        return [line[i:i + width] for i in range(0, len(line), width)] or [""]
+    whole = escape(line)
+    if len(whole) <= width:
+        return [whole]
+    pieces, current = [], ""
+    for ch in line:
+        mark = escape(ch)
+        if current and len(current) + len(mark) > width:
+            pieces.append(current)
+            current = ""
+        current += mark
+    return [*pieces, current]
+
+
+def _fenced(head: str, inner: list[str], limit: int, escape=None) -> list[str]:
+    """Lines as one or more closed code blocks of at most `limit` characters each. A line too long for one block
+    goes on over several lines, so no code is lost and no block is cut open between messages."""
+    close = head.strip()[:3]
+    width = max(1, limit - len(head) - len(close) - 2)
+    out: list[str] = []
+    current: list[str] = []
+    size = 0
     for line in inner:
-        if sum(len(x) + 1 for x in current) + len(line) + len(head) + 8 > limit:
-            out.append("\n".join([head, *current, "```"]))
-            current = []
-        current.append(line[: limit - len(head) - 8])
-    out.append("\n".join([head, *current, "```"]))
+        for piece in _line_pieces(line, width, escape):
+            if current and size + 1 + len(piece) > width:
+                out.append("\n".join([head, *current, close]))
+                current, size = [], 0
+            size += len(piece) + (1 if current else 0)
+            current.append(piece)
+    out.append("\n".join([head, *current, close]))
     return out
+
+
+def _code_fence(body: str, limit: int) -> list[str]:
+    """A fenced code block (with its fence lines) as one or more closed blocks within `limit` characters."""
+    lines = body.split("\n")
+    return _fenced(lines[0].strip()[:40], lines[1:-1], limit)
+
+
+def _pre_chunks(body: str, limit: int) -> list[str]:
+    """HTML-escape `body` and wrap it in one or more `<pre>` blocks strictly within `limit` characters."""
+    escaped = html.escape(body)
+    room = max(32, limit - len("<pre></pre>"))
+    if len(escaped) <= room:
+        return [f"<pre>{escaped}</pre>"]
+    chunks: list[str] = []
+    rest = escaped
+    while rest:
+        if len(rest) <= room:
+            chunks.append(f"<pre>{rest}</pre>")
+            break
+        cut = rest.rfind("\n", 0, room)
+        if cut <= room // 2:
+            cut = room
+            # Never split inside an HTML character entity like &amp; or &lt;
+            amp = rest.rfind("&", max(0, cut - 8), cut)
+            if amp != -1 and ";" not in rest[amp:cut]:
+                cut = amp or cut
+        chunks.append(f"<pre>{rest[:cut]}</pre>")
+        rest = rest[cut:].lstrip("\n")
+    return chunks
+
+
+def _slack_escape(text: str) -> str:
+    return html.escape(text, quote=False)
 
 
 def slack_messages(title: str, markdown: str) -> list[str]:
     def inline(text: str) -> str:
         text = html.escape(text, quote=False)
-        text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<\2|\1>", text)
+        saved: list[str] = []
+
+        def hold(value: str) -> str:
+            token = f"\x00S{len(saved)}\x00"
+            saved.append(value)
+            return token
+
+        text = re.sub(r"`([^`\n]+)`", lambda m: hold(m.group(0)), text)
+        text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", lambda m: hold(f"<{m.group(2)}|{m.group(1)}>"), text)
         text = re.sub(r"(?<![*\w])\*(?!\*)([^*\n]+?)\*(?!\*)", r"_\1_", text)
         text = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: "*" + (m.group(1) or m.group(2)) + "*", text)
         text = re.sub(r"^#{1,6}\s+(.+)$", r"*\1*", text, flags=re.M)
-        return re.sub(r"^(\s*)[-*+]\s+", r"\1• ", text, flags=re.M)
+        text = re.sub(r"^(\s*)[-*+]\s+", r"\1• ", text, flags=re.M)
+        for idx, value in enumerate(saved):
+            text = text.replace(f"\x00S{idx}\x00", value)
+        return text
 
-    def render(kind: str, body: str) -> str:
+    def render(kind: str, body: str) -> str | list[str]:
+        # Slack code blocks take no language; a long one is sent as several closed blocks. Slack reads & < > as
+        # markup even inside code (<!channel> would notify everyone), so they are escaped there too.
         if kind == "code":
-            return "```\n" + "\n".join(body.split("\n")[1:-1]) + "\n```"
+            return _fenced("```", body.split("\n")[1:-1], _CHUNK["slack"], escape=_slack_escape)
         if kind in ("table", "math"):
-            return "```\n" + (_table_text(body) if kind == "table" else body) + "\n```"
+            lines = (_table_text(body) if kind == "table" else body).split("\n")
+            return _fenced("```", lines, _CHUNK["slack"], escape=_slack_escape)
         return inline(body)
 
     return _split([f"*{html.escape(title, quote=False)}*", *_paragraphs(_shareable(_blocks(markdown), notion=False)[0], render)], _CHUNK["slack"])
 
 
 def discord_messages(title: str, markdown: str) -> list[str]:
-    def render(kind: str, body: str) -> str:
-        if kind == "table":
-            return "```\n" + _table_text(body) + "\n```"
-        if kind == "math":
-            return "```\n" + body + "\n```"
-        if kind == "code" and len(body) > _CHUNK["discord"]:
-            return "\n\n".join(_code_fence(body, _CHUNK["discord"]))
+    def render(kind: str, body: str) -> str | list[str]:
+        if kind in ("table", "math"):
+            return _fenced("```", (_table_text(body) if kind == "table" else body).split("\n"), _CHUNK["discord"])
+        if kind == "code":
+            return _code_fence(body, _CHUNK["discord"]) if len(body) > _CHUNK["discord"] else body
         # Discord draws # headings only up to three levels; links stay Markdown.
         return re.sub(r"^#{4,6}\s+", "### ", body, flags=re.M)
 
@@ -321,21 +395,35 @@ def telegram_messages(title: str, markdown: str) -> list[str]:
     """Telegram's HTML mode, one message per part, each with balanced tags."""
     def inline(text: str) -> str:
         text = html.escape(text, quote=False)
-        text = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", text)
-        text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', text)
+        saved: list[str] = []
+
+        def hold(value: str) -> str:
+            token = f"\x00T{len(saved)}\x00"
+            saved.append(value)
+            return token
+
+        text = re.sub(r"`([^`\n]+)`", lambda m: hold(f"<code>{m.group(1)}</code>"), text)
+        text = re.sub(
+            r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
+            lambda m: hold(f'<a href="{m.group(2).replace(chr(34), "&quot;")}">{m.group(1)}</a>'),
+            text,
+        )
         text = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: "<b>" + (m.group(1) or m.group(2)) + "</b>", text)
         text = re.sub(r"(?<![*\w])\*(?!\*)([^*\n]+?)\*(?!\*)", r"<i>\1</i>", text)
         text = re.sub(r"^#{1,6}\s+(.+)$", r"<b>\1</b>", text, flags=re.M)
-        return re.sub(r"^(\s*)[-*+]\s+", r"\1• ", text, flags=re.M)
+        text = re.sub(r"^(\s*)[-*+]\s+", r"\1• ", text, flags=re.M)
+        for idx, value in enumerate(saved):
+            text = text.replace(f"\x00T{idx}\x00", value)
+        return text
 
-    def render(kind: str, body: str) -> str:
+    def render(kind: str, body: str) -> str | list[str]:
         if kind == "code":
-            body = "\n".join(body.split("\n")[1:-1])
-        elif kind == "table":
-            body = _table_text(body)
-        else:
-            return inline(body) if kind == "text" else "<pre>" + html.escape(body) + "</pre>"
-        return "<pre>" + html.escape(body[: _CHUNK["telegram"] - 20]) + "</pre>"
+            return _pre_chunks("\n".join(body.split("\n")[1:-1]), _CHUNK["telegram"])
+        if kind == "table":
+            return _pre_chunks(_table_text(body), _CHUNK["telegram"])
+        if kind == "math":
+            return _pre_chunks(body, _CHUNK["telegram"])
+        return inline(body)
 
     return _split([f"<b>{html.escape(title)}</b>", *_paragraphs(_shareable(_blocks(markdown), notion=False)[0], render)], _CHUNK["telegram"])
 
@@ -402,10 +490,10 @@ def notion_blocks(markdown: str) -> list[dict]:
         else:
             paragraph: list[str] = []
 
-            def flush():
-                if paragraph:
-                    blocks.append({"type": "paragraph", "paragraph": {"rich_text": _rich(" ".join(paragraph))}})
-                    paragraph.clear()
+            def flush(buf: list[str] = paragraph) -> None:
+                if buf:
+                    blocks.append({"type": "paragraph", "paragraph": {"rich_text": _rich(" ".join(buf))}})
+                    buf.clear()
 
             for line in body.split("\n"):
                 stripped = line.strip()
@@ -505,7 +593,11 @@ def _each(messages: list[str], post, pause: float, service: str) -> None:
 def _audio_fits(target: str, audio: Path | None) -> tuple[Path | None, str]:
     if audio is None:
         return None, ""
-    if audio.stat().st_size > _AUDIO_MAX[target]:
+    try:
+        size = audio.stat().st_size
+    except OSError:
+        return None, ""
+    if size > _AUDIO_MAX[target]:
         return None, "too_big"
     return audio, ""
 

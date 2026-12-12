@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Download, Maximize2, RotateCcw, Shuffle } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
 import { CitedText } from './cite'
+import { downloadBlob, fileName } from './export'
 import { infographicAsText } from './infographic'
 import { podcastAsText } from './audio'
 import { useLang, type MessageKey } from './i18n'
@@ -94,12 +95,17 @@ export function FlashcardDeck({ code, streaming }: { code: string; streaming: bo
         setOrder(parsed.map((_, i) => i).sort(() => Math.random() - .5)); setAt(0); setFlipped(false)
       }}><Shuffle size={14} aria-hidden="true" /> {t('flashShuffle')}</button>
     </div>
-    <button type="button" className={'flash-card' + (flipped ? ' back' : '')} aria-pressed={flipped} onClick={() => setFlipped(!flipped)}>
+    <div role="button" tabIndex={0} className={'flash-card' + (flipped ? ' back' : '')} aria-pressed={flipped}
+      onClick={e => { if ((e.target as HTMLElement).closest('button, a')) return; setFlipped(f => !f) }}
+      onKeyDown={e => {
+        if ((e.target as HTMLElement).closest('button, a')) return
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFlipped(f => !f) }
+      }}>
       <small>{flipped ? t('flashBack') : t('flashFront')}</small>
       <span className="flash-text">{flipped ? card.a : card.q}</span>
       {flipped && citeMarks(card.cite)}
       <small className="flash-hint">{t('flashHint')}</small>
-    </button>
+    </div>
     <div className="study-nav">
       <button type="button" className="button secondary" onClick={() => go(index - 1)}><ChevronLeft size={15} aria-hidden="true" /> {t('prev')}</button>
       <button type="button" className="button secondary" onClick={() => go(index + 1)}>{t('next')} <ChevronRight size={15} aria-hidden="true" /></button>
@@ -180,12 +186,7 @@ export function SlideDeck({ code, streaming }: { code: string; streaming: boolea
   const slide = deck.slides[index]
   const go = (next: number) => setAt(Math.max(0, Math.min(deck.slides.length - 1, next)))
   function download() {
-    const url = URL.createObjectURL(new Blob([deckHtml(deck, lang)], { type: 'text/html' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = (deck.title || 'slides').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) + '.html'
-    a.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    downloadBlob(new Blob([deckHtml(deck, lang)], { type: 'text/html' }), fileName(deck.title, 'slides') + '.html')
   }
   return <div className="study-block deck">
     <div className="study-head">

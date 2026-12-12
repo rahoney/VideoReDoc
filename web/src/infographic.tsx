@@ -66,7 +66,7 @@ export function InfographicBlock({ code, streaming }: { code: string; streaming:
     setBusy(kind)
     try {
       await (kind === 'png' ? savePng(poster.current, name) : saveElementSvg(poster.current, name))
-    } finally {
+    } catch { /* ignore export failure so the UI stays responsive */ } finally {
       setBusy('')
     }
   }
