@@ -179,6 +179,10 @@ class AudioMaker:
         self.changed = Condition()
         self.thread: Thread | None = None
 
+    def has_pending_audio(self):
+        with self.changed:
+            return bool(self.waiting)
+
     def path(self, audio_id):
         return self.folder / f"{audio_id}.mp3"
 

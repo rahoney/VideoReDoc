@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertCircle, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Trash2, Volume2, VolumeX } from 'lucide-react'
+import { AlertCircle, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Power, Trash2, Volume2, VolumeX } from 'lucide-react'
 import { Workspace } from './workspace'
 import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings } from './api'
 import { type Lang, LangProvider, UI_LANGUAGES, translateCliError, useLang } from './i18n'
@@ -275,14 +275,18 @@ function App() {
   const [testingCli, setTestingCli] = useState<string | null>(null)
   const [cliTestError, setCliTestError] = useState('')
   const [soundOn, setSoundOn] = useState(() => loadSoundEnabled())
+  const [stopping, setStopping] = useState(false)
+  const [stopped, setStopped] = useState(false)
+  const [shutdownError, setShutdownError] = useState('')
   const prevJobStates = useRef<Map<string, string> | null>(null)
   const settings = useQuery({
-    queryKey: ['settings'], queryFn: () => api<Settings>('/settings'), refetchInterval: 15000,
+    queryKey: ['settings'], queryFn: () => api<Settings>('/settings'), refetchInterval: 15000, enabled: !stopped,
   })
   const jobsWatch = useQuery({
     queryKey: ['jobs'],
     queryFn: () => api<{ id: string; state: string }[]>('/jobs'),
     refetchInterval: 3000,
+    enabled: !stopped,
   })
   useEffect(() => {
     const unlock = () => unlockAudioOnGesture()
@@ -375,10 +379,26 @@ function App() {
     client.setQueryData(['settings'], response.settings)
   }
 
+  async function stopServer() {
+    if (!window.confirm(t('shutdownConfirm'))) return
+    setStopping(true)
+    setShutdownError('')
+    try {
+      await api('/shutdown', {})
+      setStopped(true)
+    } catch (error) {
+      setShutdownError(error instanceof Error && error.message === 'shutdown_busy' ? t('shutdownBusy') : String(error))
+    } finally {
+      setStopping(false)
+    }
+  }
+
   const providers = settings.data?.cli_providers ?? []
   const customConfigs = settings.data?.custom_providers ?? []
   const availableModels = settings.data?.synthesis_models.filter(model => model.available) ?? []
   const connectedCount = providers.filter(p => p.ok).length
+
+  if (stopped) return <main className="page"><p role="status">{t('shutdownDone')}</p></main>
 
   return <>
     <header className="bar">
@@ -442,9 +462,14 @@ function App() {
               {UI_LANGUAGES.map(item => <option key={item.code} value={item.code}>{item.nativeLabel}</option>)}
             </select>
           </label>
+          <button type="button" className="button" disabled={!settings.data || stopping}
+            title={t('shutdownServer')} aria-label={t('shutdownServer')} onClick={() => void stopServer()}>
+            <Power size={15} aria-hidden="true" />
+          </button>
         </div>
       </div>
       {modelError && <p className="model-error" role="alert">{modelError}</p>}
+      {shutdownError && <p className="model-error" role="alert">{shutdownError}</p>}
     </header>
     {settings.data?.server_outdated && <p className="server-outdated" role="alert">{t('serverOutdated')}</p>}
     {reading ? <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}><Documents id={job} settings={settings.data} /></Suspense> :

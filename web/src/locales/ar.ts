@@ -1,6 +1,10 @@
 import type { Messages } from './en'
 
 export const ar: Messages = {
+  shutdownServer: "إيقاف الخادم",
+  shutdownConfirm: "هل تريد إيقاف خادم VideoReDoc المحلي؟",
+  shutdownBusy: "انتظر اكتمال المهام الجارية أو المنتظرة قبل إيقاف الخادم.",
+  shutdownDone: "توقف VideoReDoc. افتح التطبيق أو المشغّل لبدء تشغيله من جديد.",
   pageTitle: 'VideoReDoc · مساحة معرفة الفيديو',
   close: 'إغلاق',
   cancel: 'إلغاء',

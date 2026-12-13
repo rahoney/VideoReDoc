@@ -1,6 +1,10 @@
 import type { Messages } from './en'
 
 export const zhHans: Messages = {
+  shutdownServer: "停止服务器",
+  shutdownConfirm: "要停止 VideoReDoc 本地服务器吗？",
+  shutdownBusy: "请等待正在运行或排队的任务完成，再停止服务器。",
+  shutdownDone: "VideoReDoc 已停止。请打开应用或启动器重新启动。",
   pageTitle: 'VideoReDoc · 视频知识文档工作区',
   close: '关闭',
   cancel: '取消',

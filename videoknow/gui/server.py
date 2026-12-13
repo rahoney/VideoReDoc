@@ -43,7 +43,7 @@ from ..pipeline.synthesis import CLI_HEALTH_PROBES, ping_cli
 from ..share import TARGETS as SHARE_TARGETS, ShareError, ShareSettings, check as share_check, send as share_send
 from . import DEFAULT_STATE
 from .jobs import (
-    Jobs, checked_file, installed_runtime, progress_bars, read, stage_records, submission_options,
+    ACTIVE_STATES, Jobs, checked_file, installed_runtime, progress_bars, read, stage_records, submission_options,
     subtitle_may_translate,
 )
 
@@ -756,6 +756,18 @@ class Server(ThreadingHTTPServer):
         super().__init__(address, Handler)
         self.workspace = workspace
         self.assets = assets
+        self.post_lock = Lock()
+        self.active_posts = 0
+        self.stopping = False
+
+    def begin_shutdown(self):
+        with self.post_lock:
+            if self.stopping or self.active_posts or self.workspace.audio.has_pending_audio():
+                return False
+            if any(row["state"] in ACTIVE_STATES for row in self.workspace.queue.all()):
+                return False
+            self.stopping = True
+            return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -802,7 +814,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_file(checked_file(self.server.assets, relative))
                 return
             parts = [unquote(part) for part in target.path[5:].split("/")]
-            self.api(method, parts, parse_qs(target.query))
+            query = parse_qs(target.query)
+            if method == "POST":
+                self.dispatch_post(parts, query)
+            else:
+                self.api(method, parts, query)
         except (BrokenPipeError, ConnectionResetError):
             return
         except FileNotFoundError as exc:
@@ -811,6 +827,30 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "이 작업을 처리 중입니다. 잠시 뒤 다시 시도하세요"}, 409)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
             self.send_json({"error": str(exc)}, 400)
+
+    def dispatch_post(self, parts, query):
+        server = self.server
+        if parts == ["shutdown"]:
+            self.read_json()
+            if not server.begin_shutdown():
+                self.send_json({"error": "shutdown_busy"}, 409)
+                return
+            try:
+                self.send_json({"ok": True})
+            finally:
+                # This handler runs in a request thread, separate from serve_forever.
+                server.shutdown()
+            return
+        with server.post_lock:
+            if server.stopping:
+                self.send_json({"error": "서버가 종료 중입니다."}, 503)
+                return
+            server.active_posts += 1
+        try:
+            self.api("POST", parts, query)
+        finally:
+            with server.post_lock:
+                server.active_posts -= 1
 
     def api(self, method, parts, query):
         ws = self.server.workspace

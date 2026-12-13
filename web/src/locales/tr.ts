@@ -1,6 +1,10 @@
 import type { Messages } from './en'
 
 export const tr: Messages = {
+  shutdownServer: "Sunucuyu durdur",
+  shutdownConfirm: "Yerel VideoReDoc sunucusu durdurulsun mu?",
+  shutdownBusy: "Sunucuyu durdurmadan önce çalışan ve sırada bekleyen görevlerin tamamlanmasını bekleyin.",
+  shutdownDone: "VideoReDoc durdu. Yeniden başlatmak için uygulamayı veya başlatıcıyı açın.",
   pageTitle: 'VideoReDoc · Video Bilgi Çalışma Alanı',
   close: 'Kapat',
   cancel: 'İptal',

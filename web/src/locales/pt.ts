@@ -1,6 +1,10 @@
 import type { Messages } from './en'
 
 export const pt: Messages = {
+  shutdownServer: "Parar servidor",
+  shutdownConfirm: "Parar o servidor local do VideoReDoc?",
+  shutdownBusy: "Aguarde as tarefas em andamento ou na fila antes de parar o servidor.",
+  shutdownDone: "O VideoReDoc foi parado. Abra o aplicativo ou o inicializador para iniciá-lo novamente.",
   pageTitle: 'VideoReDoc · Espaço de Conhecimento em Vídeo',
   close: 'Fechar',
   cancel: 'Cancelar',

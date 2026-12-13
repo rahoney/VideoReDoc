@@ -1,6 +1,10 @@
 import type { Messages } from './en'
 
 export const id: Messages = {
+  shutdownServer: "Hentikan server",
+  shutdownConfirm: "Hentikan server lokal VideoReDoc?",
+  shutdownBusy: "Tunggu hingga tugas aktif dan tugas dalam antrean selesai sebelum menghentikan server.",
+  shutdownDone: "VideoReDoc telah berhenti. Buka aplikasi atau peluncur untuk memulainya kembali.",
   pageTitle: 'VideoReDoc · Ruang Pengetahuan Video',
   close: 'Tutup',
   cancel: 'Batal',

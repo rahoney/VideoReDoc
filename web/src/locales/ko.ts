@@ -1,6 +1,10 @@
 import type { Messages } from './en'
 
 export const ko: Messages = {
+  shutdownServer: "서버 종료",
+  shutdownConfirm: "VideoReDoc 로컬 서버를 종료할까요?",
+  shutdownBusy: "실행 중이거나 대기 중인 작업을 마친 뒤 서버를 종료하세요.",
+  shutdownDone: "VideoReDoc 서버가 종료되었습니다. 앱이나 실행 파일을 다시 열어 시작하세요.",
   pageTitle: 'VideoReDoc · 영상 문서화',
   close: '닫기',
   cancel: '취소',

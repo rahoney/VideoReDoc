@@ -1,6 +1,10 @@
 import type { Messages } from './en'
 
 export const ja: Messages = {
+  shutdownServer: "サーバーを停止",
+  shutdownConfirm: "VideoReDoc のローカルサーバーを停止しますか？",
+  shutdownBusy: "処理中または待機中のタスクが完了してからサーバーを停止してください。",
+  shutdownDone: "VideoReDoc は停止しました。アプリまたはランチャーを開いて再起動してください。",
   pageTitle: 'VideoReDoc · 動画ドキュメント化',
   close: '閉じる',
   cancel: 'キャンセル',

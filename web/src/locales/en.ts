@@ -1,4 +1,8 @@
 export const en = {
+  shutdownServer: "Stop server",
+  shutdownConfirm: "Stop the local VideoReDoc server?",
+  shutdownBusy: "Finish active or queued tasks before stopping the server.",
+  shutdownDone: "VideoReDoc has stopped. Open the app or launcher to start it again.",
   pageTitle: 'VideoReDoc · Video Knowledge Workspace',
   close: 'Close',
   cancel: 'Cancel',
