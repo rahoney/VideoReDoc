@@ -170,6 +170,8 @@ _PING_PROMPT = 'Reply with only {"ok":true}. Do not use any tools or commands.'
 def _summarize_cli_error(description: str) -> str:
     if _USAGE_LIMIT_RE.search(description):
         return "사용량 한도를 초과했습니다."
+    if re.search(r"untrusted (?:workspace|director(?:y|ies)|folder)|not (?:in )?a trusted (?:workspace|directory|folder)|(?:trust this|do you trust) (?:workspace|directory|folder)", description, re.I):
+        return "CLI에서 폴더 신뢰 확인이 필요합니다."
     if _AUTH_ERROR_RE.search(description):
         return "로그인이 필요합니다."
     lines = [line.strip() for line in description.splitlines() if line.strip()]

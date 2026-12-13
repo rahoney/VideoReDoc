@@ -285,6 +285,9 @@ class Workspace:
         if backend not in CLI_HEALTH_PROBES and custom_provider_by_backend(backend) is None:
             raise ValueError("지원하지 않는 AI CLI 또는 커스텀 API입니다")
         result = probe(backend)
+        if backend in CLI_HEALTH_PROBES:
+            summary = "OK" if result["ok"] else result.get("error") or result["status"]
+            print(f"AI CLI 수동 연결 확인 ({backend}): {summary}", file=sys.stderr, flush=True)
         with self._cli_lock:
             self._cli_status[backend] = result
             self._cli_checked = True

@@ -270,8 +270,7 @@ function App() {
   const [route, setRoute] = useState(() => location.hash)
   const [savingModel, setSavingModel] = useState(false)
   const [modelError, setModelError] = useState('')
-  const [cliModal, setCliModal] = useState<'required' | 'optional' | null>(null)
-  const [onboardingChecked, setOnboardingChecked] = useState(false)
+  const [cliModalOpen, setCliModalOpen] = useState(false)
   const [testingCli, setTestingCli] = useState<string | null>(null)
   const [cliTestError, setCliTestError] = useState('')
   const [soundOn, setSoundOn] = useState(() => loadSoundEnabled())
@@ -327,13 +326,6 @@ function App() {
     window.addEventListener('hashchange', change)
     return () => window.removeEventListener('hashchange', change)
   }, [])
-  useEffect(() => {
-    if (!settings.data || onboardingChecked) return
-    setOnboardingChecked(true)
-    if (settings.data.cli_checked && !settings.data.cli_ready) {
-      setCliModal('required')
-    }
-  }, [settings.data, onboardingChecked])
 
   async function changeModel(profile: string) {
     setSavingModel(true)
@@ -397,6 +389,8 @@ function App() {
   const customConfigs = settings.data?.custom_providers ?? []
   const availableModels = settings.data?.synthesis_models.filter(model => model.available) ?? []
   const connectedCount = providers.filter(p => p.ok).length
+  const ready = settings.data?.cli_checked && settings.data.cli_ready
+  const setupRequired = Boolean(settings.data?.cli_checked && !ready)
 
   if (stopped) return <main className="page"><p role="status">{t('shutdownDone')}</p></main>
 
@@ -419,7 +413,7 @@ function App() {
         </nav>
         <div className="header-controls">
           <button type="button" className="button cli-check-btn" disabled={!settings.data}
-            onClick={() => { setCliTestError(''); setCliModal('optional') }}>
+            onClick={() => { setCliTestError(''); setCliModalOpen(true) }}>
             <Plug size={15} />
             <span>{t('modelsBtn')}</span>
             {settings.data?.cli_checked && <span className={'cli-count-dot' + (connectedCount > 0 ? ' is-ok' : ' is-err')}>{connectedCount}</span>}
@@ -472,10 +466,10 @@ function App() {
       {shutdownError && <p className="model-error" role="alert">{shutdownError}</p>}
     </header>
     {settings.data?.server_outdated && <p className="server-outdated" role="alert">{t('serverOutdated')}</p>}
-    {reading ? <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}><Documents id={job} settings={settings.data} /></Suspense> :
-      <Workspace settings={settings.data} changingModel={savingModel} />}
-    {cliModal && settings.data && <CliSetupModal
-      required={cliModal === 'required'}
+    {ready && (reading ? <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}><Documents id={job} settings={settings.data} /></Suspense> :
+      <Workspace settings={settings.data} changingModel={savingModel} />)}
+    {(setupRequired || cliModalOpen) && settings.data && <CliSetupModal
+      required={setupRequired}
       providers={providers}
       customConfigs={customConfigs}
       testing={testingCli}
@@ -483,7 +477,7 @@ function App() {
       onTest={backend => void testCli(backend)}
       onSaveCustom={saveCustomAi}
       onDeleteCustom={deleteCustomAi}
-      onConfirm={() => setCliModal(null)}
+      onConfirm={() => setCliModalOpen(false)}
     />}
   </>
 }
