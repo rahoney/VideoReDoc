@@ -33,9 +33,11 @@
 
 ## About VideoReDoc
 
-VideoReDoc interprets a video's speech and on-screen information together and turns it into a **knowledge document** you can read without rewatching the video. It works across a wide range of video types and topics: lectures, interviews, storytelling, general talks, and screen-heavy technical sessions.
+VideoReDoc turns speech and on-screen content into **knowledge documents** you can read without rewatching the video. It works with lectures, interviews, stories, talks, and screen-heavy technical sessions.
 
 It also captures what appears only on screen: charts, tables, graphs, code, software UI, formulas, and diagrams.
+
+Study a range of topics systematically and ask AI questions about your documents. Connect ideas across videos, compare where they agree and disagree, check the evidence, and develop new insights.
 
 > **Want to start right away?** See [Installation](#requirements--installation) and [Usage](#usage) at the bottom of this page. Use `bash scripts/install.sh` on Windows WSL2, Linux and Apple Silicon Macs.
 
@@ -43,9 +45,9 @@ It also captures what appears only on screen: charts, tables, graphs, code, soft
 
 The document alone is enough to archive a video. Hand it to a conversational AI and you can find which video contains what information, ask questions, study, and more.
 
-### Visual study document: slide-style pages for people
+### Visual study document: key screens at a glance
 
-Important screens and content are organized into a layout that is easy to read and skim, so you get the key points without watching the whole video. It is made for people to read, not as evidence for an AI.
+Each document brings together key screens and takeaways in an easy-to-skim format.
 
 ### Subtitles: when you only need subtitles
 
@@ -94,19 +96,19 @@ How each mode is processed is described in [Pipeline by Mode](#pipeline-by-mode)
 
 > All four images are screenshots of the live VideoReDoc web app captured with **100% synthetic sample data** (switch among 12 UI languages from the header). The AI Chat answer text is a demo example.
 
-**Workspace** — Knowledge / Subtitle / Visual mode tabs, drag-and-drop batch queue, live per-stage progress bars, disk capacity monitor, and export folder.
+**Workspace**<br/>Knowledge / Subtitle / Visual mode tabs, drag-and-drop batch queue, live per-stage progress bars, disk capacity monitor, and export folder.
 
 ![VideoReDoc Web Workspace Preview](assets/gui-workspace.png)
 
-**Document Reader** — Time-indexed TOC, structured prose & tables, interactive source citation drawer, and 1-click `.zip` document bundle download.
+**Document Reader**<br/>Time-indexed TOC, structured prose & tables, interactive source citation drawer, and 1-click `.zip` document bundle download.
 
 ![VideoReDoc Document Reader Preview](assets/gui-reader.png)
 
-**Visual Study Document (`visual.html`)** — Opens right in the Documents view: magazine-style layout with sticky TOC, chart slides, key-takeaway callouts, and structured comparison tables.
+**Visual Study Document (`visual.html`)**<br/>Opens right in the Documents view: magazine-style layout with sticky TOC, key charts, key-takeaway callouts, and structured comparison tables.
 
 ![VideoReDoc Visual Study Document Preview](assets/gui-visual-doc.png)
 
-**Built-in AI Chat & Interactive Charts** — Multi-thread Q&A over your documents with KPI cards, comparison tables, charts matched to the data (bar, waterfall, treemap, bubble, heatmap, and more), colored callouts, and `[1]`/`[W1]` source chips that open the cited section.
+**Built-in AI Chat & Interactive Charts**<br/>Multi-thread Q&A over your documents with KPI cards, comparison tables, charts matched to the data (bar, waterfall, treemap, bubble, heatmap, and more), colored callouts, and `[1]`/`[W1]` source chips that open the cited section.
 
 ![VideoReDoc Built-in AI Chat Preview](assets/gui-chat.png)
 
