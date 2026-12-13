@@ -220,7 +220,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | **Local OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime` or `onnxruntime-gpu` | Auto-switches between Korean and 50-language multilingual recognition models on CPU or an isolated CUDA worker (2 GiB VRAM cap) |
 | **2-Stage Local VLMs** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | Stage 1 classifies `camera` vs `material`; Stage 2 extracts structured JSON facts & speech links only for `material` |
 | **Document Search** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | Splits finished documents into passages and ranks them by words and by meaning together; indexes new documents once in the background (idle CUDA GPU or CPU) and keeps the index between runs |
-| **Local Text-to-Speech** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), MLX or PyTorch, Python 3.12, FFmpeg `libmp3lame` | Speaks audio overview scripts by cloning the bundled reference voices (`videoknow/voices/`), one script at a time, and waits while videos are processed |
+| **Local Text-to-Speech** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), MLX or PyTorch, Python 3.14, FFmpeg `libmp3lame` | Speaks audio overview scripts by cloning the bundled reference voices (`videoknow/voices/`), one script at a time, and waits while videos are processed |
 | **Chat Attachments & Sharing** | `pypdf`, built-in DOCX/PPTX/XLSX/HWPX/EPUB readers, RapidOCR (CPU); Slack/Discord webhooks, Telegram Bot API, Notion API | Extracts text from attached files and pages (OCR for images and scanned PDF pages, kept off the GPU); formats answers for each service and splits long ones into messages |
 | **Remote & Custom LLMs** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **Custom API / Ollama** (`.env`, up to 3 slots) | Lossless OCR packing, auto-windowing, 3-pass synthesis, Claude 1h / Anthropic / Codex `seed + fork` prompt caching, native CLI web search + universal web fallback |
 | **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
@@ -268,7 +268,7 @@ Run the same commands in **Ubuntu under WSL2** on Windows, a Linux shell or **Te
 
 | Requirement | Windows WSL2 / Linux (x86_64) | Mac (Apple Silicon, arm64) |
 |---|---|---|
-| Tools | Git, Python 3.14 with venv, Python 3.12 or `uv`, Node.js 20.19+ (20.x) or 22.12+ with npm, FFmpeg 9 and ffprobe | Xcode Command Line Tools (`xcode-select --install`) and Homebrew. The installer adds missing uv, Node.js and FFmpeg and provisions Python 3.14 and 3.12. |
+| Tools | Git, Python 3.14 with venv, Node.js 20.19+ (20.x) or 22.12+ with npm, FFmpeg 9 and ffprobe | Xcode Command Line Tools (`xcode-select --install`) and Homebrew. The installer adds missing uv, Node.js and FFmpeg and provisions Python 3.14. |
 | Video | NVIDIA GPU with 4 GiB+ VRAM and CUDA 12+ driver recommended. GPU OCR available | Metal for vision, experimental MPS FP16 for Whisper with CPU fallback, CPU for OCR and search |
 | Local speech | PyTorch and Qwen3-TTS on CUDA or CPU | MLX and Qwen3-TTS on Metal |
 | Storage | Allow ~17–19 GB including ~9 GB for speech | Model assets and runtimes used ~8.5 GiB on an M4 Pro (24 GB), including ~2.5 GB of speech weights. Allow extra space for dependencies and jobs |
@@ -287,9 +287,9 @@ For final documents and chat scripts, sign in to Codex CLI, Claude Code or Antig
 
 **To update**, finish active jobs and stop the server. On Mac, quit VideoReDoc from the **VRD** menu. In the checkout, run `git pull --ff-only` followed by `bash scripts/install.sh`.
 
-The installer stops while video processing or export jobs are running or queued. On Mac, it also checks that the app is closed and restores the backed-up runtime and models on failure. If restoring the launcher also fails, look for `previous.app` in the **VideoReDoc Recovery …** folder on your desktop.
+Close the GUI and finish queued work before installing. On Mac, a failed update restores the saved runtime and models. If restoring the launcher also fails, look for `previous.app` in the **VideoReDoc Recovery …** folder on your desktop.
 
-On WSL2 and Linux, allow disk space for two voice environments. Updates switch between `.venv-tts` and `.venv-tts-alt` only after package checks and model download succeed. Retry with Python 3.12 venv support or `uv`. Environments with broken Python or pip are preserved under `.venv-tts.incomplete.*`.
+VideoReDoc and local speech share a Python 3.14 `.venv` and [requirements.txt](requirements.txt). Speech runs in a child process using the unofficial [qwen-tts-compat](https://pypi.org/project/qwen-tts-compat/) package for Transformers 5 on Linux or MLX on Mac. Allow space for a temporary backup of the environment and web build during updates. Old speech environments are left untouched.
 
 | Option | Effect |
 |---|---|
@@ -301,7 +301,7 @@ On WSL2 and Linux, allow disk space for two voice environments. Updates switch b
 <details>
 <summary><b>Manual setup for WSL2 and Linux</b></summary>
 
-Models live in `data/assets/`. Existing installations keep `data/o-assets/` if it is the only asset directory.
+Models live in `data/assets/`. After GPU OCR setup, `pip check` may report that faster-whisper and qwen-tts-compat require the CPU package `onnxruntime`. The GPU package supplies that module. Run `python scripts/setup_assets.py --check` to verify GPU OCR. Installing both packages overwrites shared files.
 
 ```bash
 # 1. Create a Python 3.14 virtual environment, install dependencies & register `vrd` / `videoredoc`
@@ -317,10 +317,8 @@ python3 scripts/setup_assets.py          # verify only: --check; after an update
 # 3. Build the local web workspace & document reader
 npm ci --prefix web && npm run build --prefix web
 
-# 4. Local voice model for audio overviews, in its own Python 3.12 environment
-python3.12 -m venv .venv-tts
-.venv-tts/bin/python -m pip install torch torchaudio qwen-tts soundfile
-.venv-tts/bin/python -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-TTS-12Hz-0.6B-Base")'
+# 4. Download the local voice model and verify it loads
+python videoknow/tts_worker.py --install-torch
 ```
 
 </details>

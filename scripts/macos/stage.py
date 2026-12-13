@@ -7,14 +7,14 @@ import subprocess
 import sys
 import tempfile
 
-SOURCE = Path(__file__).resolve().parents[2]
 if not __package__:
-    sys.path.insert(0, str(SOURCE))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.install_guard import idle_queue, interrupt, lock_file, run_step
+from scripts.install_guard import clone, idle_queue, interrupt, lock_file, rollback_on_error, run_step
 
+SOURCE = Path(__file__).resolve().parents[2]
 FILES = ("pyproject.toml", "requirements.txt", "README.md", "LICENSE", "assets/videoredoc.ico",
-         "scripts/setup_assets.py", "scripts/macos/build_app.py", "scripts/macos/install_audio.py",
+         "scripts/install-deps.sh", "scripts/setup_assets.py", "scripts/macos/build_app.py", "scripts/macos/install_audio.py",
          "scripts/macos/Launcher.swift", "web/package.json", "web/package-lock.json", "web/index.html",
          "web/tsconfig.json", "web/vite.config.ts")
 TREES = ("videoknow", "schemas", "web/scripts", "web/src")
@@ -28,54 +28,6 @@ def exclusive(target, *, installing):
         if installing or queue.exists():
             stack.enter_context(idle_queue(queue))
         yield
-
-
-def clone(source, dest):
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "darwin":
-        # APFS copy-on-write keeps large model files independent without duplicating their blocks.
-        subprocess.run(["/bin/cp", "-cpR", source, dest], check=True)
-    elif source.is_dir():
-        shutil.copytree(source, dest, symlinks=True)
-    else:
-        shutil.copy2(source, dest)
-
-
-@contextmanager
-def rollback_on_error(target, names):
-    # Venv entry points and editable installs embed absolute paths. Keep these paths stable.
-    # Never snapshot or replace library/, logs/, config/ or .env.
-    backup = Path(tempfile.mkdtemp(prefix=".vrd-backup-", dir=target))
-    saved = backup / "saved"
-    failed = backup / "failed"
-    try:
-        for name in names:
-            current = target / name
-            if current.is_symlink() or current.resolve() != current:
-                raise ValueError(f"설치 대상의 심볼릭 링크를 확인하세요. {current}")
-            if current.exists():
-                clone(current, saved / name)
-    except BaseException:
-        shutil.rmtree(backup, ignore_errors=True)
-        raise
-    try:
-        yield
-    except BaseException:
-        try:
-            for name in names:
-                current = target / name
-                if current.exists() or current.is_symlink():
-                    (failed / name).parent.mkdir(parents=True, exist_ok=True)
-                    current.rename(failed / name)
-                if (saved / name).exists():
-                    (saved / name).rename(current)
-        except BaseException:
-            print(f"자동 복구에 실패했습니다. 백업 보존 위치 {backup}", file=sys.stderr)
-            raise
-        print("설치 실패로 변경 사항을 되돌렸습니다.", file=sys.stderr)
-        shutil.rmtree(backup, ignore_errors=True)
-        raise
-    shutil.rmtree(backup, ignore_errors=True)
 
 
 def copy_sources(target, copy_models):
@@ -120,10 +72,8 @@ def stage(target, *, copy_models, install=False, desktop=True):
             paths.extend(("web/node_modules", "web/dist"))
         if install:
             paths.extend((".venv", "videoredoc.egg-info"))
-            if copy_models:
-                paths.append(".venv-mlx-tts")
         if copy_models:
-            paths.extend(("data/assets", "data/o-assets"))
+            paths.append("data/assets")
         with rollback_on_error(target, paths):
             if desktop:
                 copy_sources(target, copy_models)

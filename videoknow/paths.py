@@ -7,12 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def default_assets(root: Path) -> Path:
-    """Prefer the current layout. Never move, merge or redownload a legacy installation on import."""
-    current = root / "data" / "assets"
-    legacy = root / "data" / "o-assets"
-    if not current.exists() and legacy.is_dir():
-        return legacy
-    return current
+    return root / "data" / "assets"
 
 
 DEFAULT_ASSETS = default_assets(ROOT)

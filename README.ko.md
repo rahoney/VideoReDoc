@@ -255,7 +255,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | **로컬 OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime` 또는 `onnxruntime-gpu` | 영상 언어에 따라 한국어 전용 모델과 50개 언어 통합 모델을 자동 전환하며, Mac은 CPU, NVIDIA GPU 사용 시 별도 CUDA 워커(2 GiB VRAM 제한)로 실행 |
 | **로컬 2단계 VLM** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | 1단계 `MiniCPM-V`가 `camera` vs `material` 분류 → 2단계 `LFM3-VL`이 선별 자료 화면만 JSON(`관찰·조건·결과·대사 관계`)으로 해석 |
 | **문서 검색** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | 완성된 문서를 단락으로 나눠 낱말과 의미를 함께 비교해 순위를 매김. 새 문서는 백그라운드에서 한 번만 색인(CUDA 지원 시 유휴 GPU, 그 외 CPU)하고 다음 실행에도 유지 |
-| **로컬 음성 합성** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), MLX 또는 PyTorch, Python 3.12, FFmpeg `libmp3lame` | 함께 배포하는 기준 목소리(`videoknow/voices/`)를 복제해 오디오 대본을 한 번에 하나씩 읽고, 영상 처리 중에는 기다림 |
+| **로컬 음성 합성** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), MLX 또는 PyTorch, Python 3.14, FFmpeg `libmp3lame` | 함께 배포하는 기준 목소리(`videoknow/voices/`)를 복제해 오디오 대본을 한 번에 하나씩 읽고, 영상 처리 중에는 기다림 |
 | **대화 첨부 & 공유** | `pypdf`, 자체 DOCX/PPTX/XLSX/HWPX/EPUB 판독기, RapidOCR(CPU), Slack/Discord 웹훅, Telegram Bot API, Notion API | 첨부 파일·페이지에서 글자 추출(그림과 스캔 PDF 페이지는 GPU를 쓰지 않는 OCR), 서비스별 형식으로 답변을 바꾸고 긴 답변은 여러 메시지로 분할 |
 | **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
 | **자동 검증 & 내보내기** | `verify.py`, Node.js 20+ (`micromark` GFM 링크 변환기) | 본문·표·그래프 수치와 원본 발화·OCR 교차 대조, SHA-256 무결성 매니페스트 및 자동 내보내기 |
@@ -303,7 +303,7 @@ flowchart TD
 
 | 준비할 항목 | Windows WSL2 / Linux (x86_64) | Mac (Apple Silicon, arm64) |
 |---|---|---|
-| 필수 도구 | Git, Python 3.14와 venv, Python 3.12 또는 `uv`, Node.js 20.19+ (20.x) 또는 22.12+과 npm, FFmpeg 9와 ffprobe | Xcode 명령줄 도구(`xcode-select --install`)와 Homebrew. 설치 스크립트가 누락된 uv·Node.js·FFmpeg를 설치하고 Python 3.14와 3.12를 준비합니다. |
+| 필수 도구 | Git, Python 3.14와 venv, Node.js 20.19+ (20.x) 또는 22.12+과 npm, FFmpeg 9와 ffprobe | Xcode 명령줄 도구(`xcode-select --install`)와 Homebrew. 설치 스크립트가 누락된 uv·Node.js·FFmpeg를 설치하고 Python 3.14를 준비합니다. |
 | 영상 처리 | NVIDIA GPU(VRAM 4 GiB 이상)와 CUDA 12 이상 드라이버 권장. GPU OCR 사용 가능 | 화면 분석은 Metal, Whisper 전사는 실험적 MPS FP16(미지원 시 CPU), OCR과 검색은 CPU |
 | 로컬 음성 | PyTorch와 Qwen3-TTS, CUDA 또는 CPU | MLX와 Qwen3-TTS, Metal GPU |
 | 디스크 | 약 17~19 GB 여유 권장. 음성 환경 약 9 GB 포함 | M4 Pro(24 GB)에서 모델·런타임 자산 약 8.5 GiB 실측(음성 가중치 약 2.5 GB 포함). 설치 환경·작업 공간 별도 |
@@ -322,9 +322,9 @@ bash scripts/install.sh
 
 **업데이트**할 때는 작업을 마치고 서버를 종료하세요. Mac에서는 메뉴 막대 **VRD → VideoReDoc 종료**를 선택합니다. 기존 저장소에서 `git pull --ff-only` 후 `bash scripts/install.sh`를 다시 실행하세요.
 
-영상 처리·저장 작업이 실행 또는 대기 중이면 설치를 중단합니다. Mac에서는 앱이 열려 있어도 중단하며, 설치 실패 시 백업한 실행 환경과 모델을 복원합니다. 실행 아이콘 자동 복원까지 실패하면 바탕화면의 **VideoReDoc Recovery …** 폴더에 `previous.app`이 남습니다.
+서버가 열려 있거나 실행·대기 중인 영상 처리 및 저장 작업이 있으면 설치를 중단합니다. 설치가 끝난 뒤 GUI를 실행하세요. Mac은 설치 실패 시 백업한 실행 환경과 모델을 복원합니다. 실행 아이콘 자동 복원까지 실패하면 바탕화면의 **VideoReDoc Recovery …** 폴더에 `previous.app`이 남습니다.
 
-WSL2와 Linux에서는 음성 환경 두 개를 저장할 공간이 필요합니다. 패키지 검사와 모델 다운로드를 마친 뒤에만 `.venv-tts`와 `.venv-tts-alt` 사이를 전환합니다. 설치가 실패하면 Python 3.12의 venv 또는 `uv`를 준비하고 같은 명령을 다시 실행하세요. Python이나 pip가 손상된 환경은 `.venv-tts.incomplete.*`에 보존합니다.
+본체와 로컬 음성은 Python 3.14의 `.venv`와 [의존성 목록](requirements.txt)을 공유합니다. 음성은 별도 프로세스에서 실행합니다. WSL2와 Linux는 Transformers 5용 비공식 호환판 [qwen-tts-compat](https://pypi.org/project/qwen-tts-compat/)를 사용하고, Mac은 MLX를 사용합니다. 업데이트할 때는 기존 환경과 웹 빌드의 임시 백업 공간이 필요합니다. 이전 음성 전용 환경은 그대로 보존합니다.
 
 | 설치 옵션 | 동작 |
 |---|---|
@@ -336,7 +336,7 @@ WSL2와 Linux에서는 음성 환경 두 개를 저장할 공간이 필요합니
 <details>
 <summary><b>WSL2 및 Linux 수동 설치</b></summary>
 
-모델 경로는 `data/assets/`입니다. 기존 설치에 `data/o-assets/`만 있으면 그 경로를 유지합니다.
+기본 모델 경로는 `data/assets/`입니다. GPU OCR 설치 뒤 `pip check`에 faster-whisper와 qwen-tts-compat가 CPU 패키지 `onnxruntime`을 요구한다는 경고가 나올 수 있습니다. GPU 패키지가 같은 모듈을 제공하므로 두 패키지를 함께 설치하면 파일이 덮어써집니다. GPU OCR은 `python scripts/setup_assets.py --check`로 확인하세요.
 
 ```bash
 # 1. Python 3.14 가상 환경 생성, 의존성 설치 및 `vrd` / `videoredoc` 명령 등록
@@ -352,10 +352,8 @@ python3 scripts/setup_assets.py          # 상태 점검만 실행: --check, 업
 # 3. 웹 워크스페이스 & 문서 리더 빌드
 npm ci --prefix web && npm run build --prefix web
 
-# 4. 오디오 개요용 로컬 음성 모델 — 별도 Python 3.12 환경
-python3.12 -m venv .venv-tts
-.venv-tts/bin/python -m pip install torch torchaudio qwen-tts soundfile
-.venv-tts/bin/python -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-TTS-12Hz-0.6B-Base")'
+# 4. 오디오 개요용 로컬 음성 모델 다운로드와 로드 확인
+python videoknow/tts_worker.py --install-torch
 ```
 
 </details>

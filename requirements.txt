@@ -1,4 +1,4 @@
-# Tested on Linux/WSL x86_64 with Python 3.14.
+# Python 3.14 on Linux/WSL x86_64 and Apple Silicon.
 # System tools, CUDA driver and model assets are listed in README.md.
 anyio==4.16.0
 av==18.1.1
@@ -45,3 +45,14 @@ tqdm==4.70.1
 truststore==0.10.5
 typing-extensions==4.16.0
 urllib3==2.8.0
+
+# [speech]
+# Keep this section last. The installer omits it for --skip-assets.
+soundfile==0.14.0
+transformers==5.20.2
+mlx==0.32.5; sys_platform == "darwin"
+mlx-audio==0.6.10; sys_platform == "darwin"
+# This distribution provides qwen_tts. Do not install qwen-tts alongside it.
+qwen-tts-compat==0.1.1.post1; sys_platform == "linux"
+torch==2.15.0; sys_platform == "linux"
+torchaudio==2.11.1; sys_platform == "linux"

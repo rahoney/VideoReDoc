@@ -2,7 +2,7 @@
 
 A script has a format (a two-host overview, a one-voice briefing, an interview or a three-voice debate) and each
 speaker letter of the format has its own voice. The voices are reference recordings shipped in voices/; the model
-runs in its own Python environment (see tts_worker.py), one script at a time, and waits while videos are
+runs in its own process (see tts_worker.py), one script at a time, and waits while videos are
 processed so the two never share the graphics card.
 
 The user may instead connect a speech API (tts_api.py) and switch to it in the chat settings. An API's MP3 is named
@@ -12,6 +12,7 @@ after the script and a tag of the API's settings; a script already spoken by any
 from __future__ import annotations
 
 import hashlib
+from importlib.util import find_spec
 import json
 import os
 import re
@@ -26,7 +27,7 @@ from contextlib import suppress
 from pathlib import Path
 from threading import Condition, Thread
 
-from . import tts_api
+from . import tts_api, tts_worker
 from .media import executable
 from .storage import atomic_text
 
@@ -64,29 +65,29 @@ def voice_set(language):
 def tts_python():
     """The Python that has the TTS model's libraries, or None."""
     named = os.environ.get("VIDEOREDOC_TTS_PYTHON")
-    candidates = [Path(named)] if named else []
-    if sys.platform == "darwin":
-        env = ROOT / ".venv-mlx-tts"
+    if named and Path(named).is_file() and os.access(named, os.X_OK):
+        return Path(named)
+
+    # Settings are polled frequently. Never load PyTorch or MLX in the GUI process.
+    mac = sys.platform == "darwin"
+    modules = ("mlx", "mlx_audio") if mac else ("torch", "torchaudio", "qwen_tts")
+    if not all(find_spec(name) for name in (*modules, "soundfile", "transformers", "huggingface_hub")):
+        return None
+    weights = ("model.safetensors", "speech_tokenizer/model.safetensors")
+    if mac:
         model = ROOT / "data/assets/tts/qwen3-0.6b-mlx"
-        if (env / ".ready").is_file() and all((model / name).is_file() for name in
-                                               ("model.safetensors", "speech_tokenizer/model.safetensors")):
-            candidates.append(env / "bin/python")
-    # Legacy and manual installs have no marker. Check the package layout without
-    # importing PyTorch or starting a subprocess on each settings poll.
-    env = ROOT / (".venv-tts-alt" if (ROOT / ".venv-tts-alt-active").is_file() else ".venv-tts")
-    packages = env / "lib/python3.12/site-packages"
-    required = ("pip/__init__.py", "torch/__init__.py", "torchaudio/__init__.py",
-                "qwen_tts/__init__.py", "soundfile.py")
-    if (not (env / ".installing").exists() and (env / "pyvenv.cfg").is_file()
-            and all((packages / item).is_file() for item in required)):
-        candidates.append(env / "bin/python")
-    parents = Path(sys.executable).parents
-    if len(parents) > 2:
-        candidates.append(parents[2] / "tts/bin/python")
-    for path in candidates:
-        if path.is_file() and os.access(path, os.X_OK):
-            return path
-    return None
+        if not (Path(sys.prefix) / ".tts-ready").is_file() or not all((model / name).is_file() for name in weights):
+            return None
+    else:
+        # A broken local cache must not block chat settings or API speech.
+        try:
+            from huggingface_hub import try_to_load_from_cache
+
+            if not all(isinstance(try_to_load_from_cache(tts_worker.MODEL, name), str) for name in weights):
+                return None
+        except (ImportError, OSError, UnicodeError):
+            return None
+    return Path(sys.executable)
 
 
 def language_of(text):

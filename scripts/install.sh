@@ -7,7 +7,7 @@ set -euo pipefail
 #   ./scripts/install.sh --check        # Check prerequisites only (no changes)
 #   ./scripts/install.sh --skip-assets  # Skip downloading ~6.4 GB local AI assets (and TTS weights)
 #   ./scripts/install.sh --no-shortcut  # Skip creating the Windows Desktop shortcut on WSL2
-#   ./scripts/install.sh --python PATH  # Use a specific Python 3.14+ executable
+#   ./scripts/install.sh --python PATH  # Use a specific Python 3.14 executable
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 ROOT="$(pwd -P)"
@@ -68,7 +68,7 @@ if [[ "$ROOT" =~ ^/mnt/[a-zA-Z]/ ]]; then
     warn "For much faster I/O and fewer permission/lock issues on WSL, clone under a Linux native path (e.g., ~/projects/VideoReDoc)."
 fi
 
-# 1. Resolve Python 3.14+
+# 1. Resolve Python 3.14
 info "Checking prerequisites"
 if [[ -z "$PYTHON_BIN" ]]; then
     if command -v python3.14 >/dev/null 2>&1; then
@@ -76,12 +76,12 @@ if [[ -z "$PYTHON_BIN" ]]; then
     elif command -v python3 >/dev/null 2>&1; then
         PYTHON_BIN="$(command -v python3)"
     else
-        fail "Python 3.14+ is required but was not found on PATH."
+        fail "Python 3.14 is required but was not found on PATH."
     fi
 fi
 
-"$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 14) else 1)' \
-    || fail "Python 3.14+ is required (found: $("$PYTHON_BIN" --version 2>&1)). Pass --python /path/to/python3.14 if installed elsewhere."
+"$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 14) else 1)' \
+    || fail "Python 3.14 is required (found: $("$PYTHON_BIN" --version 2>&1)). Pass --python /path/to/python3.14 if installed elsewhere."
 printf '  [OK] Python:  %s (%s)\n' "$("$PYTHON_BIN" --version 2>&1)" "$PYTHON_BIN"
 
 # 2. Check FFmpeg / ffprobe + WebP encoder

@@ -1,6 +1,6 @@
 """Speak a script in cloned voices with Qwen3-TTS on the GPU and write one WAV file.
 
-Runs in its own Python environment (MLX on Apple Silicon, PyTorch on Linux):
+Runs in a child process of the application (MLX on Apple Silicon, PyTorch on Linux):
     python tts_worker.py < job.json
 job.json: {"out": "/path/file.wav", "language": "Korean",
            "voices": {"anchor_m": {"audio": "/path/anchor_m.flac", "text": "what the reference recording says"}},
@@ -9,7 +9,6 @@ Each voice is cloned from its reference recording (in-context, so the clone keep
 Prints "progress <done> <total>" lines as it goes and "ok <seconds>" at the end.
 """
 
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -59,13 +58,21 @@ def most_frames(text):
 
 
 def torch_speaker(job):
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
     import torch
+    from huggingface_hub import snapshot_download
     from qwen_tts import Qwen3TTSModel
 
+    # A repo ID can make the tokenizer query the hub even with cached weights.
+    try:
+        model_dir = snapshot_download(MODEL, local_files_only=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError("로컬 음성 모델이 없습니다. 기본 설치를 다시 실행하세요.") from exc
     # Half precision overflows on this model (NaN probabilities); bf16 keeps float32's range.
     dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float32
     device = "cuda:0" if torch.cuda.is_available() else "cpu"
-    model = Qwen3TTSModel.from_pretrained(MODEL, device_map=device, dtype=dtype, attn_implementation="sdpa")
+    model = Qwen3TTSModel.from_pretrained(model_dir, device_map=device, dtype=dtype, attn_implementation="sdpa")
     prompts = {
         name: model.create_voice_clone_prompt(ref_audio=voice["audio"], ref_text=voice["text"])
         for name, voice in job["voices"].items()
@@ -111,11 +118,18 @@ def main():
     import numpy as np
     import soundfile as sf
 
+    if sys.argv[1:] == ["--install-torch"]:
+        from huggingface_hub import snapshot_download
+
+        snapshot_download(MODEL)
+        # A successful dependency check alone cannot detect model loading errors.
+        torch_speaker({"voices": {}})
+        return
     if sys.argv[1:] == ["--check-mlx"]:
         mlx_speaker({})
         return
     job = json.load(sys.stdin)
-    use_mlx = sys.platform == "darwin" and importlib.util.find_spec("mlx_audio") is not None
+    use_mlx = sys.platform == "darwin"
     speak = mlx_speaker(job) if use_mlx else torch_speaker(job)
 
     items = []  # (turn index, voice, text)

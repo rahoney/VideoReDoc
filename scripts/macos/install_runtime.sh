@@ -7,7 +7,7 @@ if [[ ! -x .venv/bin/python ]]; then
     uv venv --python 3.14 --managed-python .venv
 fi
 .venv/bin/python -c 'import sys,platform; sys.exit(0 if sys.version_info[:2] == (3,14) and platform.machine()=="arm64" else "기존 .venv가 Python 3.14 arm64 환경인지 확인하세요.")'
-uv pip install --python .venv/bin/python -r requirements.txt -e .
+bash scripts/install-deps.sh "$assets" uv pip install --python .venv/bin/python -e .
 uv pip check --python .venv/bin/python
 .venv/bin/python -c 'import ctranslate2 as c; print("Whisper:", "MPS" if c.get_mps_device_count() else "CPU")'
 if [[ $assets == 1 ]]; then

@@ -41,8 +41,9 @@ from ..paths import DEFAULT_ASSETS
 from ..pipeline.local import ocr_cuda_available, ocr_files, runtime_files
 from ..pipeline.synthesis import CLI_HEALTH_PROBES, ping_cli
 from ..share import TARGETS as SHARE_TARGETS, ShareError, ShareSettings, check as share_check, send as share_send
+from . import DEFAULT_STATE
 from .jobs import (
-    Jobs, checked_file, progress_bars, read, stage_records, submission_options,
+    Jobs, checked_file, installed_runtime, progress_bars, read, stage_records, submission_options,
     subtitle_may_translate,
 )
 
@@ -1331,6 +1332,12 @@ class _BoundedLogStream:
 
 
 def serve(port, state, config):
+    # Direct CLI launches (including --state overrides) share the installed code.
+    with installed_runtime(DEFAULT_STATE):
+        _serve(port, state, config)
+
+
+def _serve(port, state, config):
     if not isinstance(sys.stderr, _BoundedLogStream):
         sys.stderr = _BoundedLogStream(sys.stderr)
     assets = ROOT / "web/dist"

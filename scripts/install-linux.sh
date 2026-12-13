@@ -11,119 +11,53 @@ info() { printf '\n==> %s\n' "$1"; }
 warn() { printf 'Warning: %s\n' "$1" >&2; }
 fail() { printf 'Error: %s\n' "$1" >&2; exit 1; }
 
-# A venv contains absolute paths. Install into the inactive path, never move a
-# working venv, and commit the selection with a single directory entry change.
-active=.venv-tts
-alternate=.venv-tts-alt
-if [[ -f .venv-tts-alt-active ]]; then
-    active=.venv-tts-alt
-    alternate=.venv-tts
+python=.venv/bin/python
+if [[ -L .venv || ( -e .venv && ! -f .venv/pyvenv.cfg ) ]]; then
+    fail "Expected a local virtual environment in .venv. Preserve or move the existing path before installing."
 fi
-
-# An interrupted venv/ensurepip can leave an executable Python without a usable pip.
-tts_venv_valid() {
-    [[ -x "$1/bin/python" && -f "$1/pyvenv.cfg" ]] &&
-        "$1/bin/python" -I -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12) or sys.prefix == sys.base_prefix)' &&
-        "$1/bin/python" -I -m pip --version >/dev/null 2>&1
-}
-
-keep_incomplete_tts() {
-    if [[ -e "$1" ]]; then
-        local backup
-        backup=$(mktemp -d .venv-tts.incomplete.XXXXXXXX)
-        mv -- "$1" "$backup/environment"
-        warn "Preserved incomplete speech environment in $backup/environment"
-    fi
-}
-
-if [[ "$SKIP_ASSETS" -eq 0 ]]; then
-    if [[ -L "$active" || -L "$alternate" || -L .venv-tts-alt-active || -d .venv-tts-alt-active ]]; then
-        fail "Refusing to modify linked speech environments. Use VIDEOREDOC_TTS_PYTHON for a custom environment."
-    fi
-    if [[ "$CHECK_ONLY" -eq 1 && ( -e "$active" || -f .venv-tts-alt-active ) ]] &&
-        { ! tts_venv_valid "$active" || [[ -e "$active/.installing" ]]; }; then
-        fail "Incomplete $active. Re-run bash scripts/install.sh with Python 3.12 venv support or uv."
-    fi
-    voice=$active
-    if tts_venv_valid "$active"; then
-        printf '  [OK] Audio:   Existing %s (%s)\n' "$active" "$("$active/bin/python" --version 2>&1)"
-        if [[ ! -e "$active/.installing" ]]; then
-            voice=$alternate
-        fi
-    elif command -v python3.12 >/dev/null 2>&1; then
-        printf '  [OK] Audio:   %s (%s)\n' "$(python3.12 --version 2>&1)" "$(command -v python3.12)"
-    elif command -v uv >/dev/null 2>&1; then
-        printf '  [OK] Audio:   uv will provision Python 3.12 for .venv-tts (%s)\n' "$(uv --version 2>&1)"
-    else
-        fail "Local audio requires Python 3.12 (python3.12 on PATH) or uv to create .venv-tts."
+if [[ -x "$python" ]]; then
+    "$python" -I -c 'import sys; sys.exit(sys.version_info[:2] != (3, 14) or sys.prefix == sys.base_prefix)' ||
+        fail "The existing .venv must use Python 3.14."
+fi
+if [[ ! -x "$python" ]] || ! "$python" -I -m pip --version >/dev/null 2>&1; then
+    "$PYTHON_BIN" -I -c 'import ensurepip, venv; ensurepip.version()' ||
+        fail "Install Python 3.14 with venv and ensurepip support."
+    if [[ "$CHECK_ONLY" == 0 ]]; then
+        "$PYTHON_BIN" -m venv .venv
     fi
 fi
-
-if [[ "$CHECK_ONLY" -eq 1 ]]; then
+if [[ "$CHECK_ONLY" == 1 ]]; then
     info "Prerequisite check complete."
     exit 0
 fi
 
-# Step 1: Python virtual environment + dependencies + vrd / videoredoc CLI
-info "Setting up Python virtual environment (.venv) and CLI commands"
-if [[ ! -x .venv/bin/python ]]; then
-    "$PYTHON_BIN" -m venv .venv
+info "Installing VideoReDoc in .venv (Python 3.14)"
+if "$python" -m pip show qwen-tts >/dev/null 2>&1; then
+    fail "qwen-tts conflicts with qwen-tts-compat. Move the existing .venv aside and reinstall."
 fi
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m pip install --no-deps -e .
-.venv/bin/python -m pip check
+"$python" -m pip install --upgrade pip
+bash scripts/install-deps.sh "$((1 - SKIP_ASSETS))" "$python" -m pip install
+"$python" -m pip install --no-deps -e .
+"$python" -m pip check
 
-# Step 2: Local AI models (screen reading, library search), RapidOCR, llama-server, Whisper (~6.4 GB)
-if [[ "$SKIP_ASSETS" -eq 0 ]]; then
-    info "Downloading and verifying local AI assets (~6.4 GB)"
-    .venv/bin/python scripts/setup_assets.py
+if [[ "$SKIP_ASSETS" == 0 ]]; then
+    info "Downloading and verifying local AI assets"
+    "$python" scripts/setup_assets.py
+    info "Downloading and checking the Qwen3-TTS voice model"
+    "$python" videoknow/tts_worker.py --install-torch
 else
-    info "Skipping local AI asset download (--skip-assets)"
+    # Installing the base requirements can put the CPU ONNX package back on top of GPU OCR.
+    if "$python" -m pip show onnxruntime-gpu >/dev/null 2>&1; then
+        "$python" scripts/setup_assets.py --skip-vlm --skip-llama --skip-stt --skip-ocr
+    fi
+    info "Skipping local AI assets and speech setup (--skip-assets)"
 fi
 
-# Step 3: Build local web workspace & document reader
 info "Building local web workspace & document reader"
 npm ci --prefix web
 npm run build --prefix web
 
-# Step 4: Local TTS environment (.venv-tts) & Qwen3-TTS model for Audio Overview
-if [[ "$SKIP_ASSETS" -eq 0 ]]; then
-    info "Setting up local TTS environment ($voice) for Audio Overview"
-    if ! tts_venv_valid "$voice"; then
-        keep_incomplete_tts "$voice"
-        if [[ "$voice" != "$active" ]]; then
-            creator="$active/bin/python"
-        else
-            creator=python3.12
-        fi
-        if command -v "$creator" >/dev/null 2>&1 && "$creator" -m venv "$voice" && tts_venv_valid "$voice"; then
-            :
-        elif command -v uv >/dev/null 2>&1; then
-            keep_incomplete_tts "$voice"
-            uv venv --python 3.12 --seed "$voice"
-        else
-            fail "Could not create $voice. Install python3.12-venv or uv, then re-run the installer."
-        fi
-        tts_venv_valid "$voice" || fail "Python 3.12 with pip is required in $voice."
-    fi
-    touch "$voice/.installing"
-    python="$voice/bin/python"
-    "$python" -m pip install --upgrade pip
-    "$python" -m pip install torch torchaudio qwen-tts soundfile
-    "$python" -m pip check
-    "$python" -I -c 'import torch, torchaudio, qwen_tts, soundfile'
-    info "Downloading Qwen3-TTS model weights (Qwen/Qwen3-TTS-12Hz-0.6B-Base, voice cloning)"
-    "$python" -I -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-TTS-12Hz-0.6B-Base")'
-    mv -f "$voice/.installing" "$voice/.ready"
-    if [[ "$voice" == .venv-tts-alt ]]; then
-        touch .venv-tts-alt-active
-    elif [[ -f .venv-tts-alt-active ]]; then
-        unlink .venv-tts-alt-active
-    fi
-fi
-
-# Step 5 (WSL2): Create Windows Desktop shortcut pointing to wsl.exe (no UNC security warning)
+# WSL2: Create Windows Desktop shortcut pointing to wsl.exe (no UNC security warning)
 if [[ "$NO_SHORTCUT" -eq 0 ]] && command -v powershell.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then
     info "Creating Windows Desktop shortcut (VideoReDoc)"
     if ! bash scripts/create-shortcut.sh; then

@@ -133,6 +133,18 @@ def file_lock(path, *, wait=True):
         yield
 
 
+@contextmanager
+def installed_runtime(root):
+    """Allow concurrent GUI users while excluding an installer, even before the DB exists."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (root / "install.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("VideoReDoc 설치가 끝난 뒤 다시 실행하세요.") from None
+        yield
+
+
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -301,12 +313,11 @@ class Jobs:
     def __init__(self, root, config):
         self.root = root.resolve()
         self.config = config.resolve()
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.data = self.root / "jobs"
-        self.data.mkdir(exist_ok=True)
         self.cleanup_locks = self.root / "cleanup-locks"
-        self.cleanup_locks.mkdir(exist_ok=True)
-        with self.db() as db:
+        with installed_runtime(self.root), self.db() as db:
+            self.data.mkdir(exist_ok=True)
+            self.cleanup_locks.mkdir(exist_ok=True)
             db.execute("""CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY, name TEXT, options TEXT, state TEXT,
                 created REAL, updated REAL, started REAL, progress TEXT DEFAULT '{}',

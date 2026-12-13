@@ -42,6 +42,10 @@ mkdir -p logs
 exec 9>logs/gui-launch.lock
 if ! flock -n 9; then
     for ((attempt=0; attempt<120; attempt++)); do
+        if [[ -f library/gui/install.lock ]] && ! flock -sn library/gui/install.lock true; then
+            printf 'VideoReDoc 설치가 끝난 뒤 다시 실행하세요.\n' >&2
+            exit 1
+        fi
         if ready; then
             open_browser "$@"
             exit 0
