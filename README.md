@@ -220,7 +220,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | **Local OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime` or `onnxruntime-gpu` | Auto-switches between Korean and 50-language multilingual recognition models on CPU or an isolated CUDA worker (2 GiB VRAM cap) |
 | **2-Stage Local VLMs** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | Stage 1 classifies `camera` vs `material`; Stage 2 extracts structured JSON facts & speech links only for `material` |
 | **Document Search** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | Splits finished documents into passages and ranks them by words and by meaning together; indexes new documents once in the background (idle CUDA GPU or CPU) and keeps the index between runs |
-| **Local Text-to-Speech** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), MLX or PyTorch, Python 3.14, FFmpeg `libmp3lame` | Speaks audio overview scripts by cloning the bundled reference voices (`videoknow/voices/`), one script at a time, and waits while videos are processed |
+| **Local Text-to-Speech** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), shared Python 3.14 environment, PyTorch on WSL2/Linux or MLX on Apple Silicon, FFmpeg `libmp3lame` | Speaks audio overview scripts by cloning the bundled reference voices (`videoknow/voices/`), one script at a time, and waits while videos are processed |
 | **Chat Attachments & Sharing** | `pypdf`, built-in DOCX/PPTX/XLSX/HWPX/EPUB readers, RapidOCR (CPU); Slack/Discord webhooks, Telegram Bot API, Notion API | Extracts text from attached files and pages (OCR for images and scanned PDF pages, kept off the GPU); formats answers for each service and splits long ones into messages |
 | **Remote & Custom LLMs** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **Custom API / Ollama** (`.env`, up to 3 slots) | Lossless OCR packing, auto-windowing, 3-pass synthesis, Claude 1h / Anthropic / Codex `seed + fork` prompt caching, native CLI web search + universal web fallback |
 | **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
@@ -281,15 +281,15 @@ cd ~/projects/VideoReDoc
 bash scripts/install.sh
 ```
 
-For an existing checkout, run the last command from its root. On Mac you can also double-click **Install VideoReDoc.command**. The default install includes the web UI and **local speech** without extra flags or a speech API key.
+For an existing checkout, run the last command from its root. On Mac you can also double-click [Install VideoReDoc.command](Install%20VideoReDoc.command), then open **VideoReDoc.app** from your desktop. The default install includes the web UI and **local speech** without extra flags or a speech API key.
 
 For final documents and chat scripts, sign in to Codex CLI, Claude Code or Antigravity CLI, or connect an API or local model in **Model Setup**. Original-language subtitles and `--prepare-only` run locally once models are installed.
 
 **To update**, finish active jobs and stop the server. On Mac, quit VideoReDoc from the **VRD** menu. In the checkout, run `git pull --ff-only` followed by `bash scripts/install.sh`.
 
-Close the GUI and finish queued work before installing. On Mac, a failed update restores the saved runtime and models. If restoring the launcher also fails, look for `previous.app` in the **VideoReDoc Recovery …** folder on your desktop.
+On Mac, a failed update restores the saved runtime and models. If restoring the launcher also fails, look for `previous.app` in the **VideoReDoc Recovery …** folder on your desktop.
 
-VideoReDoc and local speech share a Python 3.14 `.venv` and [requirements.txt](requirements.txt). Speech runs in a child process using the unofficial [qwen-tts-compat](https://pypi.org/project/qwen-tts-compat/) package for Transformers 5 on Linux or MLX on Mac. Allow space for a temporary backup of the environment and web build during updates. Old speech environments are left untouched.
+VideoReDoc and local speech share a Python 3.14 `.venv`. The default install uses the versions pinned in [requirements.txt](requirements.txt), including Transformers 5.20.2, Hugging Face Hub 2.4.0, and Tokenizers 0.23.3 on both platforms. The speech process uses PyTorch 2.15.0 and the unofficial [qwen-tts-compat](https://pypi.org/project/qwen-tts-compat/) 0.1.1.post1 on WSL2/Linux, or MLX 0.32.5 and MLX Audio 0.6.10 on Apple Silicon. Allow space for a temporary backup of the environment and web build during updates. Old speech environments are left untouched.
 
 | Option | Effect |
 |---|---|

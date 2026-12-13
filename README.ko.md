@@ -255,7 +255,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | **로컬 OCR** | **RapidOCR** (`PP-OCRv6 det`, `mobile cls`, `korean_PP-OCRv5` / `PP-OCRv6_rec_small`), `onnxruntime` 또는 `onnxruntime-gpu` | 영상 언어에 따라 한국어 전용 모델과 50개 언어 통합 모델을 자동 전환하며, Mac은 CPU, NVIDIA GPU 사용 시 별도 CUDA 워커(2 GiB VRAM 제한)로 실행 |
 | **로컬 2단계 VLM** | **llama.cpp (`llama-server`)**, **MiniCPM-V-4.7-1B** (`Q4_K_M`), **LFM3-VL-2B** (`Q4_K_M`) | 1단계 `MiniCPM-V`가 `camera` vs `material` 분류 → 2단계 `LFM3-VL`이 선별 자료 화면만 JSON(`관찰·조건·결과·대사 관계`)으로 해석 |
 | **문서 검색** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | 완성된 문서를 단락으로 나눠 낱말과 의미를 함께 비교해 순위를 매김. 새 문서는 백그라운드에서 한 번만 색인(CUDA 지원 시 유휴 GPU, 그 외 CPU)하고 다음 실행에도 유지 |
-| **로컬 음성 합성** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), MLX 또는 PyTorch, Python 3.14, FFmpeg `libmp3lame` | 함께 배포하는 기준 목소리(`videoknow/voices/`)를 복제해 오디오 대본을 한 번에 하나씩 읽고, 영상 처리 중에는 기다림 |
+| **로컬 음성 합성** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), 본체와 공유하는 Python 3.14 환경, WSL2·Linux의 PyTorch 또는 Apple Silicon의 MLX, FFmpeg `libmp3lame` | 함께 배포하는 기준 목소리(`videoknow/voices/`)를 복제해 오디오 대본을 한 번에 하나씩 읽고, 영상 처리 중에는 기다림 |
 | **대화 첨부 & 공유** | `pypdf`, 자체 DOCX/PPTX/XLSX/HWPX/EPUB 판독기, RapidOCR(CPU), Slack/Discord 웹훅, Telegram Bot API, Notion API | 첨부 파일·페이지에서 글자 추출(그림과 스캔 PDF 페이지는 GPU를 쓰지 않는 OCR), 서비스별 형식으로 답변을 바꾸고 긴 답변은 여러 메시지로 분할 |
 | **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
 | **자동 검증 & 내보내기** | `verify.py`, Node.js 20+ (`micromark` GFM 링크 변환기) | 본문·표·그래프 수치와 원본 발화·OCR 교차 대조, SHA-256 무결성 매니페스트 및 자동 내보내기 |
@@ -316,7 +316,7 @@ cd ~/projects/VideoReDoc
 bash scripts/install.sh
 ```
 
-이미 저장소가 있으면 해당 폴더에서 마지막 명령만 실행하세요. Mac에서는 **Install VideoReDoc.command**를 더블클릭해도 됩니다. 기본 설치에 웹 화면과 **로컬 음성 합성**이 포함되므로 추가 옵션이나 음성 API 키가 필요 없습니다.
+이미 저장소가 있으면 해당 폴더에서 마지막 명령만 실행하세요. Mac에서는 [Install VideoReDoc.command](Install%20VideoReDoc.command)를 더블클릭해 설치한 뒤 바탕화면의 **VideoReDoc.app**을 열어도 됩니다. 기본 설치에 웹 화면과 **로컬 음성 합성**이 포함되므로 추가 옵션이나 음성 API 키가 필요 없습니다.
 
 최종 문서 정리와 AI 대화의 대본 작성에는 로그인한 Codex CLI·Claude Code·Antigravity CLI 중 하나를 사용하거나 **모델 설정**에서 API 또는 로컬 모델을 연결하세요. 모델 설치 후 원문 자막과 `--prepare-only`는 로컬에서 처리합니다.
 
@@ -324,7 +324,7 @@ bash scripts/install.sh
 
 서버가 열려 있거나 실행·대기 중인 영상 처리 및 저장 작업이 있으면 설치를 중단합니다. 설치가 끝난 뒤 GUI를 실행하세요. Mac은 설치 실패 시 백업한 실행 환경과 모델을 복원합니다. 실행 아이콘 자동 복원까지 실패하면 바탕화면의 **VideoReDoc Recovery …** 폴더에 `previous.app`이 남습니다.
 
-본체와 로컬 음성은 Python 3.14의 `.venv`와 [의존성 목록](requirements.txt)을 공유합니다. 음성은 별도 프로세스에서 실행합니다. WSL2와 Linux는 Transformers 5용 비공식 호환판 [qwen-tts-compat](https://pypi.org/project/qwen-tts-compat/)를 사용하고, Mac은 MLX를 사용합니다. 업데이트할 때는 기존 환경과 웹 빌드의 임시 백업 공간이 필요합니다. 이전 음성 전용 환경은 그대로 보존합니다.
+본체와 로컬 음성은 Python 3.14의 `.venv`를 공유합니다. 기본 설치는 [의존성 목록](requirements.txt)의 고정 버전을 따르며 두 환경 모두 Transformers 5.20.2, Hugging Face Hub 2.4.0, Tokenizers 0.23.3을 사용합니다. 음성은 별도 프로세스에서 실행하며 WSL2·Linux는 PyTorch 2.15.0과 비공식 호환판 [qwen-tts-compat](https://pypi.org/project/qwen-tts-compat/) 0.1.1.post1을, Apple Silicon은 MLX 0.32.5와 MLX Audio 0.6.10을 사용합니다. 업데이트할 때는 기존 환경과 웹 빌드의 임시 백업 공간이 필요합니다. 이전 음성 전용 환경은 그대로 보존합니다.
 
 | 설치 옵션 | 동작 |
 |---|---|
