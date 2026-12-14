@@ -1385,10 +1385,10 @@ def _serve(port, state, config):
         sys.stderr = _BoundedLogStream(sys.stderr)
     assets = ROOT / "web/dist"
     if not (assets / "index.html").is_file():
-        raise ValueError("먼저 npm ci --prefix web 및 npm run build --prefix web을 실행하세요")
+        raise ValueError("Build the web interface first: npm ci --prefix web && npm run build --prefix web")
     export_directory(config, create_default=True)
     workspace = Workspace(Jobs(state, config))
-    print("AI CLI 연결 확인 중 (codex / agy / claude)...", file=sys.stderr, flush=True)
+    print("Checking AI connections...", file=sys.stderr, flush=True)
     results = workspace.check_all_clis()
     for backend, info in results.items():
         summary = (
@@ -1401,8 +1401,8 @@ def _serve(port, state, config):
         Thread(target=workspace.watch, daemon=True).start()
         Thread(target=workspace.index_library, daemon=True).start()
         if not workspace.embedder.installed:
-            print("문서 의미 검색 모델이 없어 낱말 검색만 사용합니다. "
-                  "python3 scripts/setup_assets.py로 설치할 수 있습니다.", file=sys.stderr, flush=True)
+            print("The document search model is unavailable. Search will use keywords. "
+                  "Run python3 scripts/setup_assets.py to install the model.", file=sys.stderr, flush=True)
         print(f"http://localhost:{server.server_port}", flush=True)
         try:
             server.serve_forever()

@@ -276,7 +276,7 @@ fi""")
                 result = subprocess.run(["/bin/bash", "scripts/open-gui.sh", "--no-browser"], cwd=self.root,
                                         capture_output=True, text=True, timeout=5)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("설치", result.stderr)
+                self.assertIn("Wait for the VideoReDoc installation to finish", result.stderr)
 
     def test_linux_failed_update_preserves_installed_environment(self):
         install = self.linux_fixture()

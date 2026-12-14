@@ -12,8 +12,8 @@ final class Launcher: NSObject, NSApplicationDelegate {
     var lock: Int32 = -1
     var starting = false {
         didSet {
-            item.button?.title = starting ? "VRD 시작 중…" : "VRD"
-            item.button?.toolTip = starting ? "VideoReDoc 서버 준비 중" : "VideoReDoc"
+            item.button?.title = starting ? "VRD Starting…" : "VRD"
+            item.button?.toolTip = starting ? "Starting the VideoReDoc server" : "VideoReDoc"
         }
     }
     var stopping = false
@@ -21,10 +21,10 @@ final class Launcher: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         item.button?.title = "VRD"
         let menu = NSMenu()
-        for (title, action) in [("VideoReDoc 열기", #selector(showWeb)),
-                                ("실행 로그 보기", #selector(showLog)),
-                                ("서버 재시작", #selector(restart)),
-                                ("VideoReDoc 종료", #selector(quit))] {
+        for (title, action) in [("Open VideoReDoc", #selector(showWeb)),
+                                ("Show Server Log", #selector(showLog)),
+                                ("Restart Server", #selector(restart)),
+                                ("Quit VideoReDoc", #selector(quit))] {
             let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             entry.target = self
         }
@@ -41,7 +41,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
                                                     withIntermediateDirectories: true)
             lock = Darwin.open(root.appendingPathComponent("logs/mac-launch.lock").path,
                                O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-            guard lock >= 0 else { fail("로그 폴더에 쓸 수 없습니다."); return }
+            guard lock >= 0 else { fail("Could not write to the log folder."); return }
             guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { NSApp.terminate(nil); return }
             showWeb()
         } catch { fail(error.localizedDescription) }
@@ -68,7 +68,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
                 if let http = response as? HTTPURLResponse {
                     guard http.statusCode == 200, http.url == request.url, let data = data,
                           String(data: data, encoding: .utf8) == self.root.path else {
-                        self.fail("8766 포트를 다른 서비스가 사용 중입니다."); return
+                        self.fail("Another service is using port 8766."); return
                     }
                     self.starting = false
                     NSWorkspace.shared.open(self.home)
@@ -79,7 +79,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
                     catch { self.fail(error.localizedDescription); return }
                 }
                 guard self.server?.isRunning == true && Date() < deadline else {
-                    self.fail("서버가 준비되지 않았습니다. 실행 로그를 확인하세요."); return
+                    self.fail("The server did not start. Check the server log."); return
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.poll(until: deadline) }
             }
@@ -132,8 +132,8 @@ final class Launcher: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = "VideoReDoc"
         alert.informativeText = message + "\n" + log.path
-        alert.addButton(withTitle: "닫기")
-        alert.addButton(withTitle: "로그 보기")
+        alert.addButton(withTitle: "Close")
+        alert.addButton(withTitle: "Show Server Log")
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertSecondButtonReturn { showLog() }
         quit()

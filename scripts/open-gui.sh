@@ -19,7 +19,7 @@ ready() {
 }
 
 open_browser() {
-    printf 'VideoReDoc 서버가 준비되었습니다. %s\n' "$url"
+    printf 'VideoReDoc is ready at %s\n' "$url"
     if [[ ${1:-} == --no-browser ]]; then
         return 0
     fi
@@ -30,7 +30,7 @@ open_browser() {
     ); then
         return 0
     fi
-    printf 'Windows 브라우저에서 위 주소를 열어 주세요.\n' >&2
+    printf 'Open the address above in your Windows browser.\n' >&2
     return 1
 }
 
@@ -95,7 +95,7 @@ EOF
 
 show_startup_wait() {
     if (( SECONDS - last_startup_update >= 5 )); then
-        printf 'VideoReDoc 서버 준비 중… (%d초 경과)\n' "$((SECONDS - startup_started))"
+        printf 'Waiting for the VideoReDoc server (%d seconds elapsed).\n' "$((SECONDS - startup_started))"
         last_startup_update=$SECONDS
     fi
 }
@@ -108,12 +108,12 @@ fi
 mkdir -p logs
 exec 9>logs/gui-launch.lock
 if ! flock -n 9; then
-    printf '다른 실행 창에서 VideoReDoc 서버를 준비 중입니다…\n'
+    printf 'Another window is starting the VideoReDoc server.\n'
     startup_started=$SECONDS
     last_startup_update=$startup_started
     for ((attempt=0; attempt<120; attempt++)); do
         if [[ -f library/gui/install.lock ]] && ! flock -sn library/gui/install.lock true; then
-            printf 'VideoReDoc 설치가 끝난 뒤 다시 실행하세요.\n' >&2
+            printf 'Wait for the VideoReDoc installation to finish, then try again.\n' >&2
             exit 1
         fi
         if ready; then
@@ -123,14 +123,14 @@ if ! flock -n 9; then
         show_startup_wait
         sleep .5
     done
-    printf '다른 실행 창에서 서버 시작 상태를 확인해 주세요.\n' >&2
+    printf 'Check the other window for the server startup status.\n' >&2
     exit 1
 fi
 if ready; then
     open_browser "$@" || true
     exit 0
 fi
-printf 'VideoReDoc 실행 환경을 확인하는 중…\n'
+printf 'Checking the VideoReDoc environment...\n'
 
 gui_cmd=()
 if [[ -x .venv/bin/python ]]; then
@@ -142,7 +142,7 @@ elif command -v vrd >/dev/null; then
 elif command -v python3 >/dev/null; then
     gui_cmd=(python3 -m videoknow gui --port "$port")
 else
-    printf 'Python 환경(.venv 또는 micromamba vd)을 찾을 수 없습니다.\n' >&2
+    printf 'Could not find a Python environment (.venv or micromamba vd).\n' >&2
     exit 1
 fi
 
@@ -157,7 +157,7 @@ if [[ -s "$nvm_script" ]] && { ! command -v codex >/dev/null || ! command -v nod
 fi
 
 if [[ ! -f web/dist/index.html ]] || [[ -n $(find web/src web/index.html web/package.json web/package-lock.json web/vite.config.ts web/tsconfig.json -newer web/dist/index.html -print -quit) ]]; then
-    printf 'VideoReDoc 웹 화면을 준비 중…\n'
+    printf 'Preparing the VideoReDoc web interface...\n'
     if [[ ! -f web/node_modules/.package-lock.json || web/package-lock.json -nt web/node_modules/.package-lock.json ]]; then
         npm ci --prefix web
     fi
@@ -168,7 +168,7 @@ fi
 if [[ -f logs/gui-server.log ]] && (( $(wc -c < logs/gui-server.log) > 1048576 )); then
     tail -n 500 logs/gui-server.log > logs/gui-server.log.tmp && mv logs/gui-server.log.tmp logs/gui-server.log
 fi
-printf 'VideoReDoc 서버를 시작하는 중… 준비 과정에서 AI 연결 상태를 확인합니다.\n'
+printf 'Starting the VideoReDoc server and checking AI connections...\n'
 startup_started=$SECONDS
 last_startup_update=$startup_started
 setsid "${gui_cmd[@]}" </dev/null >>logs/gui-server.log 2>&1 9>&- &
@@ -183,7 +183,7 @@ for ((attempt=0; attempt<120; attempt++)); do
             trap - EXIT
             exit 0
         fi
-        printf '서버가 실행되는 동안 이 창을 열어 두세요. 로그는 logs/gui-server.log에 기록됩니다.\n'
+        printf 'Keep this window open while the server is running. Logs are in logs/gui-server.log.\n'
         wait "$server"
         exit
     fi
@@ -193,6 +193,6 @@ for ((attempt=0; attempt<120; attempt++)); do
     show_startup_wait
     sleep .5
 done
-printf '서버를 시작할 수 없습니다. %s/logs/gui-server.log를 확인해 주세요.\n' "$project" >&2
+printf 'Could not start the VideoReDoc server. See %s/logs/gui-server.log.\n' "$project" >&2
 tail -n 12 logs/gui-server.log >&2
 exit 1
