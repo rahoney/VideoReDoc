@@ -10,7 +10,12 @@ final class Launcher: NSObject, NSApplicationDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var server: Process?
     var lock: Int32 = -1
-    var starting = false
+    var starting = false {
+        didSet {
+            item.button?.title = starting ? "VRD 시작 중…" : "VRD"
+            item.button?.toolTip = starting ? "VideoReDoc 서버 준비 중" : "VideoReDoc"
+        }
+    }
     var stopping = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -123,6 +128,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
     }
 
     func fail(_ message: String) {
+        starting = false
         let alert = NSAlert()
         alert.messageText = "VideoReDoc"
         alert.informativeText = message + "\n" + log.path
