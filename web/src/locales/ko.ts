@@ -22,9 +22,9 @@ export const ko: Messages = {
   interfaceLanguage: '인터페이스 언어',
   loadingDocument: '문서를 불러오는 중입니다…',
 
-  cliModalTitleRequired: 'AI CLI 연결이 필요합니다',
+  cliModalTitleRequired: 'AI 모델 연결이 필요합니다',
   cliModalTitleOptional: 'AI 모델 연결 설정',
-  cliModalDescRequired: '최종 문서 정리를 사용하려면 Codex, Antigravity, Claude 중 하나 이상 설치 및 로그인이 되어 있어야 합니다. 연결할 서비스를 클릭해 상태를 확인하세요.',
+  cliModalDescRequired: '이 작업을 시작하려면 AI 모델을 하나 이상 연결하세요. 아래에서 CLI 연결을 확인하거나 API를 추가할 수 있습니다.',
   cliModalDescOptional: '연결을 확인하거나 추가할 AI CLI를 선택하세요. 연결이 확인된 서비스의 모델만 상단 목록에 표시됩니다.',
   cliChecking: '연결 확인 중…',
   cliConnected: '연결됨',

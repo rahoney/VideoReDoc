@@ -22,9 +22,9 @@ export const de: Messages = {
   interfaceLanguage: 'Oberflächensprache',
   loadingDocument: 'Dokument wird geladen…',
 
-  cliModalTitleRequired: 'KI-CLI-Verbindung erforderlich',
+  cliModalTitleRequired: 'Verbindung zu einem KI-Modell erforderlich',
   cliModalTitleOptional: 'KI-CLI-Verbindungen',
-  cliModalDescRequired: 'Mindestens eines von Codex, Antigravity oder Claude muss installiert und angemeldet sein. Klicken Sie unten auf einen Anbieter, um die Verbindung zu prüfen.',
+  cliModalDescRequired: 'Verbinden Sie mindestens ein KI-Modell, um fortzufahren. Prüfen Sie unten eine CLI-Verbindung oder fügen Sie eine API hinzu.',
   cliModalDescOptional: 'Wählen Sie eine KI-CLI zum Prüfen oder Hinzufügen aus. Nur Modelle bestätigter Anbieter erscheinen in der Liste der Synthesemodelle.',
   cliChecking: 'Verbindung wird geprüft…',
   cliConnected: 'Verbunden',

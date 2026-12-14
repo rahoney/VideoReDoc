@@ -22,9 +22,9 @@ export const tr: Messages = {
   interfaceLanguage: 'Arayüz dili',
   loadingDocument: 'Belge yükleniyor…',
 
-  cliModalTitleRequired: 'Yapay Zeka CLI Bağlantısı Gerekli',
+  cliModalTitleRequired: 'Yapay zekâ modeli bağlantısı gerekli',
   cliModalTitleOptional: 'Yapay Zeka CLI Bağlantıları',
-  cliModalDescRequired: 'Codex, Antigravity veya Claude araçlarından en az biri kurulu ve oturum açılmış olmalıdır. Bağlantıyı doğrulamak için aşağıdan bir sağlayıcıya tıklayın.',
+  cliModalDescRequired: 'Devam etmek için en az bir yapay zekâ modeline bağlanın. Aşağıdan bir CLI bağlantısını kontrol edin veya bir API ekleyin.',
   cliModalDescOptional: 'Bağlantıyı kontrol etmek veya eklemek için bir yapay zeka CLI seçin. Yalnızca doğrulanan sağlayıcıların modelleri sentez modeli listesinde görünür.',
   cliChecking: 'Bağlantı kontrol ediliyor…',
   cliConnected: 'Bağlandı',

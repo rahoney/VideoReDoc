@@ -22,9 +22,9 @@ export const zhHans: Messages = {
   interfaceLanguage: '界面语言',
   loadingDocument: '正在加载文档…',
 
-  cliModalTitleRequired: '需要连接 AI CLI',
+  cliModalTitleRequired: '需要连接 AI 模型',
   cliModalTitleOptional: 'AI CLI 连接设置',
-  cliModalDescRequired: '使用最终文档整理功能需要安装并登录 Codex、Antigravity 或 Claude 中的至少一个。请点击下方服务检查连接状态。',
+  cliModalDescRequired: '请连接至少一个 AI 模型以继续。你可以在下方检查 CLI 连接或添加 API。',
   cliModalDescOptional: '选择要检查或添加连接的 AI CLI。仅已验证连接的服务模型会显示在顶部列表中。',
   cliChecking: '正在检查连接…',
   cliConnected: '已连接',

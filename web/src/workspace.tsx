@@ -149,7 +149,9 @@ const canOpenDocument = (job: Job) => job.output_mode !== 'subtitle' && ['saved'
 const canDownloadSubtitle = (job: Job) => job.output_mode === 'subtitle' && ['saved', 'cleanup_failed', 'cleaning', 'export_failed'].includes(job.state)
 const canDelete = (job: Job) => !['queued', 'running', 'cloud_queued', 'export_queued', 'cleaning'].includes(job.state)
 
-export function Workspace({ settings, changingModel }: { settings?: Settings; changingModel: boolean }) {
+export function Workspace({ settings, changingModel, onConnectAi }: {
+  settings?: Settings; changingModel: boolean; onConnectAi: () => void
+}) {
   const { lang, t } = useLang()
   const client = useQueryClient()
   const queue = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/jobs'), refetchInterval: 3000 })
@@ -252,7 +254,14 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
       attach(row.id, { srt: undefined, srtName: undefined })
     } catch (err) { setIntakeError(String(err)) }
   }
+  function checkStartModel() {
+    if (!anyNeedsCli || model?.available) return true
+    setConfirm(null)
+    onConnectAi()
+    return false
+  }
   async function launch() {
+    if (!checkStartModel()) return
     const profileId = model?.id ?? settings?.synthesis_profile ?? 'codex'
     setBusy(true)
     setConfirm(null)
@@ -376,7 +385,6 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
   const normalizedDrafts = drafts.map(draft => normalizeOptions(draft.options, lang, intakeMode))
   const incompleteDrafts = drafts.filter((_, idx) => !isOptionsComplete(normalizedDrafts[idx]))
   const anyNeedsCli = normalizedDrafts.some(optionsMayNeedCli)
-  const canStartAny = !anyNeedsCli || Boolean(model?.available)
   const modeTagLabel = (mode: OutputMode | undefined) =>
     mode === 'subtitle' ? t('tagModeSubtitle') : mode === 'visual' ? t('tagModeVisual') : t('tagModeDocument')
   const heroTitle = intakeMode === 'subtitle' ? t('heroSubtitleTitle') : intakeMode === 'visual' ? t('heroVisualTitle') : t('heroTitle')
@@ -457,10 +465,11 @@ export function Workspace({ settings, changingModel }: { settings?: Settings; ch
           onApplyAll={() => applyOptionsToAll(rowOptions)}
           onChange={next => attach(row.id, { options: next })} /></div>}
       </li>})}</ul>}
-      {anyNeedsCli && model && !model.available && <p className="error mt-3" role="status">{t('cliNotFoundHint')}</p>}
       <div className="intake-footer">
-        <button className="button primary ms-auto" disabled={!drafts.length || busy || (anyNeedsCli && (!model || changingModel)) || !canStartAny}
-          onClick={() => setConfirm(incompleteDrafts.length ? 'missing-options' : 'run')}>
+        <button className="button primary ms-auto" disabled={!settings || !drafts.length || busy || (anyNeedsCli && changingModel)}
+          onClick={() => {
+            if (checkStartModel()) setConfirm(incompleteDrafts.length ? 'missing-options' : 'run')
+          }}>
           <Play size={16} />{busy && copy
             ? (copy.registered ? t('verifyingInput') : t('copyingWorkspace'))
             : t('startJobs')}

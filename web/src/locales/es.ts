@@ -22,9 +22,9 @@ export const es: Messages = {
   interfaceLanguage: 'Idioma de la interfaz',
   loadingDocument: 'Cargando documento…',
 
-  cliModalTitleRequired: 'Conexión de AI CLI requerida',
+  cliModalTitleRequired: 'Se requiere conexión con un modelo de IA',
   cliModalTitleOptional: 'Conexiones de AI CLI',
-  cliModalDescRequired: 'Al menos uno de Codex, Antigravity o Claude debe estar instalado e iniciado. Haz clic en un proveedor para comprobar la conexión.',
+  cliModalDescRequired: 'Conecta al menos un modelo de IA para continuar. Comprueba una conexión CLI o añade una API abajo.',
   cliModalDescOptional: 'Selecciona un AI CLI para comprobar o añadir su conexión. Solo los modelos verificados aparecen en la lista superior.',
   cliChecking: 'Comprobando conexión…',
   cliConnected: 'Conectado',

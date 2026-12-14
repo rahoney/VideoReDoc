@@ -20,9 +20,9 @@ export const en = {
   interfaceLanguage: 'Interface language',
   loadingDocument: 'Loading document…',
 
-  cliModalTitleRequired: 'AI CLI Connection Required',
+  cliModalTitleRequired: 'AI Model Connection Required',
   cliModalTitleOptional: 'AI CLI Connections',
-  cliModalDescRequired: 'At least one of Codex, Antigravity, or Claude must be installed and signed in. Click a provider below to verify its connection.',
+  cliModalDescRequired: 'Connect at least one AI model to continue. Check a CLI connection or add an API below.',
   cliModalDescOptional: 'Select an AI CLI to check or add its connection. Only models from verified providers appear in the synthesis model list.',
   cliChecking: 'Checking connection…',
   cliConnected: 'Connected',

@@ -22,9 +22,9 @@ export const ja: Messages = {
   interfaceLanguage: '表示言語',
   loadingDocument: 'ドキュメントを読み込んでいます…',
 
-  cliModalTitleRequired: 'AI CLIの接続が必要です',
+  cliModalTitleRequired: 'AIモデルの接続が必要です',
   cliModalTitleOptional: 'AI CLI 接続設定',
-  cliModalDescRequired: '最終ドキュメント作成には、Codex・Antigravity・Claude のいずれか1つ以上のインストールとログインが必要です。項目をクリックして接続を確認してください。',
+  cliModalDescRequired: '続けるにはAIモデルを1つ以上接続してください。下からCLIの接続を確認するか、APIを追加できます。',
   cliModalDescOptional: '接続を確認・追加する AI CLI を選択してください。接続が確認されたサービスのモデルのみ上部一覧に表示されます。',
   cliChecking: '接続確認中…',
   cliConnected: '接続済み',

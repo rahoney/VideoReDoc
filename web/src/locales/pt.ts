@@ -22,9 +22,9 @@ export const pt: Messages = {
   interfaceLanguage: 'Idioma da interface',
   loadingDocument: 'Carregando documento…',
 
-  cliModalTitleRequired: 'Conexão CLI de IA obrigatória',
+  cliModalTitleRequired: 'Conexão com um modelo de IA necessária',
   cliModalTitleOptional: 'Conexões CLI de IA',
-  cliModalDescRequired: 'Pelo menos um entre Codex, Antigravity ou Claude precisa estar instalado e conectado. Clique em um provedor abaixo para verificar a conexão.',
+  cliModalDescRequired: 'Conecte pelo menos um modelo de IA para continuar. Verifique uma conexão CLI ou adicione uma API abaixo.',
   cliModalDescOptional: 'Selecione uma CLI de IA para verificar ou adicionar a conexão. Apenas modelos de provedores verificados aparecem na lista de modelos.',
   cliChecking: 'Verificando conexão…',
   cliConnected: 'Conectado',

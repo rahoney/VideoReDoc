@@ -22,9 +22,9 @@ export const ar: Messages = {
   interfaceLanguage: 'لغة الواجهة',
   loadingDocument: 'جارٍ تحميل المستند…',
 
-  cliModalTitleRequired: 'مطلوب اتصال CLI للذكاء الاصطناعي',
+  cliModalTitleRequired: 'يلزم الاتصال بنموذج ذكاء اصطناعي',
   cliModalTitleOptional: 'اتصالات CLI للذكاء الاصطناعي',
-  cliModalDescRequired: 'يجب تثبيت وتسجيل الدخول إلى واحد على الأقل من Codex أو Antigravity أو Claude. انقر على أحد المزودين أدناه للتحقق من الاتصال.',
+  cliModalDescRequired: 'اربط نموذج ذكاء اصطناعي واحدًا على الأقل للمتابعة. تحقق من اتصال CLI أو أضف واجهة API أدناه.',
   cliModalDescOptional: 'اختر أداة CLI للتحقق من الاتصال أو إضافته. تظهر فقط نماذج المزودين المؤكدين في قائمة نماذج التوليد.',
   cliChecking: 'جارٍ فحص الاتصال…',
   cliConnected: 'متصل',

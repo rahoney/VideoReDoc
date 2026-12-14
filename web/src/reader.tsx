@@ -453,7 +453,9 @@ function revealIfOpen(href: string) {
   if (location.hash === href) document.querySelector('.reader-page')?.scrollIntoView()
 }
 
-export default function Documents({ id, settings }: { id: string | null; settings?: Settings }) {
+export default function Documents({ id, settings, onConnectAi }: {
+  id: string | null; settings?: Settings; onConnectAi: () => void
+}) {
   const { t } = useLang()
   const list = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ id: string; name: string; state: string; output_mode?: string }[]>('/jobs'), refetchInterval: 3000 })
   const [subTab, setSubTab] = useState<'browse' | 'chat'>('browse')
@@ -508,6 +510,7 @@ export default function Documents({ id, settings }: { id: string | null; setting
         settings={settings}
         documents={searchRes.data?.documents ?? []}
         onOpenSource={openSource}
+        onConnectAi={onConnectAi}
       /></div>}
       {subTab === 'browse' && <div className="panel">
         <div className="panel-title jobs-title">
@@ -701,10 +704,11 @@ const MAKE_GROUPS: [MessageKey, [MakeTask, MessageKey, LucideIcon][]][] = [
 /** The largest file the server reads (attachments.MAX_FILE_BYTES). */
 const ATTACH_MAX_MB = 30
 
-function LibraryChat({ settings, documents, onOpenSource }: {
+function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
   settings?: Settings
   documents: ScopeDoc[]
   onOpenSource: (docId: string, sectionId?: string) => void
+  onConnectAi: () => void
 }) {
   const { lang, t } = useLang()
   const queryClient = useQueryClient()
@@ -901,7 +905,11 @@ function LibraryChat({ settings, documents, onOpenSource }: {
     event?.preventDefault()
     const made = task && MAKE_GROUPS.flatMap(([, items]) => items).find(([id]) => id === task)
     const query = made ? t(made[1]) : input.trim()
-    if (!query || streaming || !activeProfile || scopeEmpty) return
+    if (!settings || !query || streaming || scopeEmpty) return
+    if (!activeProfile) {
+      onConnectAi()
+      return
+    }
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: 'user', content: query }
     const assistantId = crypto.randomUUID()
     const history = messages
@@ -1145,7 +1153,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
         {MAKE_GROUPS.map(([group, items]) => <div key={group} className="chat-make-group">
           <span>{t(group)}</span>
           {items.map(([task, label, Icon]) => <button key={task} type="button"
-            disabled={streaming || !activeProfile || scopeEmpty || (task.startsWith('audio') && settings?.audio_available === false)}
+            disabled={!settings || streaming || scopeEmpty || (task.startsWith('audio') && settings.audio_available === false)}
             title={task.startsWith('audio') && settings?.audio_available === false ? t('audioUnavailable') : undefined}
             onClick={() => { setMakeOpen(false); void send(undefined, task) }}>
             <Icon size={15} aria-hidden="true" /> {t(label)}
@@ -1158,11 +1166,11 @@ function LibraryChat({ settings, documents, onOpenSource }: {
         onDismiss={id => setPending(prev => prev.filter(p => p.id !== id))} />
       <form className="chat-input-bar" onSubmit={e => void send(e)}>
         <button type="button" className={'chat-make-btn' + (makeOpen ? ' on' : '')} aria-expanded={makeOpen}
-          aria-controls="chat-make-strip" disabled={!availableModels.length} onClick={() => setMakeOpen(!makeOpen)}>
+          aria-controls="chat-make-strip" disabled={!settings} onClick={() => setMakeOpen(!makeOpen)}>
           <WandSparkles size={17} aria-hidden="true" /><span>{t('chatMake')}</span>
         </button>
         <AttachButton disabled={streaming} onFiles={files => void attachFiles(files)} onLink={attachLink} />
-        <textarea rows={2} value={input} disabled={streaming || !availableModels.length}
+        <textarea rows={2} value={input} disabled={streaming}
           placeholder={t('chatInputPlaceholder')}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => {
@@ -1173,7 +1181,7 @@ function LibraryChat({ settings, documents, onOpenSource }: {
           }} />
         {streaming
           ? <button type="button" className="button secondary danger" onClick={stop}><Square size={15} /> {t('chatStop')}</button>
-          : <button type="submit" className="button primary" disabled={!input.trim() || !activeProfile || scopeEmpty}><Send size={15} /> {t('chatSend')}</button>}
+          : <button type="submit" className="button primary" disabled={!settings || !input.trim() || scopeEmpty}><Send size={15} /> {t('chatSend')}</button>}
       </form>
     </div>
     {undoing && lastQuestion && <Modal title={t('chatUndo')} onClose={() => setUndoing(false)}>

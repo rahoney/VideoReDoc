@@ -22,9 +22,9 @@ export const id: Messages = {
   interfaceLanguage: 'Bahasa antarmuka',
   loadingDocument: 'Memuat dokumen…',
 
-  cliModalTitleRequired: 'Koneksi CLI AI Diperlukan',
+  cliModalTitleRequired: 'Koneksi ke model AI diperlukan',
   cliModalTitleOptional: 'Koneksi CLI AI',
-  cliModalDescRequired: 'Minimal satu dari Codex, Antigravity, atau Claude harus terpasang dan sudah masuk. Klik penyedia di bawah untuk memeriksa koneksi.',
+  cliModalDescRequired: 'Hubungkan setidaknya satu model AI untuk melanjutkan. Periksa koneksi CLI atau tambahkan API di bawah.',
   cliModalDescOptional: 'Pilih CLI AI untuk memeriksa atau menambahkan koneksi. Hanya model dari penyedia terverifikasi yang muncul di daftar model sintesis.',
   cliChecking: 'Memeriksa koneksi…',
   cliConnected: 'Terhubung',

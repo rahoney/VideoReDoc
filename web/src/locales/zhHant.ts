@@ -22,9 +22,9 @@ export const zhHant: Messages = {
   interfaceLanguage: '介面語言',
   loadingDocument: '正在載入文件…',
 
-  cliModalTitleRequired: '需要連線 AI CLI',
+  cliModalTitleRequired: '需要連線 AI 模型',
   cliModalTitleOptional: 'AI CLI 連線設定',
-  cliModalDescRequired: '使用最終文件整理功能需安裝並登入 Codex、Antigravity 或 Claude 至少其中之一。請點擊下方服務檢查連線狀態。',
+  cliModalDescRequired: '請連線至少一個 AI 模型以繼續。你可在下方檢查 CLI 連線或新增 API。',
   cliModalDescOptional: '選擇要檢查或新增連線的 AI CLI。僅已驗證連線的服務模型會顯示於上方清單。',
   cliChecking: '正在檢查連線…',
   cliConnected: '已連線',
