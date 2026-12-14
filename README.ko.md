@@ -322,7 +322,7 @@ bash scripts/install.sh
 
 최종 문서 정리와 AI 대화의 대본 작성에는 로그인한 Codex CLI·Claude Code·Antigravity CLI 중 하나를 사용하거나 **모델 설정**에서 API 또는 로컬 모델을 연결하세요. 모델 설치 후 원문 자막과 `--prepare-only`는 로컬에서 처리합니다.
 
-**업데이트**할 때는 작업을 마치고 서버를 종료하세요. Mac에서는 메뉴 막대 **VRD → VideoReDoc 종료**를 선택합니다. 기존 저장소에서 `git pull --ff-only` 후 `bash scripts/install.sh`를 다시 실행하세요.
+**Windows(WSL2)·macOS 공통 업데이트.** 작업을 마치고 서버를 종료하세요. Mac은 **VRD → VideoReDoc 종료**를 선택합니다. 저장소 폴더에서 `git pull --ff-only && bash scripts/install.sh --skip-assets`를 실행한 뒤 VideoReDoc을 다시 여세요.
 
 서버가 열려 있거나 실행·대기 중인 영상 처리 및 저장 작업이 있으면 설치를 중단합니다. 설치가 끝난 뒤 GUI를 실행하세요. Mac은 설치 실패 시 백업한 실행 환경과 모델을 복원합니다. 실행 아이콘 자동 복원까지 실패하면 바탕화면의 **VideoReDoc Recovery …** 폴더에 `previous.app`이 남습니다.
 
