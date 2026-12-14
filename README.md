@@ -287,7 +287,7 @@ For an existing checkout, run the last command from its root. On Mac you can als
 
 For final documents and chat scripts, sign in to Codex CLI, Claude Code or Antigravity CLI, or connect an API or local model in **Model Setup**. Original-language subtitles and `--prepare-only` run locally once models are installed.
 
-**Windows (WSL2) and macOS updates.** Finish active jobs and stop the server (Mac: **VRD → Quit**). From the checkout, run `git pull --ff-only && bash scripts/install.sh --skip-assets`, then reopen VideoReDoc.
+**Windows (WSL2) and macOS updates.** Finish jobs and quit VideoReDoc (Mac: **VRD → Quit**). In the checkout, run `git pull --ff-only && bash scripts/install.sh --skip-assets`. Reopen and check the version in the header.
 
 On Mac, a failed update restores the saved runtime and models. If restoring the launcher also fails, look for `previous.app` in the **VideoReDoc Recovery …** folder on your desktop.
 
