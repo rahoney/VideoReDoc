@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertCircle, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Power, Trash2, Volume2, VolumeX } from 'lucide-react'
+import { AlertCircle, ArrowUpCircle, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Power, RefreshCw, Trash2, Volume2, VolumeX } from 'lucide-react'
 import { Workspace } from './workspace'
-import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings } from './api'
+import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings, type UpdateStatus } from './api'
 import { type Lang, LangProvider, UI_LANGUAGES, translateCliError, useLang } from './i18n'
 import { loadSoundEnabled, playCompletionChime, saveSoundEnabled, unlockAudioOnGesture } from './sound'
 import { Modal } from './ui'
@@ -264,6 +264,100 @@ function CliSetupModal({ required, providers, customConfigs, testing, testError,
   </Modal>
 }
 
+function UpdateModal({
+  status,
+  checking,
+  applying,
+  applyError,
+  onRecheck,
+  onApply,
+  onDismissRollback,
+  onClose,
+}: {
+  status: UpdateStatus | undefined
+  checking: boolean
+  applying: boolean
+  applyError: string
+  onRecheck: () => void
+  onApply: (targetVersion: string) => void
+  onDismissRollback: () => void
+  onClose: () => void
+}) {
+  const { t } = useLang()
+  const currentVersion = status?.current_version ?? ''
+  const latestVersion = status?.latest_version ?? ''
+  const hasUpdate = Boolean(status?.update_available && latestVersion)
+  const blockMessage = !status
+    ? ''
+    : status.busy
+      ? t('updateBusyWarn')
+      : status.block_reason === 'dev_branch'
+        ? t('updateBlockedDevBranch', { branch: status.branch ?? 'develop' })
+        : status.block_reason === 'dirty_worktree'
+          ? t('updateBlockedDirty')
+          : status.block_reason === 'no_bundle_asset'
+            ? t('updateBlockedNoAsset')
+            : ''
+  const canClickApply = hasUpdate && Boolean(status?.can_apply) && !status?.busy && !checking && !applying
+
+  return <Modal title={t('updateModalTitle')} onClose={onClose} closable={!applying}>
+    {checking && !status?.checked && <p className="update-checking-row">
+      <Loader2 size={16} className="spin" aria-hidden="true" />
+      <span>{t('updateChecking')}</span>
+    </p>}
+    {status && <div className="update-modal-versions">
+      <div>
+        <small>{t('updateCurrentVersion')}</small>
+        <strong>v{currentVersion || '—'}</strong>
+      </div>
+      {latestVersion && <div>
+        <small>{t('updateLatestVersion')}</small>
+        <strong>v{latestVersion}</strong>
+      </div>}
+    </div>}
+
+    {status?.last_result?.state === 'failed' && <div className="update-warn-box is-error" role="alert">
+      <p>{t('updateRollbackWarn', {
+        version: status.last_result.target_version,
+        error: status.last_result.error ?? '',
+        log: status.last_result.log_path,
+      })}</p>
+      <button type="button" className="link-button" onClick={onDismissRollback}>{t('close')}</button>
+    </div>}
+
+    {status?.error && <p className="error" role="alert">{t('updateCheckFailed', { error: status.error })}</p>}
+
+    {hasUpdate ? <>
+      <p className="update-prompt">{t('updateFoundPrompt', { version: latestVersion })}</p>
+      {status?.release_notes && <div className="update-notes-box">
+        <small>{t('updateReleaseNotes')}</small>
+        <pre>{status.release_notes}</pre>
+      </div>}
+    </> : (status?.checked && !status.error && <p className="update-uptodate">
+      <CheckCircle2 size={16} aria-hidden="true" />
+      <span>{t('updateUpToDate')}</span>
+    </p>)}
+
+    {blockMessage && <p className="update-warn-box" role="status">{blockMessage}</p>}
+    {applyError && <p className="error" role="alert">{applyError}</p>}
+
+    <div className="dialog-actions">
+      <button type="button" className="button secondary" disabled={checking || applying} onClick={onRecheck}>
+        {checking ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+        <span>{t('updateRecheckBtn')}</span>
+      </button>
+      <button type="button" className="button secondary ms-auto" disabled={applying} onClick={onClose}>
+        {hasUpdate ? t('cancel') : t('close')}
+      </button>
+      {hasUpdate && <button type="button" className="button primary" disabled={!canClickApply}
+        onClick={() => onApply(latestVersion)}>
+        {applying && <Loader2 size={14} className="spin" aria-hidden="true" />}
+        <span>{t('updateApplyBtn')}</span>
+      </button>}
+    </div>
+  </Modal>
+}
+
 function App() {
   const { lang, setLang, t } = useLang()
   const [route, setRoute] = useState(() => location.hash)
@@ -276,15 +370,27 @@ function App() {
   const [stopping, setStopping] = useState(false)
   const [stopped, setStopped] = useState(false)
   const [shutdownError, setShutdownError] = useState('')
+  const [updateModalOpen, setUpdateModalOpen] = useState(false)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [applyingUpdate, setApplyingUpdate] = useState(false)
+  const [updateApplyError, setUpdateApplyError] = useState('')
+  const [updatingTo, setUpdatingTo] = useState<string | null>(null)
+  const [updateRestartTimeout, setUpdateRestartTimeout] = useState(false)
   const prevJobStates = useRef<Map<string, string> | null>(null)
   const settings = useQuery({
-    queryKey: ['settings'], queryFn: () => api<Settings>('/settings'), refetchInterval: 15000, enabled: !stopped,
+    queryKey: ['settings'], queryFn: () => api<Settings>('/settings'), refetchInterval: 15000, enabled: !stopped && !updatingTo,
   })
   const jobsWatch = useQuery({
     queryKey: ['jobs'],
     queryFn: () => api<{ id: string; state: string }[]>('/jobs'),
     refetchInterval: 3000,
-    enabled: !stopped,
+    enabled: !stopped && !updatingTo,
+  })
+  const updateStatus = useQuery({
+    queryKey: ['update-status'],
+    queryFn: () => api<UpdateStatus>('/update/status'),
+    refetchInterval: query => (query.state.data?.checked ? false : 1500),
+    enabled: !stopped && !updatingTo,
   })
   useEffect(() => {
     const unlock = () => unlockAudioOnGesture()
@@ -384,13 +490,124 @@ function App() {
     }
   }
 
+  async function recheckUpdate() {
+    setCheckingUpdate(true)
+    setUpdateApplyError('')
+    try {
+      const next = await api<UpdateStatus>('/update/check', {})
+      client.setQueryData(['update-status'], next)
+    } catch (error) {
+      setUpdateApplyError(String(error))
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }
+
+  function openUpdateModal() {
+    setUpdateApplyError('')
+    setUpdateModalOpen(true)
+    if (!updateStatus.data?.checked) {
+      void recheckUpdate()
+    } else {
+      void client.invalidateQueries({ queryKey: ['update-status'] })
+    }
+  }
+
+  async function applyUpdate(targetVersion: string) {
+    setApplyingUpdate(true)
+    setUpdateApplyError('')
+    try {
+      await api('/update/apply', { target_version: targetVersion })
+      setUpdateModalOpen(false)
+      setUpdateRestartTimeout(false)
+      setUpdatingTo(targetVersion)
+    } catch (error) {
+      if (error instanceof Error && error.message === 'update_busy') {
+        setUpdateApplyError(t('updateBusyWarn'))
+      } else {
+        setUpdateApplyError(String(error))
+      }
+    } finally {
+      setApplyingUpdate(false)
+    }
+  }
+
+  async function dismissRollbackNotice() {
+    try {
+      await api('/update/dismiss', {})
+      await client.invalidateQueries({ queryKey: ['update-status'] })
+    } catch {
+      /* ignore */
+    }
+  }
+
+  useEffect(() => {
+    if (!updatingTo) return
+    let cancelled = false
+    const deadline = Date.now() + 120_000
+    let timer = 0
+
+    async function pollRestart() {
+      if (cancelled) return
+      try {
+        const health = await fetch('/api/health', { cache: 'no-store' })
+        if (health.ok) {
+          const st = await api<UpdateStatus>('/update/status')
+          if (cancelled) return
+          if (st.current_version === updatingTo || st.last_result?.state === 'succeeded') {
+            window.location.reload()
+            return
+          }
+          if (st.last_result?.state === 'failed') {
+            client.setQueryData(['update-status'], st)
+            setUpdatingTo(null)
+            setUpdateModalOpen(true)
+            void client.invalidateQueries({ queryKey: ['settings'] })
+            return
+          }
+        }
+      } catch {
+        /* Server is restarting; keep polling. */
+      }
+      if (cancelled) return
+      if (Date.now() >= deadline) {
+        setUpdateRestartTimeout(true)
+        return
+      }
+      timer = window.setTimeout(() => { void pollRestart() }, 1000)
+    }
+
+    timer = window.setTimeout(() => { void pollRestart() }, 1200)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [updatingTo])
+
   const providers = settings.data?.cli_providers ?? []
   const customConfigs = settings.data?.custom_providers ?? []
   const availableModels = settings.data?.synthesis_models.filter(model => model.available) ?? []
   const connectedCount = providers.filter(p => p.ok).length
+  const latestUpdateVersion = updateStatus.data?.latest_version ?? settings.data?.latest_version ?? null
+  const hasAvailableUpdate = Boolean(
+    (updateStatus.data?.update_available ?? settings.data?.update_available) && latestUpdateVersion
+  )
+  const hasRollbackWarning = updateStatus.data?.last_result?.state === 'failed'
   function openCliSetup(mode: 'required' | 'optional') {
     setCliTestError('')
     setCliModal(mode)
+  }
+
+  if (updatingTo) {
+    return <main className="page">
+      <div className="updating-screen" role="status">
+        {!updateRestartTimeout ? <>
+          <Loader2 size={28} className="spin" aria-hidden="true" />
+          <h1>{t('updateApplyingTitle', { version: updatingTo })}</h1>
+          <p>{t('updateApplyingDesc')}</p>
+        </> : <p className="error" role="alert">{t('updateTimeoutErr')}</p>}
+      </div>
+    </main>
   }
 
   if (stopped) return <main className="page"><p role="status">{t('shutdownDone')}</p></main>
@@ -457,6 +674,17 @@ function App() {
               {UI_LANGUAGES.map(item => <option key={item.code} value={item.code}>{item.nativeLabel}</option>)}
             </select>
           </label>
+          <button type="button"
+            className={'button update-check-btn' + (hasAvailableUpdate ? ' has-update' : hasRollbackWarning ? ' has-warning' : '')}
+            disabled={!settings.data || stopping}
+            title={hasAvailableUpdate && latestUpdateVersion ? t('updateAvailableBtn', { version: latestUpdateVersion }) : t('updateCheckBtn')}
+            aria-label={hasAvailableUpdate && latestUpdateVersion ? t('updateAvailableBtn', { version: latestUpdateVersion }) : t('updateCheckBtn')}
+            onClick={openUpdateModal}>
+            {hasAvailableUpdate
+              ? <ArrowUpCircle size={15} aria-hidden="true" />
+              : <RefreshCw size={15} className={checkingUpdate ? 'spin' : ''} aria-hidden="true" />}
+            {hasAvailableUpdate && latestUpdateVersion && <span className="update-pill">v{latestUpdateVersion}</span>}
+          </button>
           <button type="button" className="button" disabled={!settings.data || stopping}
             title={t('shutdownServer')} aria-label={t('shutdownServer')} onClick={() => void stopServer()}>
             <Power size={15} aria-hidden="true" />
@@ -481,6 +709,16 @@ function App() {
       onSaveCustom={saveCustomAi}
       onDeleteCustom={deleteCustomAi}
       onConfirm={() => setCliModal(null)}
+    />}
+    {updateModalOpen && <UpdateModal
+      status={updateStatus.data}
+      checking={checkingUpdate}
+      applying={applyingUpdate}
+      applyError={updateApplyError}
+      onRecheck={() => void recheckUpdate()}
+      onApply={version => void applyUpdate(version)}
+      onDismissRollback={() => void dismissRollbackNotice()}
+      onClose={() => setUpdateModalOpen(false)}
     />}
   </>
 }

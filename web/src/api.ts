@@ -143,8 +143,38 @@ export type AudioSettings = {
   api_checked: boolean
   defaults: Record<AudioApiKind, { model: string; base_url: string; voices: Record<AudioRole, string> }>
 }
+export type UpdateLastResult = {
+  state: 'succeeded' | 'failed'
+  from_version: string
+  target_version: string
+  error: string | null
+  log_path: string
+  finished_at: number
+}
+export type UpdateStatus = {
+  checked: boolean
+  checked_at: number | null
+  current_version: string
+  latest_version: string | null
+  tag_name: string | null
+  update_available: boolean
+  newer_release_exists: boolean
+  release_notes: string
+  published_at: string | null
+  html_url: string | null
+  install_mode: 'release_bundle' | 'git_main' | 'blocked_dev'
+  can_apply: boolean
+  block_reason: 'dev_branch' | 'dirty_worktree' | 'no_bundle_asset' | string | null
+  branch: string | null
+  busy: boolean
+  last_result: UpdateLastResult | null
+  error: string | null
+}
 export type Settings = {
   version?: string
+  update_checked?: boolean
+  update_available?: boolean
+  latest_version?: string | null
   destination: string; destination_free: number | null; work_directory: string; work_free: number
   codex_available: boolean; synthesis_profile: string
   cli_checked?: boolean; cli_ready?: boolean; cli_providers?: CliProvider[]

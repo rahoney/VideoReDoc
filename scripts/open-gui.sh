@@ -20,7 +20,7 @@ ready() {
 
 open_browser() {
     printf 'VideoReDoc is ready at %s\n' "$url"
-    if [[ ${1:-} == --no-browser ]]; then
+    if [[ ${1:-} == --no-browser || ${1:-} == --restart ]]; then
         return 0
     fi
     local windows_cmd
@@ -100,6 +100,13 @@ show_startup_wait() {
     fi
 }
 
+if [[ ${1:-} == --keep-alive-pid ]]; then
+    [[ -n ${2:-} ]] || exit 2
+    mkdir -p logs
+    keep_wsl_open "$2" >>logs/gui-server.log 2>&1 || true
+    exit 0
+fi
+
 if ready; then
     open_browser "$@" || true
     exit 0
@@ -178,6 +185,12 @@ trap 'exit 0' INT TERM
 
 for ((attempt=0; attempt<120; attempt++)); do
     if ready; then
+        if [[ ${1:-} == --restart ]]; then
+            open_browser --no-browser || true
+            keep_wsl_open "$server" >>logs/gui-server.log 2>&1 || true
+            trap - EXIT
+            exit 0
+        fi
         if open_browser "$@" && [[ ${1:-} != --no-browser ]] && keep_wsl_open "$server" >>logs/gui-server.log 2>&1; then
             # The hidden Windows client now keeps WSL alive until the server exits.
             trap - EXIT

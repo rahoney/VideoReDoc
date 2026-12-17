@@ -17,6 +17,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
         }
     }
     var stopping = false
+    var suppressInitialBrowser = CommandLine.arguments.contains("--no-browser")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item.button?.title = "VRD"
@@ -71,7 +72,11 @@ final class Launcher: NSObject, NSApplicationDelegate {
                         self.fail("Another service is using port 8766."); return
                     }
                     self.starting = false
-                    NSWorkspace.shared.open(self.home)
+                    if self.suppressInitialBrowser {
+                        self.suppressInitialBrowser = false
+                    } else {
+                        NSWorkspace.shared.open(self.home)
+                    }
                     return
                 }
                 if self.server == nil {

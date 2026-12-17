@@ -23,6 +23,7 @@ import zipfile
 from .. import __version__, attachments as attach
 from ..audio import AudioMaker, podcast_keys_in_text
 from .. import tts_api
+from .. import updater
 from ..config import (
     DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_PROFILE_UPDATES, all_chat_models,
     all_synthesis_models, document_tag_catalog, export_directory, short_model_label,
@@ -219,6 +220,8 @@ class Workspace:
         self._cli_lock = Lock()
         self._cli_checked = False
         self._cli_status: dict[str, dict] = {}
+        self._update_lock = Lock()
+        self._update_cache: dict | None = None
         self.embedder = Embedder()
         self.gpu_embedder = Embedder(gpu=True) if self.embedder.installed and ocr_cuda_available() else None
         self.search_index = LibraryIndex(queue.root / "search.sqlite", self.embedder)
@@ -549,6 +552,66 @@ class Workspace:
             self._code_checked = (time.monotonic(), value)
         return value
 
+    def is_busy_for_lifecycle(self) -> bool:
+        return bool(
+            self.audio.has_pending_audio()
+            or any(row["state"] in ACTIVE_STATES for row in self.queue.all())
+        )
+
+    def check_update(self, *, timeout: float = 6.0) -> dict:
+        result = updater.check_for_update(ROOT, current_version=__version__, timeout=timeout)
+        with self._update_lock:
+            self._update_cache = dict(result)
+        return {**result, "busy": self.is_busy_for_lifecycle()}
+
+    def check_update_in_background(self) -> None:
+        with suppress(Exception):
+            self.check_update(timeout=3.5)
+
+    def update_status(self) -> dict:
+        runtime = updater.inspect_runtime(ROOT)
+        last_result = updater.read_last_update_status(ROOT)
+        busy = self.is_busy_for_lifecycle()
+        with self._update_lock:
+            cached = dict(self._update_cache) if self._update_cache is not None else None
+        if cached is not None:
+            has_assets = bool(cached.get("bundle_url") and cached.get("checksums_url"))
+            block_reason = runtime["block_reason"]
+            if cached.get("newer_release_exists") and not has_assets and block_reason is None:
+                block_reason = "no_bundle_asset"
+            return {
+                **cached,
+                "current_version": __version__,
+                "install_mode": runtime["install_mode"],
+                "can_apply": bool(runtime["can_apply"] and has_assets),
+                "block_reason": block_reason,
+                "branch": runtime["branch"],
+                "busy": busy,
+                "last_result": last_result,
+            }
+        return {
+            "checked": False,
+            "checked_at": None,
+            "current_version": __version__,
+            "latest_version": None,
+            "tag_name": None,
+            "update_available": False,
+            "newer_release_exists": False,
+            "release_notes": "",
+            "published_at": None,
+            "html_url": None,
+            "bundle_name": None,
+            "bundle_url": None,
+            "checksums_url": None,
+            "install_mode": runtime["install_mode"],
+            "can_apply": False,
+            "block_reason": runtime["block_reason"],
+            "branch": runtime["branch"],
+            "busy": busy,
+            "last_result": last_result,
+            "error": None,
+        }
+
     def settings(self):
         destination = export_directory(self.queue.config)
         disk = next((p for p in (destination, *destination.parents) if p.is_dir()), None)
@@ -590,8 +653,13 @@ class Workspace:
             p["backend"]: (p["ok"] if checked else p["installed"]) for p in providers
         }
         audio = self.audio_settings()
+        with self._update_lock:
+            cached_update = dict(self._update_cache) if self._update_cache is not None else None
         return {
             "version": __version__,
+            "update_checked": cached_update is not None,
+            "update_available": bool(cached_update and cached_update.get("update_available")),
+            "latest_version": cached_update.get("latest_version") if cached_update else None,
             "destination": str(destination),
             "destination_free": shutil.disk_usage(disk).free if disk else None,
             "work_directory": str(self.queue.root),
@@ -774,7 +842,7 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    _QUIET_GET_PATHS = frozenset({"/api/health", "/api/jobs", "/api/settings", "/api/library/chats"})
+    _QUIET_GET_PATHS = frozenset({"/api/health", "/api/jobs", "/api/settings", "/api/library/chats", "/api/update/status"})
 
     def log_request(self, code="-", size="-"):
         # Skip routine 200/304 polling requests so logs/gui-server.log stays small over long sessions.
@@ -844,6 +912,57 @@ class Handler(BaseHTTPRequestHandler):
                 # This handler runs in a request thread, separate from serve_forever.
                 server.shutdown()
             return
+        if parts == ["update", "apply"]:
+            body = self.read_json()
+            target_version = str(body.get("target_version") or "").strip()
+            if not target_version:
+                self.send_json({"error": "업데이트할 버전을 지정하세요"}, 400)
+                return
+            if server.workspace.is_busy_for_lifecycle():
+                self.send_json({"error": "update_busy"}, 409)
+                return
+            info = server.workspace.check_update(timeout=10.0)
+            if info.get("error"):
+                self.send_json({"error": str(info["error"])}, 502)
+                return
+            if not info.get("update_available") or info.get("latest_version") != target_version:
+                self.send_json({"error": "요청한 버전이 최신 릴리스와 일치하지 않습니다"}, 409)
+                return
+            if not info.get("can_apply"):
+                self.send_json({"error": str(info.get("block_reason") or "update_blocked")}, 409)
+                return
+            try:
+                staged = updater.stage_verified_bundle(ROOT, info)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, 400)
+                return
+            except OSError as exc:
+                self.send_json({"error": str(exc)}, 502)
+                return
+            if not server.begin_shutdown():
+                shutil.rmtree(staged.staging_dir, ignore_errors=True)
+                self.send_json({"error": "update_busy"}, 409)
+                return
+            try:
+                updater.spawn_detached_updater(
+                    staged,
+                    root=ROOT,
+                    server_pid=os.getpid(),
+                    port=server.server_port,
+                    from_version=__version__,
+                    state_dir=server.workspace.queue.root,
+                )
+            except (OSError, ValueError, RuntimeError) as exc:
+                shutil.rmtree(staged.staging_dir, ignore_errors=True)
+                with server.post_lock:
+                    server.stopping = False
+                self.send_json({"error": str(exc)}, 500)
+                return
+            try:
+                self.send_json({"ok": True, "target_version": target_version, "restarting": True})
+            finally:
+                server.shutdown()
+            return
         with server.post_lock:
             if server.stopping:
                 self.send_json({"error": "서버가 종료 중입니다."}, 503)
@@ -876,6 +995,17 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("저장 위치 또는 최종 정리 모델을 지정하세요")
             self.send_json(ws.settings())
+        elif method == "GET" and parts == ["update", "status"]:
+            self.send_json(ws.update_status())
+        elif method == "POST" and parts == ["update", "check"]:
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            self.send_json(ws.check_update(timeout=8.0))
+        elif method == "POST" and parts == ["update", "dismiss"]:
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            updater.dismiss_update_status(ROOT)
+            self.send_json({"ok": True})
         elif method == "POST" and parts == ["open-export-dir"]:
             body = self.read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
             target = export_directory(queue.config, create_default=True)
@@ -1400,6 +1530,8 @@ def _serve(port, state, config):
     with Server(("127.0.0.1", port), workspace, assets) as server:
         Thread(target=workspace.watch, daemon=True).start()
         Thread(target=workspace.index_library, daemon=True).start()
+        if os.environ.get("VIDEOKNOW_DISABLE_AUTO_UPDATE_CHECK") != "1":
+            Thread(target=workspace.check_update_in_background, daemon=True).start()
         if not workspace.embedder.installed:
             print("The document search model is unavailable. Search will use keywords. "
                   "Run python3 scripts/setup_assets.py to install the model.", file=sys.stderr, flush=True)
