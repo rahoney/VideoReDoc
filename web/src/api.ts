@@ -143,6 +143,39 @@ export type AudioSettings = {
   api_checked: boolean
   defaults: Record<AudioApiKind, { model: string; base_url: string; voices: Record<AudioRole, string> }>
 }
+export type YtDlpStatus = {
+  installed: boolean
+  source: 'managed' | 'system' | 'none'
+  current_version: string | null
+  previous_version: string | null
+  can_rollback: boolean
+  checked: boolean
+  checked_at: number | null
+  latest_version: string | null
+  update_available: boolean
+  published_at: string | null
+  html_url: string | null
+  active_downloads: number
+  error: string | null
+}
+export type YouTubeProbeResult = {
+  canonical_url: string
+  video_id: string
+  title: string
+  display_name: string
+  duration: number | null
+  uploader: string | null
+  estimated_size: number
+}
+export type YouTubeDownloadStatus = {
+  id: string
+  state: 'starting' | 'downloading' | 'merging' | 'done' | 'failed' | 'cancelled'
+  done_bytes: number
+  total_bytes: number
+  percent: number
+  name: string
+  error: string | null
+}
 export type UpdateLastResult = {
   state: 'succeeded' | 'failed'
   from_version: string

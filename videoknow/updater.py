@@ -681,6 +681,50 @@ def check_for_update(
             "last_result": last_result,
             "error": None,
         }
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404 and manifest_url.rstrip("/").endswith("/releases/latest"):
+            return {
+                "checked": True,
+                "checked_at": int(time.time()),
+                "current_version": current_version,
+                "latest_version": current_version,
+                "tag_name": f"v{current_version}" if current_version else None,
+                "update_available": False,
+                "newer_release_exists": False,
+                "release_notes": "",
+                "published_at": None,
+                "html_url": None,
+                "bundle_name": None,
+                "bundle_url": None,
+                "checksums_url": None,
+                "install_mode": runtime["install_mode"],
+                "can_apply": False,
+                "block_reason": runtime["block_reason"],
+                "branch": runtime["branch"],
+                "last_result": last_result,
+                "error": None,
+            }
+        return {
+            "checked": True,
+            "checked_at": int(time.time()),
+            "current_version": current_version,
+            "latest_version": None,
+            "tag_name": None,
+            "update_available": False,
+            "newer_release_exists": False,
+            "release_notes": "",
+            "published_at": None,
+            "html_url": None,
+            "bundle_name": None,
+            "bundle_url": None,
+            "checksums_url": None,
+            "install_mode": runtime["install_mode"],
+            "can_apply": False,
+            "block_reason": runtime["block_reason"],
+            "branch": runtime["branch"],
+            "last_result": last_result,
+            "error": f"GitHub API HTTP {exc.code}",
+        }
     except (
         OSError,
         ValueError,
@@ -834,7 +878,12 @@ def stage_verified_bundle(
         runner_dir = staging_dir / "runner"
         runner_dir.mkdir(parents=True, exist_ok=True)
         for helper in ("apply_update.py", "install_guard.py"):
-            src_helper = resolved / "scripts" / helper
+            payload_helper = payload_dir / "scripts" / helper
+            src_helper = (
+                payload_helper
+                if payload_helper.is_file()
+                else resolved / "scripts" / helper
+            )
             if not src_helper.is_file():
                 raise FileNotFoundError(
                     f"Required updater helper missing: {src_helper}"

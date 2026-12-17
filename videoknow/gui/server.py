@@ -24,6 +24,7 @@ from .. import __version__, attachments as attach
 from ..audio import AudioMaker, podcast_keys_in_text
 from .. import tts_api
 from .. import updater
+from .. import ytdlp
 from ..config import (
     DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_PROFILE_UPDATES, all_chat_models,
     all_synthesis_models, document_tag_catalog, export_directory, short_model_label,
@@ -230,6 +231,7 @@ class Workspace:
         self.started_code = code_stamp()
         self._code_checked = (0.0, False)
         self.audio = AudioMaker(queue.root / "audio", busy=self.processing_videos, engine=self.audio_engine)
+        self.youtube = ytdlp.YouTubeManager(queue, ROOT)
         # Drop orphaned audio files and leftover temp folders from deleted chats or prior crashes.
         self.audio.prune(self.chat_store.referenced_audio_keys(), clean_temp=True)
 
@@ -532,6 +534,13 @@ class Workspace:
                         item_errors.append(f"실행 환경에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
                     if options["ko_correction"] and not available["codex"]:
                         item_errors.append("한국어 AI 교정에는 Codex CLI(codex)가 필요합니다.")
+            if bool(item.get("is_youtube")):
+                try:
+                    has_video = (self.queue.folder(key) / "video.json").is_file()
+                except ValueError:
+                    has_video = False
+                if not has_video and not self.youtube.is_available():
+                    item_errors.append("유튜브 다운로더(yt-dlp)를 먼저 설치하세요.")
             size = item.get("size")
             if type(size) is not int or size < 1:
                 item_errors.append("영상 파일 크기를 확인할 수 없습니다.")
@@ -555,6 +564,7 @@ class Workspace:
     def is_busy_for_lifecycle(self) -> bool:
         return bool(
             self.audio.has_pending_audio()
+            or self.youtube.has_active_downloads()
             or any(row["state"] in ACTIVE_STATES for row in self.queue.all())
         )
 
@@ -835,6 +845,9 @@ class Server(ThreadingHTTPServer):
         with self.post_lock:
             if self.stopping or self.active_posts or self.workspace.audio.has_pending_audio():
                 return False
+            youtube = getattr(self.workspace, "youtube", None)
+            if isinstance(youtube, ytdlp.YouTubeManager) and youtube.has_active_downloads():
+                return False
             if any(row["state"] in ACTIVE_STATES for row in self.workspace.queue.all()):
                 return False
             self.stopping = True
@@ -842,7 +855,9 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    _QUIET_GET_PATHS = frozenset({"/api/health", "/api/jobs", "/api/settings", "/api/library/chats", "/api/update/status"})
+    _QUIET_GET_PATHS = frozenset(
+        {"/api/health", "/api/jobs", "/api/settings", "/api/library/chats", "/api/update/status", "/api/youtube/status"}
+    )
 
     def log_request(self, code="-", size="-"):
         # Skip routine 200/304 polling requests so logs/gui-server.log stays small over long sessions.
@@ -850,7 +865,11 @@ class Handler(BaseHTTPRequestHandler):
         if (
             getattr(self, "command", "") == "GET"
             and str(code) in {"200", "304"}
-            and (path in self._QUIET_GET_PATHS or path.startswith("/api/library/audio/"))
+            and (
+                path in self._QUIET_GET_PATHS
+                or path.startswith("/api/library/audio/")
+                or path.startswith("/api/youtube/download/")
+            )
         ):
             return
         super().log_request(code, size)
@@ -1006,6 +1025,38 @@ class Handler(BaseHTTPRequestHandler):
                 self.read_json()
             updater.dismiss_update_status(ROOT)
             self.send_json({"ok": True})
+        elif method == "GET" and parts == ["youtube", "status"]:
+            self.send_json(ws.youtube.status())
+        elif method == "POST" and parts == ["youtube", "check-update"]:
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            self.send_json(ws.youtube.check_update(timeout=8.0))
+        elif method == "POST" and parts == ["youtube", "update"]:
+            body = self.read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+            target_version = str(body.get("target_version") or "").strip() or None
+            self.send_json(ws.youtube.update_binary(target_version=target_version))
+        elif method == "POST" and parts == ["youtube", "rollback"]:
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            self.send_json(ws.youtube.rollback_binary())
+        elif method == "POST" and parts == ["youtube", "probe"]:
+            body = self.read_json()
+            self.send_json(ytdlp.probe_youtube_video(str(body.get("url") or ""), root=ws.youtube.root))
+        elif method == "POST" and parts == ["youtube", "download"]:
+            body = self.read_json()
+            self.send_json(
+                ws.youtube.start_download(
+                    str(body.get("id") or ""),
+                    str(body.get("url") or ""),
+                    str(body.get("name") or ""),
+                )
+            )
+        elif method == "GET" and len(parts) == 3 and parts[:2] == ["youtube", "download"]:
+            self.send_json(ws.youtube.get_download(parts[2]))
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["youtube", "download"] and parts[3] == "cancel":
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            self.send_json(ws.youtube.cancel_download(parts[2]))
         elif method == "POST" and parts == ["open-export-dir"]:
             body = self.read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
             target = export_directory(queue.config, create_default=True)
@@ -1209,7 +1260,9 @@ class Handler(BaseHTTPRequestHandler):
             key, role, name = (query[field][0] for field in ("id", "role", "name"))
             self.send_json(queue.upload(key, role, name, self.rfile, int(self.headers["Content-Length"])))
         elif method == "POST" and parts == ["inputs", "discard"]:
-            queue.discard(self.read_json()["id"])
+            discard_id = self.read_json()["id"]
+            ws.youtube.cancel_download(discard_id)
+            queue.discard(discard_id)
             self.send_json({})
         elif method == "POST" and parts == ["jobs", "cleanup"]:
             ids = self.read_json()["ids"]
@@ -1532,6 +1585,8 @@ def _serve(port, state, config):
         Thread(target=workspace.index_library, daemon=True).start()
         if os.environ.get("VIDEOKNOW_DISABLE_AUTO_UPDATE_CHECK") != "1":
             Thread(target=workspace.check_update_in_background, daemon=True).start()
+            if workspace.youtube.is_available():
+                Thread(target=workspace.youtube.check_update_in_background, daemon=True).start()
         if not workspace.embedder.installed:
             print("The document search model is unavailable. Search will use keywords. "
                   "Run python3 scripts/setup_assets.py to install the model.", file=sys.stderr, flush=True)

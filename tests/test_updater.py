@@ -155,6 +155,23 @@ class UpdaterUnitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             updater.parse_version("not-a-version")
 
+    def test_release_latest_404_treated_as_up_to_date(self) -> None:
+        empty_dir = self.root / "empty-releases"
+        empty_dir.mkdir()
+        srv, base_url = _serve_directory(empty_dir)
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+
+        with patch.dict(
+            os.environ,
+            {"VIDEOKNOW_UPDATE_MANIFEST_URL": f"{base_url}/releases/latest"},
+        ):
+            result = updater.check_for_update(self.root, current_version="1.4.2")
+        self.assertTrue(result["checked"])
+        self.assertFalse(result["update_available"])
+        self.assertEqual(result["latest_version"], "1.4.2")
+        self.assertIsNone(result["error"])
+
     def test_runtime_git_guard_and_export_dir_exception(self) -> None:
         # 1. Non-git directory -> standalone bundle mode allowed.
         standalone = self.root / "standalone"

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clapperboard, Download, FilePlus2, FileText, FolderOpen, HardDrive, Layers3, LayoutTemplate, Play, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
+import { Clapperboard, Download, FilePlus2, FileText, FolderOpen, HardDrive, Layers3, LayoutTemplate, Link2, Loader2, Play, RefreshCw, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { api, clock, sizeLabel, upload, type DocumentTagCatalog, type DocumentTags, type PreflightResult, type Settings } from './api'
+import { api, clock, sizeLabel, upload, type DocumentTagCatalog, type DocumentTags, type PreflightResult, type Settings, type YouTubeDownloadStatus, type YouTubeProbeResult, type YtDlpStatus } from './api'
 import {
   type Lang,
   OUTPUT_LANGUAGE_CODES,
@@ -59,7 +59,11 @@ const pendingKey = 'videoknow-pending'
 const modeKey = 'videoredoc-mode'
 const MAX_TOPICS = 4
 const MAX_SCREENS = 3
-type Draft = { id: string; name: string; video?: File; srt?: File; srtName?: string; error?: string; options?: Partial<Options>; registered?: boolean }
+type Draft = {
+  id: string; name: string; video?: File; srt?: File; srtName?: string
+  youtubeUrl?: string; durationSec?: number | null; estimatedSize?: number | null
+  error?: string; options?: Partial<Options>; registered?: boolean
+}
 type Options = {
   output_mode: OutputMode
   language: string; output_language: string; output_language_manual?: boolean; ocr_language: string
@@ -171,12 +175,27 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
   const [error, setError] = useState('')
   const [intakeError, setIntakeError] = useState('')
   const intakeAlert = useRef<HTMLParagraphElement>(null)
-  const [copy, setCopy] = useState<{ id: string; done: number; total: number; registered?: boolean }>()
+  const [copy, setCopy] = useState<{ id: string; done: number; total: number; registered?: boolean; phase?: 'upload' | 'downloading' | 'merging' }>()
   const fileInput = useRef<HTMLInputElement>(null)
+  const [ytUrl, setYtUrl] = useState('')
+  const [probingYt, setProbingYt] = useState(false)
+  const [checkingYtEngine, setCheckingYtEngine] = useState(false)
+  const [updatingYtEngine, setUpdatingYtEngine] = useState(false)
+  const [ytEngineMsg, setYtEngineMsg] = useState('')
+  const ytStatus = useQuery({
+    queryKey: ['youtube-status'],
+    queryFn: () => api<YtDlpStatus>('/youtube/status'),
+    refetchInterval: query => (query.state.data?.installed && !query.state.data?.checked ? 2000 : false),
+  })
 
   function saveDrafts(next: Draft[]) {
     setDrafts(next)
-    localStorage.setItem(pendingKey, JSON.stringify(next.map(({ id, name, srtName, options }) => ({ id, name, srtName, options }))))
+    localStorage.setItem(
+      pendingKey,
+      JSON.stringify(next.map(({ id, name, srtName, youtubeUrl, durationSec, estimatedSize, options }) => ({
+        id, name, srtName, youtubeUrl, durationSec, estimatedSize, options,
+      }))),
+    )
   }
   function setIntakeMode(next: OutputMode) {
     setIntakeModeState(next)
@@ -260,6 +279,106 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     onConnectAi()
     return false
   }
+  async function checkYtEngine() {
+    setCheckingYtEngine(true)
+    setYtEngineMsg('')
+    setIntakeError('')
+    try {
+      const next = await api<YtDlpStatus>('/youtube/check-update', {})
+      client.setQueryData(['youtube-status'], next)
+      if (next.error) {
+        setIntakeError(next.error)
+      } else if (!next.update_available && next.installed) {
+        setYtEngineMsg(t('ytEngineUpToDate'))
+      }
+    } catch (err) {
+      setIntakeError(String(err))
+    } finally {
+      setCheckingYtEngine(false)
+    }
+  }
+
+  async function updateYtEngine(targetVersion?: string | null) {
+    setUpdatingYtEngine(true)
+    setYtEngineMsg('')
+    setIntakeError('')
+    try {
+      const next = await api<YtDlpStatus>('/youtube/update', targetVersion ? { target_version: targetVersion } : {})
+      client.setQueryData(['youtube-status'], next)
+      setYtEngineMsg(t('ytEngineUpToDate'))
+    } catch (err) {
+      setIntakeError(String(err))
+    } finally {
+      setUpdatingYtEngine(false)
+    }
+  }
+
+  async function rollbackYtEngine() {
+    setUpdatingYtEngine(true)
+    setYtEngineMsg('')
+    setIntakeError('')
+    try {
+      const next = await api<YtDlpStatus>('/youtube/rollback', {})
+      client.setQueryData(['youtube-status'], next)
+    } catch (err) {
+      setIntakeError(String(err))
+    } finally {
+      setUpdatingYtEngine(false)
+    }
+  }
+
+  async function addYoutubeUrl(event: FormEvent) {
+    event.preventDefault()
+    const raw = ytUrl.trim()
+    if (!raw) return
+    setProbingYt(true)
+    setIntakeError('')
+    try {
+      const probed = await api<YouTubeProbeResult>('/youtube/probe', { url: raw })
+      saveDrafts([...drafts, {
+        id: crypto.randomUUID().replaceAll('-', ''),
+        name: probed.display_name,
+        youtubeUrl: probed.canonical_url,
+        durationSec: probed.duration,
+        estimatedSize: probed.estimated_size,
+        options: { output_mode: intakeMode },
+      }])
+      setYtUrl('')
+    } catch (err) {
+      setIntakeError(String(err))
+    } finally {
+      setProbingYt(false)
+    }
+  }
+
+  async function downloadYoutubeDraft(draft: Draft) {
+    const start = await api<YouTubeDownloadStatus>('/youtube/download', {
+      id: draft.id,
+      url: draft.youtubeUrl,
+      name: draft.name,
+    })
+    let current = start
+    while (current.state === 'starting' || current.state === 'downloading' || current.state === 'merging') {
+      setCopy({
+        id: draft.id,
+        done: current.done_bytes,
+        total: current.total_bytes || draft.estimatedSize || 0,
+        phase: current.state === 'merging' ? 'merging' : 'downloading',
+      })
+      await new Promise(resolve => window.setTimeout(resolve, 600))
+      current = await api<YouTubeDownloadStatus>('/youtube/download/' + draft.id)
+    }
+    if (current.state !== 'done') {
+      throw new Error(current.error || '유튜브 다운로드에 실패했습니다.')
+    }
+    setCopy({
+      id: draft.id,
+      done: current.done_bytes,
+      total: current.total_bytes || current.done_bytes,
+      phase: 'downloading',
+    })
+  }
+
   async function launch() {
     if (!checkStartModel()) return
     const profileId = model?.id ?? settings?.synthesis_profile ?? 'codex'
@@ -269,7 +388,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     setIntakeError('')
     let remaining = [...drafts]
     try {
-      const readyToCheck = drafts.filter(draft => draft.video && (!draft.srtName || draft.srt))
+      const readyToCheck = drafts.filter(draft => (draft.video || draft.youtubeUrl) && (!draft.srtName || draft.srt))
       let preflight: PreflightResult | undefined
       if (readyToCheck.length > 0) {
         preflight = await api<PreflightResult>('/preflight', {
@@ -278,8 +397,9 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
             return {
               id: draft.id,
               name: draft.name,
-              size: (draft.video?.size ?? 0) + (draft.srt?.size ?? 0),
+              size: (draft.video?.size ?? draft.estimatedSize ?? 50_000_000) + (draft.srt?.size ?? 0),
               has_srt: !!draft.srt,
+              is_youtube: Boolean(draft.youtubeUrl && !draft.video),
               options: toApiOptions(opts, profileId),
             }
           }),
@@ -290,19 +410,28 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
       }
       for (const draft of drafts) {
         try {
-          if (!draft.video || (draft.srtName && !draft.srt)) {
+          if ((!draft.video && !draft.youtubeUrl) || (draft.srtName && !draft.srt)) {
             throw new Error(t('errReselectFiles'))
           }
           const check = preflight?.items[draft.id]
           if (check && !check.ok) {
             throw new Error(check.errors.join(' · '))
           }
-          const progress = { id: draft.id, total: draft.video.size + (draft.srt?.size ?? 0), registered: check?.registered }
-          setCopy({ ...progress, done: 0 })
-          await upload(draft.id, 'video', draft.video, done => setCopy({ ...progress, done }))
-          if (draft.srt) {
-            const offset = draft.video.size
-            await upload(draft.id, 'srt', draft.srt, done => setCopy({ ...progress, done: offset + done }))
+          if (draft.youtubeUrl && !draft.video) {
+            await downloadYoutubeDraft(draft)
+            if (draft.srt) {
+              const srtTotal = draft.srt.size
+              setCopy({ id: draft.id, done: 0, total: srtTotal, phase: 'upload' })
+              await upload(draft.id, 'srt', draft.srt, done => setCopy({ id: draft.id, done, total: srtTotal, phase: 'upload' }))
+            }
+          } else if (draft.video) {
+            const progress = { id: draft.id, total: draft.video.size + (draft.srt?.size ?? 0), registered: check?.registered, phase: 'upload' as const }
+            setCopy({ ...progress, done: 0 })
+            await upload(draft.id, 'video', draft.video, done => setCopy({ ...progress, done }))
+            if (draft.srt) {
+              const offset = draft.video.size
+              await upload(draft.id, 'srt', draft.srt, done => setCopy({ ...progress, done: offset + done }))
+            }
           }
           await api('/jobs', {
             id: draft.id, has_srt: !!draft.srt, options: toApiOptions(normalizeOptions(draft.options, lang, intakeMode), profileId),
@@ -439,6 +568,59 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
           filesAdded(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''
         }} />
       </div>
+      <div className="yt-intake-box">
+        <div className="yt-intake-head">
+          <strong className="yt-intake-title"><Link2 size={16} aria-hidden="true" /> {t('ytIntakeLabel')}</strong>
+          <div className="yt-engine-controls">
+            <span className={'yt-engine-badge' + (ytStatus.data?.installed ? ' is-ok' : ' is-missing')}>
+              {ytStatus.data?.installed
+                ? `yt-dlp v${ytStatus.data.current_version ?? '?'}`
+                : t('ytEngineNotInstalled')}
+            </span>
+            {ytEngineMsg && <small className="yt-engine-note">{ytEngineMsg}</small>}
+            {!ytStatus.data?.installed ? (
+              <button type="button" className="button primary yt-engine-btn"
+                disabled={busy || updatingYtEngine || checkingYtEngine}
+                onClick={() => void updateYtEngine()}>
+                {updatingYtEngine && <Loader2 size={13} className="spin" aria-hidden="true" />}
+                <span>{updatingYtEngine ? t('ytEngineUpdating') : t('ytEngineInstallBtn')}</span>
+              </button>
+            ) : ytStatus.data.update_available && ytStatus.data.latest_version ? (
+              <button type="button" className="button primary yt-engine-btn"
+                disabled={busy || updatingYtEngine || checkingYtEngine}
+                onClick={() => void updateYtEngine(ytStatus.data.latest_version)}>
+                {updatingYtEngine && <Loader2 size={13} className="spin" aria-hidden="true" />}
+                <span>{updatingYtEngine ? t('ytEngineUpdating') : t('ytEngineUpdateBtn', { version: ytStatus.data.latest_version })}</span>
+              </button>
+            ) : (
+              <button type="button" className="button ghost yt-engine-btn"
+                disabled={busy || updatingYtEngine || checkingYtEngine}
+                onClick={() => void checkYtEngine()}>
+                {checkingYtEngine ? <Loader2 size={13} className="spin" aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
+                <span>{t('ytEngineCheckBtn')}</span>
+              </button>
+            )}
+            {ytStatus.data?.can_rollback && ytStatus.data.previous_version && (
+              <button type="button" className="link-button"
+                disabled={busy || updatingYtEngine}
+                onClick={() => void rollbackYtEngine()}>
+                {t('ytEngineRollbackBtn', { version: ytStatus.data.previous_version })}
+              </button>
+            )}
+          </div>
+        </div>
+        <form className="yt-intake-form" onSubmit={event => void addYoutubeUrl(event)}>
+          <input type="text" inputMode="url" value={ytUrl} disabled={busy || probingYt || !ytStatus.data?.installed}
+            placeholder={t('ytUrlPlaceholder')}
+            aria-label={t('ytIntakeLabel')}
+            onChange={event => setYtUrl(event.target.value)} />
+          <button type="submit" className="button secondary"
+            disabled={busy || probingYt || !ytUrl.trim() || !ytStatus.data?.installed}>
+            {probingYt ? <Loader2 size={15} className="spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />}
+            <span>{probingYt ? t('ytProbing') : t('ytAddBtn')}</span>
+          </button>
+        </form>
+      </div>
       {intakeError && <p ref={intakeAlert} className="alert error whitespace-pre-wrap" role="alert">{intakeError}</p>}
       {drafts.length > 0 && <ul className="draft-list">{drafts.map((row, idx) => {
         const rowOptions = normalizedDrafts[idx]
@@ -448,12 +630,30 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
         return <li key={row.id}>
         {isSubtitle ? <Subtitles size={20} className="muted-icon" /> : isVisual ? <LayoutTemplate size={20} className="muted-icon" /> : <Clapperboard size={20} className="muted-icon" />}
         <div className="min-w-0 flex-1">
-          <strong className="file-name"><span className={'mode-pill mode-' + rowOptions.output_mode}>{modeTagLabel(rowOptions.output_mode)}</span> {row.name}</strong>
-          <p>{row.video && sizeLabel(row.video.size)}{row.srtName ? ' · ' + row.srtName : ' · ' + t('autoStt')} · {formatLanguageName(rowOptions.output_language, lang)}{!complete && <span className="error"> · {t('optionsRequiredBadge')}</span>}</p>
+          <strong className="file-name">
+            <span className={'mode-pill mode-' + rowOptions.output_mode}>{modeTagLabel(rowOptions.output_mode)}</span>
+            {row.youtubeUrl && <span className="srt-pill yt-pill">{t('ytBadge')}</span>} {row.name}
+          </strong>
+          <p>
+            {row.video
+              ? sizeLabel(row.video.size)
+              : row.youtubeUrl
+                ? [row.durationSec ? clock(row.durationSec) : '', row.estimatedSize ? '~' + sizeLabel(row.estimatedSize) : ''].filter(Boolean).join(' · ')
+                : ''}
+            {row.srtName ? ' · ' + row.srtName : ' · ' + t('autoStt')} · {formatLanguageName(rowOptions.output_language, lang)}
+            {!complete && <span className="error"> · {t('optionsRequiredBadge')}</span>}
+          </p>
           {row.error && <p role="alert" className="error">{row.error}</p>}
-          {copy?.id === row.id && <div className="copy-progress"><progress value={copy.done} max={copy.total} /> {sizeLabel(copy.done)} / {sizeLabel(copy.total)}</div>}
+          {copy?.id === row.id && <div className="copy-progress">
+            {copy.phase === 'merging'
+              ? <span>{t('ytMerging')}</span>
+              : <>
+                <progress value={copy.total > 0 ? copy.done : undefined} max={copy.total > 0 ? copy.total : undefined} />
+                <span>{copy.phase === 'downloading' ? t('ytDownloading') + ' ' : ''}{copy.total > 0 ? `${sizeLabel(copy.done)} / ${sizeLabel(copy.total)}` : sizeLabel(copy.done)}</span>
+              </>}
+          </div>}
         </div>
-        {!row.video && <label className="button secondary pick-label">{t('reselectVideo')}<input type="file" accept="video/*,.mkv,.mts,.m2ts" disabled={busy}
+        {!row.video && !row.youtubeUrl && <label className="button secondary pick-label">{t('reselectVideo')}<input type="file" accept="video/*,.mkv,.mts,.m2ts" disabled={busy}
           onChange={event => { const video = event.currentTarget.files?.[0]; if (video?.name === row.name) { setIntakeError(''); attach(row.id, { video }) } else setIntakeError(t('errSameVideo')) }} /></label>}
         <button className={complete ? 'button ghost' : 'button secondary'} disabled={busy} aria-expanded={editing === row.id}
           onClick={() => { setAppliedAll(false); setEditing(editing === row.id ? undefined : row.id) }}>{t('optionsBtn')}</button>
@@ -471,7 +671,11 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
             if (checkStartModel()) setConfirm(incompleteDrafts.length ? 'missing-options' : 'run')
           }}>
           <Play size={16} />{busy && copy
-            ? (copy.registered ? t('verifyingInput') : t('copyingWorkspace'))
+            ? (copy.phase === 'merging'
+              ? t('ytMerging')
+              : copy.phase === 'downloading'
+                ? t('ytDownloading')
+                : (copy.registered ? t('verifyingInput') : t('copyingWorkspace')))
             : t('startJobs')}
         </button>
       </div>
