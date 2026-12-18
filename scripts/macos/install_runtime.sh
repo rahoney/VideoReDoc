@@ -11,6 +11,7 @@ bash scripts/install-deps.sh "$assets" uv pip install --python .venv/bin/python 
 uv pip check --python .venv/bin/python
 .venv/bin/python -c 'import ctranslate2 as c; print("Whisper:", "MPS" if c.get_mps_device_count() else "CPU")'
 if [[ $assets == 1 ]]; then
+    .venv/bin/python -m videoknow.ytdlp ensure-safe
     .venv/bin/python scripts/setup_assets.py
     .venv/bin/python -c 'from videoknow.paths import DEFAULT_ASSETS, llama_directory; import subprocess; subprocess.run([llama_directory(DEFAULT_ASSETS)/"llama-server","--list-devices"],check=True)'
     echo '로컬 음성 설치 및 Metal 확인 (Qwen3-TTS)'

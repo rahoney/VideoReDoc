@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import importlib.metadata
 import json
 import os
 import re
@@ -153,6 +155,66 @@ def _probe_binary_version(
     return line[0].strip() if line else None
 
 
+def _venv_package_version(venv_root: Path) -> str | None:
+    """Read yt-dlp distribution version from venv_root without spawning a subprocess."""
+    resolved_venv = venv_root.resolve()
+    if Path(sys.prefix).resolve() == resolved_venv:
+        try:
+            return importlib.metadata.version("yt-dlp").strip() or None
+        except importlib.metadata.PackageNotFoundError:
+            return None
+
+    site_paths = [
+        str(path)
+        for path in sorted((resolved_venv / "lib").glob("python*/site-packages"))
+        if path.is_dir()
+    ]
+    if not site_paths:
+        return None
+    for dist in importlib.metadata.distributions(path=site_paths):
+        name = str(dist.metadata.get("Name") or "").strip().lower()
+        if name in {"yt-dlp", "yt_dlp"}:
+            version = str(dist.version or "").strip()
+            if version:
+                return version
+    return None
+
+
+def _resolve_venv_ytdlp(root: Path) -> tuple[list[str] | None, str | None]:
+    """Return ([python_exe, '-m', 'yt_dlp'], version) when the runtime environment provides yt-dlp."""
+    resolved_root = root.resolve()
+    venv_dir = resolved_root / ".venv"
+    venv_py = venv_dir / "bin/python"
+    if venv_py.is_file():
+        # Keep the un-resolved .venv/bin/python path so Python honors .venv/pyvenv.cfg.
+        venv_py_str = str(venv_py)
+        version = _venv_package_version(venv_dir)
+        if not version:
+            try:
+                mtime = int(venv_py.stat().st_mtime)
+            except OSError:
+                mtime = 0
+            cache_key = (f"venv:{venv_py_str}", mtime)
+            if cache_key not in _SYS_VERSION_CACHE:
+                _SYS_VERSION_CACHE[cache_key] = _probe_binary_version(
+                    [venv_py_str, "-m", "yt_dlp"]
+                )
+            version = _SYS_VERSION_CACHE[cache_key]
+        if version:
+            return [venv_py_str, "-m", "yt_dlp"], version
+        return None, None
+
+    if resolved_root == ROOT.resolve():
+        try:
+            version = importlib.metadata.version("yt-dlp").strip() or None
+        except importlib.metadata.PackageNotFoundError:
+            version = None
+        if version:
+            return [sys.executable, "-m", "yt_dlp"], version
+
+    return None, None
+
+
 def resolve_ytdlp_command(
     root: Path = ROOT,
 ) -> tuple[list[str] | None, str, str | None]:
@@ -168,14 +230,35 @@ def resolve_ytdlp_command(
             )
             return cmd, "managed", _probe_binary_version(cmd)
 
+    venv_cmd, venv_ver = _resolve_venv_ytdlp(root)
+
     managed = managed_ytdlp_path(root)
+    managed_cmd: list[str] | None = None
+    managed_ver: str | None = None
     if managed.is_file():
         meta = _read_meta(root)
-        version = str(meta.get("version") or "").strip() or None
-        cmd = [sys.executable, str(managed)]
-        if not version:
-            version = _probe_binary_version(cmd)
-        return cmd, "managed", version
+        managed_ver = str(meta.get("version") or "").strip() or None
+        py_bin = venv_cmd[0] if venv_cmd else sys.executable
+        managed_cmd = [py_bin, str(managed)]
+        if not managed_ver:
+            managed_ver = _probe_binary_version(managed_cmd)
+
+    if managed_cmd is not None and venv_cmd is not None:
+        if venv_ver and managed_ver:
+            try:
+                if is_newer_ytdlp(venv_ver, managed_ver):
+                    return venv_cmd, "venv", venv_ver
+            except ValueError:
+                pass
+        elif venv_ver and not managed_ver:
+            return venv_cmd, "venv", venv_ver
+        return managed_cmd, "managed", managed_ver
+
+    if managed_cmd is not None:
+        return managed_cmd, "managed", managed_ver
+
+    if venv_cmd is not None:
+        return venv_cmd, "venv", venv_ver
 
     sys_bin = shutil.which("yt-dlp")
     if sys_bin:
@@ -463,15 +546,24 @@ def install_or_update_ytdlp(
 
 
 def rollback_ytdlp(root: Path = ROOT) -> dict[str, Any]:
-    """Restore the previously working managed yt-dlp binary."""
+    """Restore the previously working managed yt-dlp binary or fall back to the .venv baseline."""
     prev_bin = previous_ytdlp_path(root)
+    current_bin = managed_ytdlp_path(root)
     if not prev_bin.is_file():
+        if current_bin.is_file():
+            _, venv_ver = _resolve_venv_ytdlp(root)
+            if venv_ver:
+                with suppress(OSError):
+                    current_bin.unlink()
+                with suppress(OSError):
+                    metadata_path(root).unlink()
+                _HELP_CACHE.clear()
+                return {"version": venv_ver}
         raise ValueError("복원할 이전 yt-dlp 버전이 없습니다.")
     prev_ver = _probe_binary_version([sys.executable, str(prev_bin)], timeout=10.0)
     if not prev_ver:
         raise RuntimeError("이전 yt-dlp 백업 파일 검증에 실패했습니다.")
 
-    current_bin = managed_ytdlp_path(root)
     staged = managed_bin_dir(root) / f".yt-dlp.restore.{os.getpid()}"
     try:
         shutil.copy2(prev_bin, staged)
@@ -736,6 +828,16 @@ class YouTubeManager:
             if prev_exists
             else None
         )
+        can_rollback = bool(prev_exists and previous_version)
+        if (
+            not can_rollback
+            and source == "managed"
+            and managed_ytdlp_path(self.root).is_file()
+        ):
+            _, venv_ver = _resolve_venv_ytdlp(self.root)
+            if venv_ver and venv_ver != current_version:
+                previous_version = venv_ver
+                can_rollback = True
 
         with self._lock:
             cached = (
@@ -763,7 +865,7 @@ class YouTubeManager:
             "source": source,
             "current_version": current_version,
             "previous_version": previous_version,
-            "can_rollback": bool(prev_exists and previous_version),
+            "can_rollback": can_rollback,
             "checked": checked_at is not None,
             "checked_at": checked_at,
             "latest_version": latest_version,
@@ -1106,3 +1208,62 @@ class YouTubeManager:
             with self._lock:
                 self._procs.pop(job_id, None)
             shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def ensure_safe_ytdlp(root: Path = ROOT, *, timeout: float = 15.0) -> int:
+    """Ensure a working safe yt-dlp exists, upgrading to the latest stable release when newer."""
+    cmd, source, current_ver = resolve_ytdlp_command(root)
+    try:
+        release = fetch_latest_safe_release(timeout=min(timeout, 10.0))
+        latest_ver = str(release["latest_version"])
+        needs_install = cmd is None or not current_ver
+        if not needs_install and current_ver:
+            try:
+                needs_install = is_newer_ytdlp(latest_ver, current_ver)
+            except ValueError:
+                needs_install = True
+        if needs_install:
+            install_or_update_ytdlp(root, target_version=latest_ver, timeout=timeout)
+            print(f"  [OK] yt-dlp:  v{latest_ver} (safe release installed)")
+        else:
+            print(f"  [OK] yt-dlp:  v{current_ver} ({source}, up to date)")
+        return 0
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+        urllib.error.URLError,
+        json.JSONDecodeError,
+    ) as exc:
+        if cmd is not None and current_ver:
+            print(
+                f"  [OK] yt-dlp:  v{current_ver} ({source}; online check skipped: {exc})"
+            )
+            return 0
+        print(
+            f"Error: yt-dlp is unavailable and safe download failed: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+
+
+def _cli_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="VideoReDoc yt-dlp lifecycle utilities"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    ensure_cmd = sub.add_parser(
+        "ensure-safe",
+        help="Verify bundled/managed yt-dlp and upgrade to latest official stable release if newer",
+    )
+    ensure_cmd.add_argument("--root", type=Path, default=ROOT)
+    ensure_cmd.add_argument("--timeout", type=float, default=15.0)
+    args = parser.parse_args(argv)
+    if args.command == "ensure-safe":
+        return ensure_safe_ytdlp(args.root, timeout=args.timeout)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main())

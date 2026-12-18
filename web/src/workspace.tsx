@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clapperboard, Download, FilePlus2, FileText, FolderOpen, HardDrive, Layers3, LayoutTemplate, Link2, Loader2, Play, RefreshCw, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
+import { Clapperboard, Download, FilePlus2, FileText, FolderOpen, HardDrive, Layers3, LayoutTemplate, Link2, Loader2, Play, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { api, clock, sizeLabel, upload, type DocumentTagCatalog, type DocumentTags, type PreflightResult, type Settings, type YouTubeDownloadStatus, type YouTubeProbeResult, type YtDlpStatus } from './api'
 import {
@@ -179,13 +179,9 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
   const fileInput = useRef<HTMLInputElement>(null)
   const [ytUrl, setYtUrl] = useState('')
   const [probingYt, setProbingYt] = useState(false)
-  const [checkingYtEngine, setCheckingYtEngine] = useState(false)
-  const [updatingYtEngine, setUpdatingYtEngine] = useState(false)
-  const [ytEngineMsg, setYtEngineMsg] = useState('')
   const ytStatus = useQuery({
     queryKey: ['youtube-status'],
     queryFn: () => api<YtDlpStatus>('/youtube/status'),
-    refetchInterval: query => (query.state.data?.installed && !query.state.data?.checked ? 2000 : false),
   })
 
   function saveDrafts(next: Draft[]) {
@@ -278,53 +274,6 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     setConfirm(null)
     onConnectAi()
     return false
-  }
-  async function checkYtEngine() {
-    setCheckingYtEngine(true)
-    setYtEngineMsg('')
-    setIntakeError('')
-    try {
-      const next = await api<YtDlpStatus>('/youtube/check-update', {})
-      client.setQueryData(['youtube-status'], next)
-      if (next.error) {
-        setIntakeError(next.error)
-      } else if (!next.update_available && next.installed) {
-        setYtEngineMsg(t('ytEngineUpToDate'))
-      }
-    } catch (err) {
-      setIntakeError(String(err))
-    } finally {
-      setCheckingYtEngine(false)
-    }
-  }
-
-  async function updateYtEngine(targetVersion?: string | null) {
-    setUpdatingYtEngine(true)
-    setYtEngineMsg('')
-    setIntakeError('')
-    try {
-      const next = await api<YtDlpStatus>('/youtube/update', targetVersion ? { target_version: targetVersion } : {})
-      client.setQueryData(['youtube-status'], next)
-      setYtEngineMsg(t('ytEngineUpToDate'))
-    } catch (err) {
-      setIntakeError(String(err))
-    } finally {
-      setUpdatingYtEngine(false)
-    }
-  }
-
-  async function rollbackYtEngine() {
-    setUpdatingYtEngine(true)
-    setYtEngineMsg('')
-    setIntakeError('')
-    try {
-      const next = await api<YtDlpStatus>('/youtube/rollback', {})
-      client.setQueryData(['youtube-status'], next)
-    } catch (err) {
-      setIntakeError(String(err))
-    } finally {
-      setUpdatingYtEngine(false)
-    }
   }
 
   async function addYoutubeUrl(event: FormEvent) {
@@ -571,43 +520,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
       <div className="yt-intake-box">
         <div className="yt-intake-head">
           <strong className="yt-intake-title"><Link2 size={16} aria-hidden="true" /> {t('ytIntakeLabel')}</strong>
-          <div className="yt-engine-controls">
-            <span className={'yt-engine-badge' + (ytStatus.data?.installed ? ' is-ok' : ' is-missing')}>
-              {ytStatus.data?.installed
-                ? `yt-dlp v${ytStatus.data.current_version ?? '?'}`
-                : t('ytEngineNotInstalled')}
-            </span>
-            {ytEngineMsg && <small className="yt-engine-note">{ytEngineMsg}</small>}
-            {!ytStatus.data?.installed ? (
-              <button type="button" className="button primary yt-engine-btn"
-                disabled={busy || updatingYtEngine || checkingYtEngine}
-                onClick={() => void updateYtEngine()}>
-                {updatingYtEngine && <Loader2 size={13} className="spin" aria-hidden="true" />}
-                <span>{updatingYtEngine ? t('ytEngineUpdating') : t('ytEngineInstallBtn')}</span>
-              </button>
-            ) : ytStatus.data.update_available && ytStatus.data.latest_version ? (
-              <button type="button" className="button primary yt-engine-btn"
-                disabled={busy || updatingYtEngine || checkingYtEngine}
-                onClick={() => void updateYtEngine(ytStatus.data.latest_version)}>
-                {updatingYtEngine && <Loader2 size={13} className="spin" aria-hidden="true" />}
-                <span>{updatingYtEngine ? t('ytEngineUpdating') : t('ytEngineUpdateBtn', { version: ytStatus.data.latest_version })}</span>
-              </button>
-            ) : (
-              <button type="button" className="button ghost yt-engine-btn"
-                disabled={busy || updatingYtEngine || checkingYtEngine}
-                onClick={() => void checkYtEngine()}>
-                {checkingYtEngine ? <Loader2 size={13} className="spin" aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
-                <span>{t('ytEngineCheckBtn')}</span>
-              </button>
-            )}
-            {ytStatus.data?.can_rollback && ytStatus.data.previous_version && (
-              <button type="button" className="link-button"
-                disabled={busy || updatingYtEngine}
-                onClick={() => void rollbackYtEngine()}>
-                {t('ytEngineRollbackBtn', { version: ytStatus.data.previous_version })}
-              </button>
-            )}
-          </div>
+          {ytStatus.data && !ytStatus.data.installed && <span className="yt-engine-badge is-missing">{t('ytEngineNotInstalled')}</span>}
         </div>
         <form className="yt-intake-form" onSubmit={event => void addYoutubeUrl(event)}>
           <input type="text" inputMode="url" value={ytUrl} disabled={busy || probingYt || !ytStatus.data?.installed}

@@ -22,8 +22,9 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock, patch
 
-from videoknow import updater
+from videoknow import updater, ytdlp
 from videoknow.gui import server as gui_server
+from videoknow.gui.jobs import Jobs
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -600,6 +601,185 @@ class UpdaterUnitTests(unittest.TestCase):
         db = sqlite3.connect(state_dir / "queue.sqlite", timeout=1)
         self.addCleanup(db.close)
         db.execute("SELECT COUNT(*) FROM jobs").fetchone()
+
+    def test_unified_update_check_and_apply_ytdlp_only_and_combined(self) -> None:
+        import hashlib
+
+        runtime = self.root / "unified-runtime"
+        _copy_runtime_tree(runtime, version="1.4.2", web_marker="UNIFIED_V142")
+        state_dir = runtime / "library/gui"
+        config_path = runtime / "config/pipeline.toml"
+        export_dir = self.root / "exports"
+        export_dir.mkdir()
+        config_path.write_text(
+            config_path.read_text(encoding="utf-8").replace(
+                'directory = "@downloads"', f'directory = "{export_dir}"'
+            ),
+            encoding="utf-8",
+        )
+
+        # Build a valid v1.4.3 VideoReDoc release bundle.
+        v143_src = self.root / "v143-unified"
+        _copy_runtime_tree(v143_src, version="1.4.3", web_marker="UNIFIED_V143")
+        release_dir = self.root / "unified-releases"
+        bundle, checksums = updater.build_release_bundle(
+            v143_src, release_dir, version="1.4.3"
+        )
+        srv_rel, rel_base = _serve_directory(release_dir)
+        self.addCleanup(srv_rel.shutdown)
+        self.addCleanup(srv_rel.server_close)
+
+        app_manifest = {
+            "tag_name": "v1.4.3",
+            "body": "Unified release notes",
+            "published_at": "2026-12-18T00:00:00Z",
+            "html_url": f"{rel_base}/release",
+            "prerelease": False,
+            "assets": [
+                {
+                    "name": bundle.name,
+                    "browser_download_url": f"{rel_base}/{bundle.name}",
+                },
+                {
+                    "name": checksums.name,
+                    "browser_download_url": f"{rel_base}/{checksums.name}",
+                },
+            ],
+        }
+        (release_dir / "app-latest.json").write_text(
+            json.dumps(app_manifest), encoding="utf-8"
+        )
+
+        def publish_ytdlp(version: str) -> None:
+            script = (
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                f"if '--version' in sys.argv: print({version!r}); raise SystemExit(0)\n"
+                "raise SystemExit(0)\n"
+            )
+            bin_path = release_dir / "yt-dlp"
+            bin_path.write_text(script, encoding="utf-8")
+            bin_path.chmod(0o755)
+            digest = hashlib.sha256(bin_path.read_bytes()).hexdigest()
+            (release_dir / "SHA2-256SUMS").write_text(
+                f"{digest}  yt-dlp\n", encoding="utf-8"
+            )
+            yt_manifest = {
+                "tag_name": version,
+                "prerelease": False,
+                "draft": False,
+                "published_at": "2026-12-18T00:00:00Z",
+                "html_url": f"{rel_base}/yt-release",
+                "assets": [
+                    {
+                        "name": "yt-dlp",
+                        "browser_download_url": f"{rel_base}/yt-dlp",
+                    },
+                    {
+                        "name": "SHA2-256SUMS",
+                        "browser_download_url": f"{rel_base}/SHA2-256SUMS",
+                    },
+                ],
+            }
+            (release_dir / "yt-latest.json").write_text(
+                json.dumps(yt_manifest), encoding="utf-8"
+            )
+
+        publish_ytdlp("2026.12.20")
+
+        jobs = Jobs(state_dir, config_path)
+        workspace = gui_server.Workspace(jobs)
+        workspace.youtube = ytdlp.YouTubeManager(jobs, runtime)
+        gui_srv = gui_server.Server(("127.0.0.1", 0), workspace, runtime / "web/dist")
+        Thread(target=gui_srv.serve_forever, daemon=True).start()
+        self.addCleanup(gui_srv.server_close)
+        self.addCleanup(gui_srv.shutdown)
+        origin = f"http://127.0.0.1:{gui_srv.server_port}"
+
+        env = {
+            "VIDEOKNOW_UPDATE_MANIFEST_URL": f"{rel_base}/app-latest.json",
+            "VIDEOKNOW_YTDLP_RELEASE_URL": f"{rel_base}/yt-latest.json",
+        }
+        venv_cmd = [str(runtime / ".venv/bin/python"), "-m", "yt_dlp"]
+        with (
+            patch.dict(os.environ, env),
+            patch.object(gui_server, "ROOT", runtime),
+            patch.object(gui_server, "__version__", "1.4.2"),
+            patch.object(
+                ytdlp, "_resolve_venv_ytdlp", return_value=(venv_cmd, "2026.12.12")
+            ),
+        ):
+            # 1. Unified check returns BOTH VideoReDoc and yt-dlp safe versions.
+            code, checked = _http_json(
+                f"{origin}/api/update/check", method="POST", body={}, origin=origin
+            )
+            self.assertEqual(code, 200, checked)
+            self.assertTrue(checked["update_available"])
+            self.assertEqual(checked["latest_version"], "1.4.3")
+            self.assertTrue(checked["ytdlp_update_available"])
+            self.assertTrue(checked["any_update_available"])
+            self.assertEqual(checked["ytdlp"]["current_version"], "2026.12.12")
+            self.assertEqual(checked["ytdlp"]["latest_version"], "2026.12.20")
+
+            # 2. yt-dlp-only update works even when VideoReDoc is blocked_dev (no server restart).
+            with patch.object(
+                updater,
+                "inspect_runtime",
+                return_value={
+                    "install_mode": "blocked_dev",
+                    "can_apply": False,
+                    "block_reason": "dev_branch",
+                    "branch": "develop",
+                },
+            ):
+                code, applied_yt = _http_json(
+                    f"{origin}/api/update/apply",
+                    method="POST",
+                    body={"update_ytdlp": True, "ytdlp_target_version": "2026.12.20"},
+                    origin=origin,
+                )
+            self.assertEqual(code, 200, applied_yt)
+            self.assertTrue(applied_yt["ok"])
+            self.assertFalse(applied_yt["restarting"])
+            self.assertTrue(applied_yt["ytdlp_updated"])
+            self.assertEqual(applied_yt["ytdlp_version"], "2026.12.20")
+            self.assertFalse(gui_srv.stopping)
+            self.assertEqual(
+                applied_yt["status"]["ytdlp"]["current_version"], "2026.12.20"
+            )
+
+            # 3. Combined update applies yt-dlp 2026.12.25 AND stages VideoReDoc 1.4.3.
+            publish_ytdlp("2026.12.25")
+            spawned: list[updater.StagedUpdate] = []
+
+            def fake_spawn(staged: updater.StagedUpdate, **kwargs: object) -> None:
+                spawned.append(staged)
+                shutil.rmtree(staged.staging_dir, ignore_errors=True)
+
+            with (
+                patch.object(updater, "spawn_detached_updater", side_effect=fake_spawn),
+                patch.object(gui_srv, "shutdown"),
+            ):
+                code, applied_both = _http_json(
+                    f"{origin}/api/update/apply",
+                    method="POST",
+                    body={
+                        "target_version": "1.4.3",
+                        "update_ytdlp": True,
+                        "ytdlp_target_version": "2026.12.25",
+                    },
+                    origin=origin,
+                )
+            self.assertEqual(code, 200, applied_both)
+            self.assertTrue(applied_both["ok"])
+            self.assertTrue(applied_both["restarting"])
+            self.assertTrue(applied_both["ytdlp_updated"])
+            self.assertEqual(applied_both["ytdlp_version"], "2026.12.25")
+            self.assertEqual(len(spawned), 1)
+            self.assertEqual(spawned[0].target_version, "1.4.3")
+            _, source, ver = ytdlp.resolve_ytdlp_command(runtime)
+            self.assertEqual(source, "managed")
+            self.assertEqual(ver, "2026.12.25")
 
 
 if __name__ == "__main__":

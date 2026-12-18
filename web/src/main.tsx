@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AlertCircle, ArrowUpCircle, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Power, RefreshCw, Trash2, Volume2, VolumeX } from 'lucide-react'
 import { Workspace } from './workspace'
-import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings, type UpdateStatus } from './api'
+import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings, type UpdateApplyResponse, type UpdateStatus } from './api'
 import { type Lang, LangProvider, UI_LANGUAGES, translateCliError, useLang } from './i18n'
 import { loadSoundEnabled, playCompletionChime, saveSoundEnabled, unlockAudioOnGesture } from './sound'
 import { Modal } from './ui'
@@ -269,8 +269,10 @@ function UpdateModal({
   checking,
   applying,
   applyError,
+  applyNotice,
   onRecheck,
   onApply,
+  onRollbackYt,
   onDismissRollback,
   onClose,
 }: {
@@ -278,42 +280,86 @@ function UpdateModal({
   checking: boolean
   applying: boolean
   applyError: string
+  applyNotice: string
   onRecheck: () => void
-  onApply: (targetVersion: string) => void
+  onApply: (opts: { targetVersion?: string; updateYtdlp?: boolean; ytdlpTargetVersion?: string }) => void
+  onRollbackYt: () => void
   onDismissRollback: () => void
   onClose: () => void
 }) {
   const { t } = useLang()
   const currentVersion = status?.current_version ?? ''
   const latestVersion = status?.latest_version ?? ''
-  const hasUpdate = Boolean(status?.update_available && latestVersion)
+  const hasAppUpdate = Boolean(status?.update_available && latestVersion)
+  const yt = status?.ytdlp
+  const ytLatest = yt?.latest_version ?? ''
+  const hasYtUpdate = Boolean((status?.ytdlp_update_available ?? yt?.update_available) && ytLatest)
+  const canApplyApp = hasAppUpdate && Boolean(status?.can_apply)
+  const canApplyYt = hasYtUpdate
+  const hasAnyUpdate = hasAppUpdate || hasYtUpdate
   const blockMessage = !status
     ? ''
     : status.busy
       ? t('updateBusyWarn')
-      : status.block_reason === 'dev_branch'
+      : hasAppUpdate && status.block_reason === 'dev_branch'
         ? t('updateBlockedDevBranch', { branch: status.branch ?? 'develop' })
-        : status.block_reason === 'dirty_worktree'
+        : hasAppUpdate && status.block_reason === 'dirty_worktree'
           ? t('updateBlockedDirty')
-          : status.block_reason === 'no_bundle_asset'
+          : hasAppUpdate && status.block_reason === 'no_bundle_asset'
             ? t('updateBlockedNoAsset')
             : ''
-  const canClickApply = hasUpdate && Boolean(status?.can_apply) && !status?.busy && !checking && !applying
+  const canClickApply = (canApplyApp || canApplyYt) && !status?.busy && !checking && !applying
 
   return <Modal title={t('updateModalTitle')} onClose={onClose} closable={!applying}>
     {checking && !status?.checked && <p className="update-checking-row">
       <Loader2 size={16} className="spin" aria-hidden="true" />
       <span>{t('updateChecking')}</span>
     </p>}
-    {status && <div className="update-modal-versions">
-      <div>
-        <small>{t('updateCurrentVersion')}</small>
-        <strong>v{currentVersion || '—'}</strong>
+
+    {status && <div className="update-components">
+      <div className="update-component-card">
+        <div className="update-component-head">
+          <strong>VideoReDoc</strong>
+          {hasAppUpdate
+            ? <span className="yt-engine-badge is-missing">v{latestVersion}</span>
+            : (status.checked && !status.error && <span className="yt-engine-badge is-ok">{t('ytEngineUpToDate')}</span>)}
+        </div>
+        <div className="update-modal-versions">
+          <div>
+            <small>{t('updateCurrentVersion')}</small>
+            <strong>v{currentVersion || '—'}</strong>
+          </div>
+          {latestVersion && <div>
+            <small>{t('updateLatestVersion')}</small>
+            <strong>v{latestVersion}</strong>
+          </div>}
+        </div>
       </div>
-      {latestVersion && <div>
-        <small>{t('updateLatestVersion')}</small>
-        <strong>v{latestVersion}</strong>
-      </div>}
+
+      <div className="update-component-card">
+        <div className="update-component-head">
+          <strong>{t('updateYtEngineTitle')}</strong>
+          {hasYtUpdate
+            ? <span className="yt-engine-badge is-missing">v{ytLatest}</span>
+            : (yt?.checked && !yt.error && yt.installed && <span className="yt-engine-badge is-ok">{t('ytEngineUpToDate')}</span>)}
+        </div>
+        <div className="update-modal-versions">
+          <div>
+            <small>{t('updateCurrentVersion')}</small>
+            <strong>{yt?.installed ? `v${yt.current_version ?? '—'}` : t('ytEngineNotInstalled')}</strong>
+          </div>
+          {ytLatest && <div>
+            <small>{t('updateSafeLatestVersion')}</small>
+            <strong>v{ytLatest}</strong>
+          </div>}
+        </div>
+        {yt?.can_rollback && yt.previous_version && <div className="update-component-foot">
+          <button type="button" className="link-button" disabled={checking || applying || Boolean(status.busy)} onClick={onRollbackYt}>
+            {t('ytEngineRollbackBtn', { version: yt.previous_version })}
+          </button>
+        </div>}
+        {yt?.error && <p className="error" role="alert">{t('updateCheckFailed', { error: yt.error })}</p>}
+      </div>
     </div>}
 
     {status?.last_result?.state === 'failed' && <div className="update-warn-box is-error" role="alert">
@@ -326,14 +372,26 @@ function UpdateModal({
     </div>}
 
     {status?.error && <p className="error" role="alert">{t('updateCheckFailed', { error: status.error })}</p>}
+    {applyNotice && <p className="update-ok-box" role="status">
+      <CheckCircle2 size={16} aria-hidden="true" />
+      <span>{applyNotice}</span>
+    </p>}
 
-    {hasUpdate ? <>
-      <p className="update-prompt">{t('updateFoundPrompt', { version: latestVersion })}</p>
-      {status?.release_notes && <div className="update-notes-box">
+    {hasAnyUpdate ? <>
+      <p className="update-prompt">
+        {canApplyApp && canApplyYt
+          ? t('updateBothFoundPrompt', { version: latestVersion, ytVersion: ytLatest })
+          : canApplyApp
+            ? t('updateFoundPrompt', { version: latestVersion })
+            : canApplyYt
+              ? t('updateYtFoundPrompt', { version: ytLatest })
+              : t('updateFoundPrompt', { version: latestVersion })}
+      </p>
+      {hasAppUpdate && status?.release_notes && <div className="update-notes-box">
         <small>{t('updateReleaseNotes')}</small>
         <pre>{status.release_notes}</pre>
       </div>}
-    </> : (status?.checked && !status.error && <p className="update-uptodate">
+    </> : (status?.checked && !status.error && !yt?.error && <p className="update-uptodate">
       <CheckCircle2 size={16} aria-hidden="true" />
       <span>{t('updateUpToDate')}</span>
     </p>)}
@@ -347,12 +405,16 @@ function UpdateModal({
         <span>{t('updateRecheckBtn')}</span>
       </button>
       <button type="button" className="button secondary ms-auto" disabled={applying} onClick={onClose}>
-        {hasUpdate ? t('cancel') : t('close')}
+        {hasAnyUpdate ? t('cancel') : t('close')}
       </button>
-      {hasUpdate && <button type="button" className="button primary" disabled={!canClickApply}
-        onClick={() => onApply(latestVersion)}>
+      {hasAnyUpdate && <button type="button" className="button primary" disabled={!canClickApply}
+        onClick={() => onApply({
+          targetVersion: canApplyApp ? latestVersion : undefined,
+          updateYtdlp: canApplyYt,
+          ytdlpTargetVersion: canApplyYt ? ytLatest : undefined,
+        })}>
         {applying && <Loader2 size={14} className="spin" aria-hidden="true" />}
-        <span>{t('updateApplyBtn')}</span>
+        <span>{canApplyApp ? t('updateApplyBtn') : t('updateApplyYtOnlyBtn')}</span>
       </button>}
     </div>
   </Modal>
@@ -374,6 +436,7 @@ function App() {
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [applyingUpdate, setApplyingUpdate] = useState(false)
   const [updateApplyError, setUpdateApplyError] = useState('')
+  const [updateApplyNotice, setUpdateApplyNotice] = useState('')
   const [updatingTo, setUpdatingTo] = useState<string | null>(null)
   const [updateRestartTimeout, setUpdateRestartTimeout] = useState(false)
   const prevJobStates = useRef<Map<string, string> | null>(null)
@@ -493,9 +556,12 @@ function App() {
   async function recheckUpdate() {
     setCheckingUpdate(true)
     setUpdateApplyError('')
+    setUpdateApplyNotice('')
     try {
       const next = await api<UpdateStatus>('/update/check', {})
       client.setQueryData(['update-status'], next)
+      void client.invalidateQueries({ queryKey: ['youtube-status'] })
+      void client.invalidateQueries({ queryKey: ['settings'] })
     } catch (error) {
       setUpdateApplyError(String(error))
     } finally {
@@ -505,6 +571,7 @@ function App() {
 
   function openUpdateModal() {
     setUpdateApplyError('')
+    setUpdateApplyNotice('')
     setUpdateModalOpen(true)
     if (!updateStatus.data?.checked) {
       void recheckUpdate()
@@ -513,20 +580,54 @@ function App() {
     }
   }
 
-  async function applyUpdate(targetVersion: string) {
+  async function applyUpdate(opts: { targetVersion?: string; updateYtdlp?: boolean; ytdlpTargetVersion?: string }) {
     setApplyingUpdate(true)
     setUpdateApplyError('')
+    setUpdateApplyNotice('')
     try {
-      await api('/update/apply', { target_version: targetVersion })
-      setUpdateModalOpen(false)
-      setUpdateRestartTimeout(false)
-      setUpdatingTo(targetVersion)
+      const payload: { target_version?: string; update_ytdlp?: boolean; ytdlp_target_version?: string } = {}
+      if (opts.targetVersion) payload.target_version = opts.targetVersion
+      if (opts.updateYtdlp !== undefined) payload.update_ytdlp = opts.updateYtdlp
+      if (opts.ytdlpTargetVersion) payload.ytdlp_target_version = opts.ytdlpTargetVersion
+      const response = await api<UpdateApplyResponse>('/update/apply', payload)
+      if (response.restarting && opts.targetVersion) {
+        setUpdateModalOpen(false)
+        setUpdateRestartTimeout(false)
+        setUpdatingTo(opts.targetVersion)
+      } else {
+        if (response.status) {
+          client.setQueryData(['update-status'], response.status)
+        } else {
+          void client.invalidateQueries({ queryKey: ['update-status'] })
+        }
+        void client.invalidateQueries({ queryKey: ['youtube-status'] })
+        void client.invalidateQueries({ queryKey: ['settings'] })
+        if (response.ytdlp_updated && response.ytdlp_version) {
+          setUpdateApplyNotice(t('updateYtAppliedOk', { version: response.ytdlp_version }))
+        }
+      }
     } catch (error) {
       if (error instanceof Error && error.message === 'update_busy') {
         setUpdateApplyError(t('updateBusyWarn'))
       } else {
         setUpdateApplyError(String(error))
       }
+    } finally {
+      setApplyingUpdate(false)
+    }
+  }
+
+  async function rollbackYtEngine() {
+    setApplyingUpdate(true)
+    setUpdateApplyError('')
+    setUpdateApplyNotice('')
+    try {
+      await api('/youtube/rollback', {})
+      await client.invalidateQueries({ queryKey: ['update-status'] })
+      await client.invalidateQueries({ queryKey: ['youtube-status'] })
+      await client.invalidateQueries({ queryKey: ['settings'] })
+    } catch (error) {
+      setUpdateApplyError(String(error))
     } finally {
       setApplyingUpdate(false)
     }
@@ -589,9 +690,20 @@ function App() {
   const availableModels = settings.data?.synthesis_models.filter(model => model.available) ?? []
   const connectedCount = providers.filter(p => p.ok).length
   const latestUpdateVersion = updateStatus.data?.latest_version ?? settings.data?.latest_version ?? null
-  const hasAvailableUpdate = Boolean(
+  const hasAppUpdate = Boolean(
     (updateStatus.data?.update_available ?? settings.data?.update_available) && latestUpdateVersion
   )
+  const hasYtUpdate = Boolean(
+    updateStatus.data?.ytdlp_update_available
+    ?? updateStatus.data?.ytdlp?.update_available
+    ?? settings.data?.ytdlp_update_available
+  )
+  const hasAvailableUpdate = hasAppUpdate || hasYtUpdate
+  const updateButtonTitle = hasAppUpdate && latestUpdateVersion
+    ? t('updateAvailableBtn', { version: latestUpdateVersion })
+    : hasYtUpdate
+      ? t('updateYtAvailableBtn')
+      : t('updateCheckBtn')
   const hasRollbackWarning = updateStatus.data?.last_result?.state === 'failed'
   function openCliSetup(mode: 'required' | 'optional') {
     setCliTestError('')
@@ -677,13 +789,15 @@ function App() {
           <button type="button"
             className={'button update-check-btn' + (hasAvailableUpdate ? ' has-update' : hasRollbackWarning ? ' has-warning' : '')}
             disabled={!settings.data || stopping}
-            title={hasAvailableUpdate && latestUpdateVersion ? t('updateAvailableBtn', { version: latestUpdateVersion }) : t('updateCheckBtn')}
-            aria-label={hasAvailableUpdate && latestUpdateVersion ? t('updateAvailableBtn', { version: latestUpdateVersion }) : t('updateCheckBtn')}
+            title={updateButtonTitle}
+            aria-label={updateButtonTitle}
             onClick={openUpdateModal}>
             {hasAvailableUpdate
               ? <ArrowUpCircle size={15} aria-hidden="true" />
               : <RefreshCw size={15} className={checkingUpdate ? 'spin' : ''} aria-hidden="true" />}
-            {hasAvailableUpdate && latestUpdateVersion && <span className="update-pill">v{latestUpdateVersion}</span>}
+            {hasAppUpdate && latestUpdateVersion
+              ? <span className="update-pill">v{latestUpdateVersion}</span>
+              : (hasYtUpdate && <span className="update-pill">{t('ytBadge')}</span>)}
           </button>
           <button type="button" className="button" disabled={!settings.data || stopping}
             title={t('shutdownServer')} aria-label={t('shutdownServer')} onClick={() => void stopServer()}>
@@ -715,8 +829,10 @@ function App() {
       checking={checkingUpdate}
       applying={applyingUpdate}
       applyError={updateApplyError}
+      applyNotice={updateApplyNotice}
       onRecheck={() => void recheckUpdate()}
-      onApply={version => void applyUpdate(version)}
+      onApply={opts => void applyUpdate(opts)}
+      onRollbackYt={() => void rollbackYtEngine()}
       onDismissRollback={() => void dismissRollbackNotice()}
       onClose={() => setUpdateModalOpen(false)}
     />}

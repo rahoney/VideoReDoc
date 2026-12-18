@@ -41,6 +41,8 @@ bash scripts/install-deps.sh "$((1 - SKIP_ASSETS))" "$python" -m pip install
 "$python" -m pip check
 
 if [[ "$SKIP_ASSETS" == 0 ]]; then
+    info "Checking latest safe YouTube download engine (yt-dlp)"
+    "$python" -m videoknow.ytdlp ensure-safe
     info "Downloading and verifying local AI assets"
     "$python" scripts/setup_assets.py
     info "Downloading and checking the Qwen3-TTS voice model"

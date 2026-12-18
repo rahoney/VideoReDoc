@@ -373,6 +373,85 @@ class YtDlpTests(unittest.TestCase):
             self.assertEqual(submitted["id"], job_id)
             self.assertEqual(submitted["state"], "queued")
 
+    def test_two_tier_venv_vs_managed_precedence_and_ensure_safe(self) -> None:
+        release_dir = self.root / "releases"
+        release_dir.mkdir()
+        srv, base_url = _serve_directory(release_dir)
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+
+        def publish_release(version: str) -> None:
+            bin_file = release_dir / "yt-dlp"
+            sha = _write_mock_ytdlp_script(bin_file, version=version)
+            (release_dir / "SHA2-256SUMS").write_text(
+                f"{sha}  yt-dlp\n", encoding="utf-8"
+            )
+            manifest = {
+                "tag_name": version,
+                "prerelease": False,
+                "draft": False,
+                "published_at": "2026-12-18T00:00:00Z",
+                "html_url": f"{base_url}/release",
+                "assets": [
+                    {"name": "yt-dlp", "browser_download_url": f"{base_url}/yt-dlp"},
+                    {
+                        "name": "SHA2-256SUMS",
+                        "browser_download_url": f"{base_url}/SHA2-256SUMS",
+                    },
+                ],
+            }
+            (release_dir / "latest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+
+        venv_cmd = [str(self.root / ".venv/bin/python"), "-m", "yt_dlp"]
+        with patch.object(
+            ytdlp, "_resolve_venv_ytdlp", return_value=(venv_cmd, "2026.12.12")
+        ):
+            # 1. Without managed binary, .venv baseline is resolved.
+            cmd, source, ver = ytdlp.resolve_ytdlp_command(self.root)
+            self.assertEqual(cmd, venv_cmd)
+            self.assertEqual(source, "venv")
+            self.assertEqual(ver, "2026.12.12")
+
+            # 2. Hot-updating to newer managed release selects managed overlay.
+            publish_release("2026.12.20")
+            with patch.dict(
+                os.environ, {"VIDEOKNOW_YTDLP_RELEASE_URL": f"{base_url}/latest.json"}
+            ):
+                self.assertEqual(ytdlp.ensure_safe_ytdlp(self.root), 0)
+            cmd, source, ver = ytdlp.resolve_ytdlp_command(self.root)
+            self.assertEqual(source, "managed")
+            self.assertEqual(ver, "2026.12.20")
+
+            # 3. Rollback without .prev removes managed overlay and falls back to .venv.
+            restored = ytdlp.rollback_ytdlp(self.root)
+            self.assertEqual(restored["version"], "2026.12.12")
+            self.assertFalse(ytdlp.managed_ytdlp_path(self.root).exists())
+            _, source, ver = ytdlp.resolve_ytdlp_command(self.root)
+            self.assertEqual(source, "venv")
+            self.assertEqual(ver, "2026.12.12")
+
+            # 4. Re-install managed 2026.12.20, then simulate a newer .venv 2027.01.10.
+            with patch.dict(
+                os.environ, {"VIDEOKNOW_YTDLP_RELEASE_URL": f"{base_url}/latest.json"}
+            ):
+                ytdlp.install_or_update_ytdlp(self.root)
+
+        with patch.object(
+            ytdlp, "_resolve_venv_ytdlp", return_value=(venv_cmd, "2027.01.10")
+        ):
+            _, source, ver = ytdlp.resolve_ytdlp_command(self.root)
+            self.assertEqual(source, "venv")
+            self.assertEqual(ver, "2027.01.10")
+
+            # 5. Offline ensure_safe_ytdlp exits 0 when .venv baseline exists.
+            with patch.dict(
+                os.environ,
+                {"VIDEOKNOW_YTDLP_RELEASE_URL": f"{base_url}/missing-404.json"},
+            ):
+                self.assertEqual(ytdlp.ensure_safe_ytdlp(self.root), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

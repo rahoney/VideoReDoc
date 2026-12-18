@@ -145,7 +145,7 @@ export type AudioSettings = {
 }
 export type YtDlpStatus = {
   installed: boolean
-  source: 'managed' | 'system' | 'none'
+  source: 'managed' | 'venv' | 'system' | 'none'
   current_version: string | null
   previous_version: string | null
   can_rollback: boolean
@@ -202,12 +202,29 @@ export type UpdateStatus = {
   busy: boolean
   last_result: UpdateLastResult | null
   error: string | null
+  ytdlp?: YtDlpStatus
+  ytdlp_update_available?: boolean
+  any_update_available?: boolean
+  can_apply_any?: boolean
+}
+export type UpdateApplyResponse = {
+  ok: boolean
+  target_version?: string | null
+  ytdlp_updated?: boolean
+  ytdlp_version?: string | null
+  restarting: boolean
+  status?: UpdateStatus
 }
 export type Settings = {
   version?: string
   update_checked?: boolean
   update_available?: boolean
   latest_version?: string | null
+  ytdlp_installed?: boolean
+  ytdlp_version?: string | null
+  ytdlp_latest_version?: string | null
+  ytdlp_update_available?: boolean
+  any_update_available?: boolean
   destination: string; destination_free: number | null; work_directory: string; work_free: number
   codex_available: boolean; synthesis_profile: string
   cli_checked?: boolean; cli_ready?: boolean; cli_providers?: CliProvider[]
