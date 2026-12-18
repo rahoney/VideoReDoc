@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       verify_only:
-        description: "Build and verify bundle without creating a GitHub Release"
+        description: "Build and verify bundle and installers without creating a GitHub Release"
         type: boolean
         default: true
 
@@ -15,8 +15,11 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  bundle:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -54,7 +57,7 @@ jobs:
           sed '/^# \[speech\]$/,$d; /^nvidia-/d' requirements.txt | uv pip install --python .venv/bin/python -r /dev/stdin
           uv pip install --python .venv/bin/python --no-deps -e .
 
-      - name: Run Python installation and updater tests
+      - name: Run Python installation, updater, and installer tests
         run: |
           .venv/bin/python -m unittest discover -s tests -p "test_*.py" -v
 
@@ -71,16 +74,48 @@ jobs:
           npm run build --prefix web
           test -s web/dist/index.html
 
-      - name: Pack verified release bundle
+      - name: Pack verified release bundle and Windows installer
         run: |
           .venv/bin/python -m videoknow.updater pack --out release-dist --version "${{ steps.meta.outputs.version }}"
+          .venv/bin/python scripts/build_installers.py windows --out release-dist --update-checksums
           ls -lh release-dist
           cat release-dist/SHA256SUMS.txt
 
-      - name: Upload workflow artifact
+      - name: Upload intermediate bundle and Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: videoredoc-v${{ steps.meta.outputs.version }}-bundle
+          name: videoredoc-v${{ steps.meta.outputs.version }}-bundle-and-windows
+          path: release-dist/*
+
+  macos-dmg-and-publish:
+    runs-on: macos-14
+    needs: bundle
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download verified bundle and Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: videoredoc-v${{ needs.bundle.outputs.version }}-bundle-and-windows
+          path: release-dist
+
+      - name: Build macOS Apple Silicon DMG installer
+        run: |
+          python3 scripts/build_installers.py dmg \
+            --bundle "release-dist/videoredoc-v${{ needs.bundle.outputs.version }}-bundle.tar.gz" \
+            --checksums release-dist/SHA256SUMS.txt \
+            --out release-dist \
+            --version "${{ needs.bundle.outputs.version }}" \
+            --update-checksums
+          ls -lh release-dist
+          cat release-dist/SHA256SUMS.txt
+          (cd release-dist && shasum -a 256 -c SHA256SUMS.txt)
+
+      - name: Upload final release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: videoredoc-v${{ needs.bundle.outputs.version }}-release-assets
           path: release-dist/*
 
       - name: Publish GitHub Release
@@ -90,15 +125,20 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           PRERELEASE_FLAG=""
-          if [[ "${{ steps.meta.outputs.prerelease }}" == "true" ]]; then
+          if [[ "${{ needs.bundle.outputs.prerelease }}" == "true" ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
+          ASSETS=(
+            "release-dist/videoredoc-v${{ needs.bundle.outputs.version }}-bundle.tar.gz"
+            "release-dist/Install-VideoReDoc-Windows.cmd"
+            "release-dist/VideoReDoc-macOS-arm64.dmg"
+            "release-dist/SHA256SUMS.txt"
+          )
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-dist/videoredoc-v*-bundle.tar.gz release-dist/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             gh release create "$TAG" \
-              release-dist/videoredoc-v*-bundle.tar.gz \
-              release-dist/SHA256SUMS.txt \
+              "${ASSETS[@]}" \
               --title "VideoReDoc $TAG" \
               --generate-notes \
               $PRERELEASE_FLAG

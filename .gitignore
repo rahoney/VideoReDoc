@@ -40,6 +40,7 @@ tests/
 !/tests/test_installation.py
 !/tests/test_updater.py
 !/tests/test_ytdlp.py
+!/tests/test_installers.py
 scripts/docs.py
 *.sqlite
 *.sqlite-journal

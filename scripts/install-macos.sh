@@ -18,7 +18,15 @@ for arg in "$@"; do
 done
 
 [[ "$(uname -sm)" == 'Darwin arm64' ]] || { echo 'Apple Silicon의 기본 터미널에서 실행하세요.'; exit 1; }
-xcrun --find swiftc >/dev/null || { echo 'xcode-select --install 후 다시 실행하세요.'; exit 1; }
+if ! xcrun --find swiftc >/dev/null 2>&1; then
+    if [[ $check == 0 ]]; then
+        xcode-select --install 2>/dev/null || true
+        echo 'Xcode 명령줄 도구 설치 창이 열렸습니다. 설치 완료 후 다시 실행하세요.' >&2
+    else
+        echo 'xcode-select --install 후 다시 실행하세요.' >&2
+    fi
+    exit 1
+fi
 
 # Finder does not generally inherit the Node version selected in a shell.
 if [[ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]] && ! command -v codex >/dev/null; then
@@ -29,9 +37,20 @@ if [[ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]] && ! command -v codex >/dev/null; th
 fi
 need() {
     if command -v "$1" >/dev/null; then return; fi
-    if [[ $check == 1 ]] || ! command -v brew >/dev/null; then
+    if [[ $check == 1 ]]; then
         echo "필요한 명령: $1. Homebrew 설치 후 brew install $2" >&2
         exit 1
+    fi
+    if ! command -v brew >/dev/null; then
+        if [[ -t 0 ]]; then
+            echo 'Homebrew가 설치되어 있지 않아 자동 설치를 시작합니다.'
+            /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+            export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+        fi
+        if ! command -v brew >/dev/null; then
+            echo "필요한 명령: $1. Homebrew 설치 후 brew install $2" >&2
+            exit 1
+        fi
     fi
     brew install "$2"
     command -v "$1" >/dev/null

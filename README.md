@@ -281,6 +281,12 @@ Run the same commands in **Ubuntu under WSL2** on Windows, a Linux shell or **Te
 
 FFmpeg needs both `libwebp` and `libmp3lame`. First install requires Internet access for models. Use your Linux home on WSL2 to avoid slow I/O under `/mnt/c`. Intel Macs and Rosetta are unsupported.
 
+**One-click installer download ([All Releases](https://github.com/rahoney/VideoReDoc/releases)):**
+- **Windows (WSL2)**: [**Download `Install-VideoReDoc-Windows.cmd`**](https://github.com/rahoney/VideoReDoc/releases/latest/download/Install-VideoReDoc-Windows.cmd) and double-click (on first-run SmartScreen prompt, click **More info → Run anyway**)
+- **macOS (Apple Silicon)**: [**Download `VideoReDoc-macOS-arm64.dmg`**](https://github.com/rahoney/VideoReDoc/releases/latest/download/VideoReDoc-macOS-arm64.dmg), open it, and double-click **`Install VideoReDoc.command`** (on first-run security prompt, open **System Settings → Privacy & Security → Open Anyway**)
+
+Or clone and install from Terminal:
+
 ```bash
 git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc
@@ -291,7 +297,7 @@ For an existing checkout, run the last command from its root. On Mac you can als
 
 For final documents and chat scripts, sign in to Codex CLI, Claude Code or Antigravity CLI, or connect an API or local model in **Model Setup**. Original-language subtitles and `--prepare-only` run locally once models are installed.
 
-**Windows (WSL2) and macOS updates.** Finish jobs and quit VideoReDoc (Mac: **VRD → Quit**). In the checkout, run `git pull --ff-only && bash scripts/install.sh --skip-assets`. Reopen and check the version in the header.
+**Windows (WSL2) and macOS updates.** Click the update button in the web UI top bar to update VideoReDoc and the YouTube download engine in one click. For manual updates in a git checkout, quit VideoReDoc (Mac: **VRD → Quit**) and run `git pull --ff-only && bash scripts/install.sh --skip-assets`.
 
 On Mac, a failed update restores the saved runtime and models. If restoring the launcher also fails, look for `previous.app` in the **VideoReDoc Recovery …** folder on your desktop.
 

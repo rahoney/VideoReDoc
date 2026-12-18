@@ -319,6 +319,12 @@ flowchart TD
 
 두 환경 모두 FFmpeg에 `libwebp`와 `libmp3lame` 인코더가 필요합니다. 처음 설치할 때 인터넷으로 모델을 받습니다. WSL2에서는 `/mnt/c` 대신 아래와 같이 Linux 홈에 설치하세요. Mac은 Apple Silicon 기본 환경에서 실행하세요. Intel Mac과 Rosetta는 지원하지 않습니다.
 
+**원클릭 설치 파일 내려받기 ([전체 릴리스](https://github.com/rahoney/VideoReDoc/releases)):**
+- **Windows (WSL2)**: [**`Install-VideoReDoc-Windows.cmd` 다운로드**](https://github.com/rahoney/VideoReDoc/releases/latest/download/Install-VideoReDoc-Windows.cmd) 후 더블클릭 (최초 1회 SmartScreen 경고 시 **추가 정보 → 실행**)
+- **macOS (Apple Silicon)**: [**`VideoReDoc-macOS-arm64.dmg` 다운로드**](https://github.com/rahoney/VideoReDoc/releases/latest/download/VideoReDoc-macOS-arm64.dmg) 후 안의 **`Install VideoReDoc.command`** 더블클릭 (최초 1회 보안 경고 시 **시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기**)
+
+터미널에서 저장소를 직접 클론해 설치하려면 아래 명령을 실행하세요:
+
 ```bash
 git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc
@@ -329,7 +335,7 @@ bash scripts/install.sh
 
 최종 문서 정리와 AI 대화의 대본 작성에는 로그인한 Codex CLI·Claude Code·Antigravity CLI 중 하나를 사용하거나 **모델 설정**에서 API 또는 로컬 모델을 연결하세요. 모델 설치 후 원문 자막과 `--prepare-only`는 로컬에서 처리합니다.
 
-**Windows(WSL2)·macOS 공통 업데이트.** 작업을 마치고 서버를 종료하세요. Mac은 **VRD → VideoReDoc 종료**를 선택합니다. 저장소 폴더에서 `git pull --ff-only && bash scripts/install.sh --skip-assets`를 실행한 뒤 VideoReDoc을 다시 열어 상단에서 설치 버전을 확인하세요.
+**Windows(WSL2)·macOS 공통 업데이트.** 웹 화면 오른쪽 상단의 업데이트 버튼으로 VideoReDoc과 유튜브 다운로드 엔진을 원클릭 자동 업데이트할 수 있습니다. Git 저장소에서 수동 업데이트할 때는 서버를 종료한 뒤(Mac: **VRD → VideoReDoc 종료**) `git pull --ff-only && bash scripts/install.sh --skip-assets`를 실행하세요.
 
 서버가 열려 있거나 실행·대기 중인 영상 처리 및 저장 작업이 있으면 설치를 중단합니다. 설치가 끝난 뒤 GUI를 실행하세요. Mac은 설치 실패 시 백업한 실행 환경과 모델을 복원합니다. 실행 아이콘 자동 복원까지 실패하면 바탕화면의 **VideoReDoc Recovery …** 폴더에 `previous.app`이 남습니다.
 

@@ -19,6 +19,10 @@ if [[ $assets == 1 ]]; then
 fi
 echo '웹 화면 빌드'
 npm ci --prefix web --no-audit --no-fund
-npm run build --prefix web
+if [[ -f release-manifest.json && -s web/dist/index.html ]]; then
+    touch web/dist/index.html
+else
+    npm run build --prefix web
+fi
 test -s web/dist/index.html
 .venv/bin/python -c 'import videoknow.gui.server, videoknow.gui.jobs, videoknow.audio'
