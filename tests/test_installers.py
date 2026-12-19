@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -61,6 +62,17 @@ def _build_minimal_bundle(
     src.mkdir(parents=True)
     for rel in ("pyproject.toml", "requirements.txt", "LICENSE", "README.md"):
         shutil.copy2(REPO_ROOT / rel, src / rel)
+    pyproject = src / "pyproject.toml"
+    pyproject.write_text(
+        re.sub(
+            r'^version = "[^"]+"',
+            f'version = "{version}"',
+            pyproject.read_text(encoding="utf-8"),
+            count=1,
+            flags=re.MULTILINE,
+        ),
+        encoding="utf-8",
+    )
     (src / "config").mkdir()
     (src / "config/pipeline.toml").write_text(
         '[export]\ndirectory = "@downloads"\n', encoding="utf-8"
