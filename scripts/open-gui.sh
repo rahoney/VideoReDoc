@@ -11,6 +11,9 @@ project=$(pwd -P)
 port=${VIDEOKNOW_GUI_PORT:-8766}
 url="http://localhost:$port"
 export PATH="$HOME/.local/bin:$PATH"
+if [[ -d "$HOME/.local/share/videoredoc-tools/node/bin" ]]; then
+    export PATH="$HOME/.local/share/videoredoc-tools/node/bin:$PATH"
+fi
 
 ready() {
     local workspace
@@ -142,6 +145,10 @@ printf 'Checking the VideoReDoc environment...\n'
 gui_cmd=()
 if [[ -x .venv/bin/python ]]; then
     gui_cmd=(.venv/bin/python -m videoknow gui --port "$port")
+    venv_extra_path="$(.venv/bin/python -I -c 'import os, sys; from pathlib import Path; dirs = [Path(sys.executable).parent, Path(sys.executable).resolve().parent, Path(sys.base_prefix) / "bin"]; print(os.pathsep.join(dict.fromkeys(str(d) for d in dirs if d.is_dir())))' 2>/dev/null || true)"
+    if [[ -n "$venv_extra_path" ]]; then
+        export PATH="$venv_extra_path:$PATH"
+    fi
 elif command -v micromamba >/dev/null && micromamba run -n vd python -c "" >/dev/null 2>&1; then
     gui_cmd=(micromamba run -n vd python -m videoknow gui --port "$port")
 elif command -v vrd >/dev/null; then
@@ -151,6 +158,9 @@ elif command -v python3 >/dev/null; then
 else
     printf 'Could not find a Python environment (.venv or micromamba vd).\n' >&2
     exit 1
+fi
+if { ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; } && [[ -d "$HOME/micromamba/envs/vd/bin" ]]; then
+    export PATH="$PATH:$HOME/micromamba/envs/vd/bin"
 fi
 
 # Explorer launches a non-interactive shell, which can skip the user's NVM setup.

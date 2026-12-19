@@ -13,9 +13,11 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from unittest.mock import patch
 
 from scripts import build_installers
-from videoknow import updater
+from videoknow import media, stt, updater
+from videoknow.gui import server as gui_server
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -245,7 +247,8 @@ class InstallerPackageTests(unittest.TestCase):
         payload_dir = dmg_root / ".payload"
         payload_dir.chmod(0o555)
         dmg_root.chmod(0o555)
-        self.addCleanup(lambda: (dmg_root.chmod(0o755), payload_dir.chmod(0o755)))
+        self.addCleanup(payload_dir.chmod, 0o755)
+        self.addCleanup(dmg_root.chmod, 0o755)
 
         run = subprocess.run(
             ["/bin/bash", str(dmg_root / "Install VideoReDoc.command"), "--check"],
@@ -345,6 +348,92 @@ class InstallerPackageTests(unittest.TestCase):
             (self.root / "web/dist/index.html").read_text(encoding="utf-8"),
             "<html>PREBUILT</html>\n",
         )
+
+    def test_executable_and_stt_worker_resolve_base_python_tools_outside_path(
+        self,
+    ) -> None:
+        base_bin = self.root / "base-env/bin"
+        venv_bin = self.root / "venv-link/.venv/bin"
+        copy_bin = self.root / "venv-copy/.venv/bin"
+        base_bin.mkdir(parents=True)
+        venv_bin.mkdir(parents=True)
+        copy_bin.mkdir(parents=True)
+
+        base_py = base_bin / "python3.14"
+        base_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        base_py.chmod(0o755)
+        for name in ("ffmpeg", "ffprobe"):
+            tool = base_bin / name
+            tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            tool.chmod(0o755)
+
+        linked_py = venv_bin / "python"
+        linked_py.symlink_to(base_py)
+        copied_py = copy_bin / "python"
+        copied_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        copied_py.chmod(0o755)
+
+        # 1. Symlinked .venv/bin/python resolves ffmpeg/ffprobe via target bin dir.
+        with (
+            patch.object(shutil, "which", return_value=None),
+            patch.object(sys, "executable", str(linked_py)),
+            patch.object(sys, "base_prefix", str(self.root / "other-prefix")),
+        ):
+            self.assertEqual(media.executable("ffmpeg"), str(base_bin / "ffmpeg"))
+            self.assertEqual(media.executable("ffprobe"), str(base_bin / "ffprobe"))
+            self.assertEqual(gui_server.check_subtitle_resources(), [])
+
+        # 2. Copied .venv/bin/python resolves ffmpeg/ffprobe via sys.base_prefix/bin.
+        with (
+            patch.object(shutil, "which", return_value=None),
+            patch.object(sys, "executable", str(copied_py)),
+            patch.object(sys, "base_prefix", str(base_bin.parent)),
+        ):
+            self.assertEqual(media.executable("ffmpeg"), str(base_bin / "ffmpeg"))
+            self.assertEqual(gui_server.check_subtitle_resources(), [])
+
+        # 3. Non-executable file or directory named ffmpeg is ignored and raises ValueError.
+        empty_bin = self.root / "empty-env/bin"
+        empty_bin.mkdir(parents=True)
+        empty_py = empty_bin / "python"
+        empty_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        empty_py.chmod(0o755)
+        non_exec = empty_bin / "ffmpeg"
+        non_exec.write_text("not executable", encoding="utf-8")
+        non_exec.chmod(0o644)
+        (empty_bin / "ffprobe").mkdir()
+        with (
+            patch.object(shutil, "which", return_value=None),
+            patch.object(sys, "executable", str(empty_py)),
+            patch.object(sys, "base_prefix", str(empty_bin.parent)),
+        ):
+            with self.assertRaisesRegex(ValueError, "ffmpeg 실행 파일 필요"):
+                media.executable("ffmpeg")
+            with self.assertRaisesRegex(ValueError, "ffprobe 실행 파일 필요"):
+                media.executable("ffprobe")
+
+        # 4. stt.worker() prepends base/bin to env["PATH"] for child STT invocations.
+        captured_env: dict[str, str] = {}
+
+        def fake_run(
+            cmd: list[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            env = kwargs.get("env")
+            assert isinstance(env, dict)
+            captured_env.update(env)
+            return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+
+        with (
+            patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}, clear=False),
+            patch.object(shutil, "which", return_value=None),
+            patch.object(sys, "executable", str(linked_py)),
+            patch.object(sys, "base_prefix", str(base_bin.parent)),
+            patch.object(subprocess, "run", side_effect=fake_run),
+        ):
+            stt.worker(linked_py, "inspect", "large-v3")
+        path_parts = captured_env["PATH"].split(os.pathsep)
+        self.assertIn(str(venv_bin), path_parts)
+        self.assertIn(str(base_bin), path_parts)
 
 
 if __name__ == "__main__":
