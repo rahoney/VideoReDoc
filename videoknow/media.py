@@ -1,20 +1,33 @@
 from __future__ import annotations
+
 import json
 import math
-from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
+from contextlib import suppress
+from pathlib import Path
 
 
-def executable(name):
+def _python_bin_dirs() -> tuple[Path, ...]:
+    exe = Path(sys.executable)
+    dirs: list[Path] = [exe.parent]
+    with suppress(OSError):
+        dirs.append(exe.resolve().parent)
+    dirs.append(Path(sys.base_prefix) / "bin")
+    return tuple(dict.fromkeys(dirs))
+
+
+def executable(name: str) -> str:
     found = shutil.which(name)
     if found:
         return found
-    p = Path(sys.executable).parent / name
-    if p.exists():
-        return str(p)
-    raise ValueError(f'{name} 실행 파일 필요')
+    for folder in _python_bin_dirs():
+        p = folder / name
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    raise ValueError(f"{name} 실행 파일 필요")
 
 
 TEXT_SUBTITLE_CODECS = frozenset({

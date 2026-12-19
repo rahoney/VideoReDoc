@@ -11,6 +11,9 @@ project=$(pwd -P)
 port=${VIDEOKNOW_GUI_PORT:-8766}
 url="http://localhost:$port"
 export PATH="$HOME/.local/bin:$PATH"
+if [[ -d "$HOME/.local/share/videoredoc-tools/node/bin" ]]; then
+    export PATH="$HOME/.local/share/videoredoc-tools/node/bin:$PATH"
+fi
 
 ready() {
     local workspace
@@ -20,7 +23,7 @@ ready() {
 
 open_browser() {
     printf 'VideoReDoc is ready at %s\n' "$url"
-    if [[ ${1:-} == --no-browser ]]; then
+    if [[ ${1:-} == --no-browser || ${1:-} == --restart ]]; then
         return 0
     fi
     local windows_cmd
@@ -100,6 +103,13 @@ show_startup_wait() {
     fi
 }
 
+if [[ ${1:-} == --keep-alive-pid ]]; then
+    [[ -n ${2:-} ]] || exit 2
+    mkdir -p logs
+    keep_wsl_open "$2" >>logs/gui-server.log 2>&1 || true
+    exit 0
+fi
+
 if ready; then
     open_browser "$@" || true
     exit 0
@@ -135,6 +145,10 @@ printf 'Checking the VideoReDoc environment...\n'
 gui_cmd=()
 if [[ -x .venv/bin/python ]]; then
     gui_cmd=(.venv/bin/python -m videoknow gui --port "$port")
+    venv_extra_path="$(.venv/bin/python -I -c 'import os, sys; from pathlib import Path; dirs = [Path(sys.executable).parent, Path(sys.executable).resolve().parent, Path(sys.base_prefix) / "bin"]; print(os.pathsep.join(dict.fromkeys(str(d) for d in dirs if d.is_dir())))' 2>/dev/null || true)"
+    if [[ -n "$venv_extra_path" ]]; then
+        export PATH="$venv_extra_path:$PATH"
+    fi
 elif command -v micromamba >/dev/null && micromamba run -n vd python -c "" >/dev/null 2>&1; then
     gui_cmd=(micromamba run -n vd python -m videoknow gui --port "$port")
 elif command -v vrd >/dev/null; then
@@ -144,6 +158,9 @@ elif command -v python3 >/dev/null; then
 else
     printf 'Could not find a Python environment (.venv or micromamba vd).\n' >&2
     exit 1
+fi
+if { ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; } && [[ -d "$HOME/micromamba/envs/vd/bin" ]]; then
+    export PATH="$PATH:$HOME/micromamba/envs/vd/bin"
 fi
 
 # Explorer launches a non-interactive shell, which can skip the user's NVM setup.
@@ -178,6 +195,12 @@ trap 'exit 0' INT TERM
 
 for ((attempt=0; attempt<120; attempt++)); do
     if ready; then
+        if [[ ${1:-} == --restart ]]; then
+            open_browser --no-browser || true
+            keep_wsl_open "$server" >>logs/gui-server.log 2>&1 || true
+            trap - EXIT
+            exit 0
+        fi
         if open_browser "$@" && [[ ${1:-} != --no-browser ]] && keep_wsl_open "$server" >>logs/gui-server.log 2>&1; then
             # The hidden Windows client now keeps WSL alive until the server exits.
             trap - EXIT

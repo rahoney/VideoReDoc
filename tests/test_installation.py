@@ -208,6 +208,9 @@ fi
 if [[ "$*" == *"--install-torch"* ]]; then
     touch .venv/voice-checked
     test -f "$HOME/download-ok"
+fi
+if [[ "$*" == *"videoknow.ytdlp ensure-safe"* ]]; then
+    touch .venv/ytdlp-checked
 fi""")
         (self.root / ".venv/pyvenv.cfg").touch()
         env = dict(PATH=f"{tools}:/usr/bin:/bin", HOME=str(self.root))
@@ -229,10 +232,13 @@ fi""")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("qwen-tts", (env / "requirements").read_text())
         self.assertIn("faster-whisper", (env / "requirements").read_text())
+        self.assertIn("yt-dlp[default]>=2026.12.12", (env / "requirements").read_text())
         self.assertFalse((env / "voice-checked").exists())
+        self.assertFalse((env / "ytdlp-checked").exists())
         result = install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((env / "voice-checked").exists())
+        self.assertTrue((env / "ytdlp-checked").exists())
         self.assertEqual((env / "requirements").read_text(), (self.root / "requirements.txt").read_text())
         self.assertEqual(list(self.root.glob(".venv*")), [env])
 

@@ -41,6 +41,8 @@ bash scripts/install-deps.sh "$((1 - SKIP_ASSETS))" "$python" -m pip install
 "$python" -m pip check
 
 if [[ "$SKIP_ASSETS" == 0 ]]; then
+    info "Checking latest safe YouTube download engine (yt-dlp)"
+    "$python" -m videoknow.ytdlp ensure-safe
     info "Downloading and verifying local AI assets"
     "$python" scripts/setup_assets.py
     info "Downloading and checking the Qwen3-TTS voice model"
@@ -54,8 +56,12 @@ else
 fi
 
 info "Building local web workspace & document reader"
-npm ci --prefix web
-npm run build --prefix web
+npm ci --prefix web --no-audit --no-fund
+if [[ -f release-manifest.json && -s web/dist/index.html ]]; then
+    touch web/dist/index.html
+else
+    npm run build --prefix web
+fi
 
 # WSL2: Create Windows Desktop shortcut pointing to wsl.exe (no UNC security warning)
 if [[ "$NO_SHORTCUT" -eq 0 ]] && command -v powershell.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then

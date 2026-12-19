@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 from .. import pipeline
@@ -299,7 +299,15 @@ def worker_python(override):
 
 def worker(python, *args, log=None, report=None):
     env = os.environ.copy()
-    env["PATH"] = os.pathsep.join((str(python.parent), env.get("PATH", "")))
+    bins = [str(python.parent)]
+    with suppress(OSError):
+        bins.append(str(python.resolve().parent))
+    bins.append(str(Path(sys.base_prefix) / "bin"))
+    with suppress(ValueError):
+        bins.append(str(Path(executable("ffmpeg")).parent))
+    if env.get("PATH"):
+        bins.append(env["PATH"])
+    env["PATH"] = os.pathsep.join(dict.fromkeys(bins))
     command = [str(python), "-m", "videoknow.stt", *map(str, args)]
     if report is not None and log is not None:
         total = None
@@ -320,6 +328,7 @@ def worker(python, *args, log=None, report=None):
         return None
     proc = subprocess.run(
         command,
+        check=False,
         cwd=ROOT,
         env=env,
         stdout=log or subprocess.PIPE,

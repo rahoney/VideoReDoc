@@ -11,6 +11,7 @@
 </p>
 
 <p>
+  <a href="https://github.com/rahoney/VideoReDoc/releases"><img src="https://img.shields.io/github/v/release/rahoney/VideoReDoc?style=flat-square&label=Release&color=086d55" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14" />
   <img src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Vite-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript React" />
   <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
@@ -38,6 +39,8 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 화면에만 나오는 차트, 표, 그래프, 코드, 소프트웨어 UI, 수식, 다이어그램도 빠뜨리지 않고 담습니다.
 
 정리된 문서로 다양한 주제를 체계적으로 학습하고 AI에게 질문할 수 있으며, 여러 영상의 내용을 연결해 공통점과 차이점, 상반된 주장을 비교하고 근거를 확인하며 새로운 인사이트를 얻을 수 있습니다.
+
+> **최근 업데이트**: 유튜브 영상 링크를 붙여넣어 바로 다운로드·문서화할 수 있고, 웹 화면 상단 버튼에서 VideoReDoc과 유튜브 다운로드 엔진을 원클릭으로 안전 업데이트(실패 시 자동 복구)할 수 있습니다 ([릴리스 보기](https://github.com/rahoney/VideoReDoc/releases)).
 
 > **바로 시작하려면?** 문서 맨 아래의 [설치 방법](#개발-환경-및-설치-방법)과 [사용 방법](#사용-방법)을 보세요. Windows WSL2, Linux, Apple Silicon Mac 모두 `bash scripts/install.sh`로 설치합니다.
 
@@ -210,6 +213,10 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
       <td>🖥️ <b>12개 언어 웹 GUI &amp; 완료 알림음</b></td>
       <td>12개 언어 UI(아랍어 RTL 포함), 문서 종류 접두어가 붙는 해시 없는 폴더명, 모드별 태그·필터, 실시간 CLI 단계 진행바·경과 타이머, 그리고 어느 탭에 있든 작업 완료 시 울리는 부드러운 4음 벨 알림음(상단 켜기/끄기 버튼)을 제공합니다.</td>
     </tr>
+    <tr>
+      <td>▶️ <b>유튜브 URL 다운로드 &amp; 원클릭 업데이트</b></td>
+      <td>로컬 영상 파일뿐 아니라 유튜브 영상 주소를 붙여넣으면 최대 1080p로 자동 다운로드해 지식화·시각화·자막 작업을 바로 시작합니다. 상단 업데이트 버튼 하나로 VideoReDoc과 유튜브 다운로드 엔진의 최신 안전 버전을 확인·업데이트하고, 문제 발생 시 이전 버전으로 안전하게 복구합니다.</td>
+    </tr>
   </tbody>
 </table>
 
@@ -312,6 +319,12 @@ flowchart TD
 
 두 환경 모두 FFmpeg에 `libwebp`와 `libmp3lame` 인코더가 필요합니다. 처음 설치할 때 인터넷으로 모델을 받습니다. WSL2에서는 `/mnt/c` 대신 아래와 같이 Linux 홈에 설치하세요. Mac은 Apple Silicon 기본 환경에서 실행하세요. Intel Mac과 Rosetta는 지원하지 않습니다.
 
+**원클릭 설치 파일 내려받기 ([전체 릴리스](https://github.com/rahoney/VideoReDoc/releases)):**
+- **Windows (WSL2)**: [**`Install-VideoReDoc-Windows.cmd` 다운로드**](https://github.com/rahoney/VideoReDoc/releases/latest/download/Install-VideoReDoc-Windows.cmd) 후 더블클릭 (최초 1회 SmartScreen 경고 시 **추가 정보 → 실행**)
+- **macOS (Apple Silicon)**: [**`VideoReDoc-macOS-arm64.dmg` 다운로드**](https://github.com/rahoney/VideoReDoc/releases/latest/download/VideoReDoc-macOS-arm64.dmg) 후 안의 **`Install VideoReDoc.command`** 더블클릭 (최초 1회 보안 경고 시 **시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기**)
+
+터미널에서 저장소를 직접 클론해 설치하려면 아래 명령을 실행하세요:
+
 ```bash
 git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc
@@ -322,7 +335,7 @@ bash scripts/install.sh
 
 최종 문서 정리와 AI 대화의 대본 작성에는 로그인한 Codex CLI·Claude Code·Antigravity CLI 중 하나를 사용하거나 **모델 설정**에서 API 또는 로컬 모델을 연결하세요. 모델 설치 후 원문 자막과 `--prepare-only`는 로컬에서 처리합니다.
 
-**Windows(WSL2)·macOS 공통 업데이트.** 작업을 마치고 서버를 종료하세요. Mac은 **VRD → VideoReDoc 종료**를 선택합니다. 저장소 폴더에서 `git pull --ff-only && bash scripts/install.sh --skip-assets`를 실행한 뒤 VideoReDoc을 다시 열어 상단에서 설치 버전을 확인하세요.
+**Windows(WSL2)·macOS 공통 업데이트.** 웹 화면 오른쪽 상단의 업데이트 버튼으로 VideoReDoc과 유튜브 다운로드 엔진을 원클릭 자동 업데이트할 수 있습니다. Git 저장소에서 수동 업데이트할 때는 서버를 종료한 뒤(Mac: **VRD → VideoReDoc 종료**) `git pull --ff-only && bash scripts/install.sh --skip-assets`를 실행하세요.
 
 서버가 열려 있거나 실행·대기 중인 영상 처리 및 저장 작업이 있으면 설치를 중단합니다. 설치가 끝난 뒤 GUI를 실행하세요. Mac은 설치 실패 시 백업한 실행 환경과 모델을 복원합니다. 실행 아이콘 자동 복원까지 실패하면 바탕화면의 **VideoReDoc Recovery …** 폴더에 `previous.app`이 남습니다.
 
@@ -387,7 +400,7 @@ Windows와 Mac에서는 바탕화면 아이콘을 더블클릭하면 로컬 서�
 3. 만든 결과를 저장(PNG/SVG, 슬라이드 HTML, MP3)하거나 답변을 복사하고, **보내기**로 Slack·Discord·Telegram·Notion에 올립니다. 처음에는 대화상자에 그 서비스의 웹훅이나 토큰을 붙여 넣고 **시험 메시지 보내기**로 연결을 확인합니다.
 4. 모든 대화에 적용할 내용은 **AI 대화 설정**(⚙️)에 한 번 적어 둡니다.
 
-대본은 대화 모델이 작성하며 로컬 음성 합성에는 음성 API가 필요 없습니다. 실행 중에 VideoReDoc을 업데이트하면 서버와 화면이 같은 버전으로 돌도록 다시 시작하라는 안내가 나타납니다.
+대본은 대화 모델이 작성하며 로컬 음성 합성에는 음성 API가 필요 없습니다. 상단 업데이트 버튼에서 VideoReDoc과 유튜브 다운로드 엔진의 최신 안전 버전을 확인하고 원클릭으로 업데이트할 수 있습니다(VideoReDoc 업데이트 시 서버가 자동 재시작됩니다).
 
 ### 4. CLI 빠른 실행
 

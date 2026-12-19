@@ -11,6 +11,7 @@
 </p>
 
 <p>
+  <a href="https://github.com/rahoney/VideoReDoc/releases"><img src="https://img.shields.io/github/v/release/rahoney/VideoReDoc?style=flat-square&label=Release&color=086d55" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14" />
   <img src="https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Vite-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript React" />
   <img src="https://img.shields.io/badge/Local%20AI-Whisper%20%C2%B7%20RapidOCR%20%C2%B7%20llama.cpp-086d55?style=flat-square" alt="Local AI" />
@@ -38,6 +39,8 @@ VideoReDoc turns speech and on-screen content into **knowledge documents** you c
 It also captures what appears only on screen: charts, tables, graphs, code, software UI, formulas, and diagrams.
 
 Study a range of topics systematically and ask AI questions about your documents. Connect ideas across videos, compare where they agree and disagree, check the evidence, and develop new insights.
+
+> **What's New**: Paste a YouTube link to download and process videos directly, and update VideoReDoc and the YouTube download engine in one click from the web UI with automatic rollback ([Releases](https://github.com/rahoney/VideoReDoc/releases)).
 
 > **Want to start right away?** See [Installation](#requirements--installation) and [Usage](#usage) at the bottom of this page. Use `bash scripts/install.sh` on Windows WSL2, Linux and Apple Silicon Macs.
 
@@ -175,6 +178,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 <tr><td>🧰 <b>Make Menu &amp; Audio Overview</b></td><td>One click turns the chosen videos into summaries, notes, briefing reports, Q&amp;A, slides, mind maps, infographics, flashcards, quizzes, or a guided study session. Audio overviews, briefings, interviews, and debates are spoken by local Qwen3-TTS or a speech API and saved as MP3.</td></tr>
 <tr><td>📎 <b>Attachments, Video Sets &amp; Sharing</b></td><td>Attach PDFs, Office/HWPX/EPUB files, images (local OCR), and web pages to a chat; save groups of videos as named sets; send any answer to Slack, Discord, Telegram, or Notion; and set standing chat instructions once for every conversation.</td></tr>
 <tr><td>🖥️ <b>12-Language Web GUI &amp; Completion Chime</b></td><td>Full 12-language UI (incl. Arabic RTL), hash-free export folder names prefixed by document type, mode filter pills, real-time CLI progress stages &amp; elapsed timer, and a pleasant Web Audio completion chime with a header mute/unmute toggle.</td></tr>
+<tr><td>▶️ <b>YouTube URL Intake &amp; One-Click Updates</b></td><td>Paste a YouTube link to download up to 1080p and run Knowledge, Visual, or Subtitle jobs directly. Check and apply verified safe updates for both VideoReDoc and the YouTube download engine in one click from the top bar, with automatic rollback on failure.</td></tr>
 </tbody>
 </table>
 
@@ -277,6 +281,12 @@ Run the same commands in **Ubuntu under WSL2** on Windows, a Linux shell or **Te
 
 FFmpeg needs both `libwebp` and `libmp3lame`. First install requires Internet access for models. Use your Linux home on WSL2 to avoid slow I/O under `/mnt/c`. Intel Macs and Rosetta are unsupported.
 
+**One-click installer download ([All Releases](https://github.com/rahoney/VideoReDoc/releases)):**
+- **Windows (WSL2)**: [**Download `Install-VideoReDoc-Windows.cmd`**](https://github.com/rahoney/VideoReDoc/releases/latest/download/Install-VideoReDoc-Windows.cmd) and double-click (on first-run SmartScreen prompt, click **More info → Run anyway**)
+- **macOS (Apple Silicon)**: [**Download `VideoReDoc-macOS-arm64.dmg`**](https://github.com/rahoney/VideoReDoc/releases/latest/download/VideoReDoc-macOS-arm64.dmg), open it, and double-click **`Install VideoReDoc.command`** (on first-run security prompt, open **System Settings → Privacy & Security → Open Anyway**)
+
+Or clone and install from Terminal:
+
 ```bash
 git clone https://github.com/rahoney/VideoReDoc.git ~/projects/VideoReDoc
 cd ~/projects/VideoReDoc
@@ -287,7 +297,7 @@ For an existing checkout, run the last command from its root. On Mac you can als
 
 For final documents and chat scripts, sign in to Codex CLI, Claude Code or Antigravity CLI, or connect an API or local model in **Model Setup**. Original-language subtitles and `--prepare-only` run locally once models are installed.
 
-**Windows (WSL2) and macOS updates.** Finish jobs and quit VideoReDoc (Mac: **VRD → Quit**). In the checkout, run `git pull --ff-only && bash scripts/install.sh --skip-assets`. Reopen and check the version in the header.
+**Windows (WSL2) and macOS updates.** Click the update button in the web UI top bar to update VideoReDoc and the YouTube download engine in one click. For manual updates in a git checkout, quit VideoReDoc (Mac: **VRD → Quit**) and run `git pull --ff-only && bash scripts/install.sh --skip-assets`.
 
 On Mac, a failed update restores the saved runtime and models. If restoring the launcher also fails, look for `previous.app` in the **VideoReDoc Recovery …** folder on your desktop.
 
@@ -352,7 +362,7 @@ Click **Model Setup** in the top bar (or edit `.env` using [.env.example](.env.e
 3. Save what it made (PNG/SVG, slides as HTML, MP3), copy the answer, or press **Send** to post it to Slack, Discord, Telegram, or Notion. The first time, paste that service's webhook or token in the dialog; **Send a test message** checks the connection.
 4. To make every chat follow your preferences, open **AI chat settings** (⚙️) and write them once.
 
-Local speech requires no speech API. Updating VideoReDoc while it runs shows a notice to restart it, so the server and the screen run the same version.
+Local speech requires no speech API. Click the update button in the top bar to check and apply verified updates for VideoReDoc and the YouTube download engine (the server restarts automatically when VideoReDoc updates).
 
 ### 4. CLI Quick Start
 

@@ -14,6 +14,7 @@ from scripts.install_guard import clone, idle_queue, interrupt, lock_file, rollb
 
 SOURCE = Path(__file__).resolve().parents[2]
 FILES = ("pyproject.toml", "requirements.txt", "README.md", "LICENSE", "assets/videoredoc.ico",
+         "scripts/apply_update.py", "scripts/install_guard.py",
          "scripts/install-deps.sh", "scripts/setup_assets.py", "scripts/macos/build_app.py", "scripts/macos/install_audio.py",
          "scripts/macos/Launcher.swift", "web/package.json", "web/package-lock.json", "web/index.html",
          "web/tsconfig.json", "web/vite.config.ts")
@@ -45,6 +46,12 @@ def copy_sources(target, copy_models):
         if dest.exists():
             shutil.rmtree(dest)
         shutil.copytree(SOURCE / name, dest, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+    if (SOURCE / "release-manifest.json").is_file() and (SOURCE / "web/dist/index.html").is_file():
+        shutil.copyfile(SOURCE / "release-manifest.json", target / "release-manifest.json")
+        dist_dest = target / "web/dist"
+        if dist_dest.exists():
+            shutil.rmtree(dist_dest)
+        shutil.copytree(SOURCE / "web/dist", dist_dest, ignore=shutil.ignore_patterns(".DS_Store"))
     if copy_models:
         for name in ("models", "stt"):
             source = SOURCE / "data/assets" / name

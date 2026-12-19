@@ -7,9 +7,11 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import suppress
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from ..media import executable
 from ..storage import digest, file_hash, write_json
 from .cuda_runtime import build_library_path
 
@@ -37,7 +39,11 @@ def model_identity(name):
     vad = Path(faster_whisper.__file__).parent / "assets"
     return {
         "path": str(folder),
-        **({"device": DEVICE, "compute_type": COMPUTE_TYPE} if sys.platform == "darwin" else {}),
+        **(
+            {"device": DEVICE, "compute_type": COMPUTE_TYPE}
+            if sys.platform == "darwin"
+            else {}
+        ),
         "weights": assets,
         "vad": {p.name: file_hash(p) for p in sorted(vad.glob("*.onnx"))},
         "packages": {
@@ -45,7 +51,7 @@ def model_identity(name):
             for p in ("faster-whisper", "ctranslate2", "onnxruntime", "pysrt", "av")
         },
         "ffmpeg": subprocess.check_output(
-            ["ffmpeg", "-version"], text=True
+            [executable("ffmpeg"), "-version"], text=True
         ).splitlines()[0],
     }
 
@@ -83,8 +89,7 @@ def transcribe(job):
     else:
         shutil.copyfile(clean, stitched)
     use_ko_stock_lexicon = lang == "ko" and (
-        job["profile"] == "stock"
-        or (job["profile"] == "general" and "stock" in topics)
+        job["profile"] == "stock" or (job["profile"] == "general" and "stock" in topics)
     )
     if (
         lang == "ko"
@@ -142,7 +147,17 @@ def transcribe(job):
     )
 
 
+def _ensure_media_path() -> None:
+    with suppress(ValueError):
+        ff_dir = str(Path(executable("ffmpeg")).parent)
+        cur = os.environ.get("PATH", "")
+        parts = cur.split(os.pathsep) if cur else []
+        if ff_dir not in parts:
+            os.environ["PATH"] = os.pathsep.join((ff_dir, cur)) if cur else ff_dir
+
+
 def main():
+    _ensure_media_path()
     if sys.argv[1] == "inspect":
         print(json.dumps(model_identity(sys.argv[2])))
         return

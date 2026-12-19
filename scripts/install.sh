@@ -3,7 +3,7 @@ set -euo pipefail
 
 # VideoReDoc one-command installer for Linux / WSL2 (x86_64)
 # Usage:
-#   ./scripts/install.sh                # Full install (.venv, vrd CLI, local AI assets, TTS, web UI, WSL shortcut)
+#   ./scripts/install.sh                # Full install (.venv, vrd CLI, YouTube engine, local AI assets, TTS, web UI, WSL shortcut)
 #   ./scripts/install.sh --check        # Check prerequisites only (no changes)
 #   ./scripts/install.sh --skip-assets  # Skip downloading ~6.4 GB local AI assets (and TTS weights)
 #   ./scripts/install.sh --no-shortcut  # Skip creating the Windows Desktop shortcut on WSL2

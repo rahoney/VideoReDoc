@@ -23,6 +23,8 @@ import zipfile
 from .. import __version__, attachments as attach
 from ..audio import AudioMaker, podcast_keys_in_text
 from .. import tts_api
+from .. import updater
+from .. import ytdlp
 from ..config import (
     DEFAULT_SYNTHESIS, ROOT, SYNTHESIS_PROFILE_UPDATES, all_chat_models,
     all_synthesis_models, document_tag_catalog, export_directory, short_model_label,
@@ -219,6 +221,8 @@ class Workspace:
         self._cli_lock = Lock()
         self._cli_checked = False
         self._cli_status: dict[str, dict] = {}
+        self._update_lock = Lock()
+        self._update_cache: dict | None = None
         self.embedder = Embedder()
         self.gpu_embedder = Embedder(gpu=True) if self.embedder.installed and ocr_cuda_available() else None
         self.search_index = LibraryIndex(queue.root / "search.sqlite", self.embedder)
@@ -227,6 +231,7 @@ class Workspace:
         self.started_code = code_stamp()
         self._code_checked = (0.0, False)
         self.audio = AudioMaker(queue.root / "audio", busy=self.processing_videos, engine=self.audio_engine)
+        self.youtube = ytdlp.YouTubeManager(queue, ROOT)
         # Drop orphaned audio files and leftover temp folders from deleted chats or prior crashes.
         self.audio.prune(self.chat_store.referenced_audio_keys(), clean_temp=True)
 
@@ -529,6 +534,13 @@ class Workspace:
                         item_errors.append(f"실행 환경에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
                     if options["ko_correction"] and not available["codex"]:
                         item_errors.append("한국어 AI 교정에는 Codex CLI(codex)가 필요합니다.")
+            if bool(item.get("is_youtube")):
+                try:
+                    has_video = (self.queue.folder(key) / "video.json").is_file()
+                except ValueError:
+                    has_video = False
+                if not has_video and not self.youtube.is_available():
+                    item_errors.append("유튜브 다운로더(yt-dlp)를 먼저 설치하세요.")
             size = item.get("size")
             if type(size) is not int or size < 1:
                 item_errors.append("영상 파일 크기를 확인할 수 없습니다.")
@@ -548,6 +560,113 @@ class Workspace:
             value = code_stamp() > self.started_code + 1
             self._code_checked = (time.monotonic(), value)
         return value
+
+    def is_busy_for_lifecycle(self) -> bool:
+        return bool(
+            self.audio.has_pending_audio()
+            or self.youtube.has_active_downloads()
+            or any(row["state"] in ACTIVE_STATES for row in self.queue.all())
+        )
+
+    def _youtube_status(self) -> dict:
+        youtube = getattr(self, "youtube", None)
+        if isinstance(youtube, ytdlp.YouTubeManager):
+            return youtube.status()
+        return {
+            "installed": False,
+            "source": "none",
+            "current_version": None,
+            "previous_version": None,
+            "can_rollback": False,
+            "checked": False,
+            "checked_at": None,
+            "latest_version": None,
+            "update_available": False,
+            "published_at": None,
+            "html_url": None,
+            "active_downloads": 0,
+            "error": None,
+        }
+
+    def check_update(self, *, timeout: float = 6.0) -> dict:
+        youtube = getattr(self, "youtube", None)
+        if isinstance(youtube, ytdlp.YouTubeManager):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                app_fut = pool.submit(
+                    updater.check_for_update,
+                    ROOT,
+                    current_version=__version__,
+                    timeout=timeout,
+                )
+                yt_fut = pool.submit(youtube.check_update, timeout=timeout)
+                result = app_fut.result()
+                with suppress(Exception):
+                    yt_fut.result()
+        else:
+            result = updater.check_for_update(ROOT, current_version=__version__, timeout=timeout)
+        with self._update_lock:
+            self._update_cache = dict(result)
+        return self.update_status()
+
+    def check_update_in_background(self) -> None:
+        with suppress(Exception):
+            self.check_update(timeout=3.5)
+
+    def update_status(self) -> dict:
+        runtime = updater.inspect_runtime(ROOT)
+        last_result = updater.read_last_update_status(ROOT)
+        busy = self.is_busy_for_lifecycle()
+        yt_status = self._youtube_status()
+        yt_update_available = bool(yt_status.get("update_available"))
+        with self._update_lock:
+            cached = dict(self._update_cache) if self._update_cache is not None else None
+        if cached is not None:
+            has_assets = bool(cached.get("bundle_url") and cached.get("checksums_url"))
+            block_reason = runtime["block_reason"]
+            if cached.get("newer_release_exists") and not has_assets and block_reason is None:
+                block_reason = "no_bundle_asset"
+            can_apply = bool(runtime["can_apply"] and has_assets)
+            app_update_available = bool(cached.get("update_available"))
+            return {
+                **cached,
+                "current_version": __version__,
+                "install_mode": runtime["install_mode"],
+                "can_apply": can_apply,
+                "block_reason": block_reason,
+                "branch": runtime["branch"],
+                "busy": busy,
+                "last_result": last_result,
+                "ytdlp": yt_status,
+                "ytdlp_update_available": yt_update_available,
+                "any_update_available": bool(app_update_available or yt_update_available),
+                "can_apply_any": bool((app_update_available and can_apply) or yt_update_available),
+            }
+        return {
+            "checked": False,
+            "checked_at": None,
+            "current_version": __version__,
+            "latest_version": None,
+            "tag_name": None,
+            "update_available": False,
+            "newer_release_exists": False,
+            "release_notes": "",
+            "published_at": None,
+            "html_url": None,
+            "bundle_name": None,
+            "bundle_url": None,
+            "checksums_url": None,
+            "install_mode": runtime["install_mode"],
+            "can_apply": False,
+            "block_reason": runtime["block_reason"],
+            "branch": runtime["branch"],
+            "busy": busy,
+            "last_result": last_result,
+            "error": None,
+            "ytdlp": yt_status,
+            "ytdlp_update_available": yt_update_available,
+            "any_update_available": yt_update_available,
+            "can_apply_any": yt_update_available,
+        }
 
     def settings(self):
         destination = export_directory(self.queue.config)
@@ -590,8 +709,21 @@ class Workspace:
             p["backend"]: (p["ok"] if checked else p["installed"]) for p in providers
         }
         audio = self.audio_settings()
+        yt_status = self._youtube_status()
+        with self._update_lock:
+            cached_update = dict(self._update_cache) if self._update_cache is not None else None
+        app_update_available = bool(cached_update and cached_update.get("update_available"))
+        yt_update_available = bool(yt_status.get("update_available"))
         return {
             "version": __version__,
+            "update_checked": cached_update is not None,
+            "update_available": app_update_available,
+            "latest_version": cached_update.get("latest_version") if cached_update else None,
+            "ytdlp_installed": bool(yt_status.get("installed")),
+            "ytdlp_version": yt_status.get("current_version"),
+            "ytdlp_latest_version": yt_status.get("latest_version"),
+            "ytdlp_update_available": yt_update_available,
+            "any_update_available": bool(app_update_available or yt_update_available),
             "destination": str(destination),
             "destination_free": shutil.disk_usage(disk).free if disk else None,
             "work_directory": str(self.queue.root),
@@ -767,6 +899,9 @@ class Server(ThreadingHTTPServer):
         with self.post_lock:
             if self.stopping or self.active_posts or self.workspace.audio.has_pending_audio():
                 return False
+            youtube = getattr(self.workspace, "youtube", None)
+            if isinstance(youtube, ytdlp.YouTubeManager) and youtube.has_active_downloads():
+                return False
             if any(row["state"] in ACTIVE_STATES for row in self.workspace.queue.all()):
                 return False
             self.stopping = True
@@ -774,7 +909,9 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    _QUIET_GET_PATHS = frozenset({"/api/health", "/api/jobs", "/api/settings", "/api/library/chats"})
+    _QUIET_GET_PATHS = frozenset(
+        {"/api/health", "/api/jobs", "/api/settings", "/api/library/chats", "/api/update/status", "/api/youtube/status"}
+    )
 
     def log_request(self, code="-", size="-"):
         # Skip routine 200/304 polling requests so logs/gui-server.log stays small over long sessions.
@@ -782,7 +919,11 @@ class Handler(BaseHTTPRequestHandler):
         if (
             getattr(self, "command", "") == "GET"
             and str(code) in {"200", "304"}
-            and (path in self._QUIET_GET_PATHS or path.startswith("/api/library/audio/"))
+            and (
+                path in self._QUIET_GET_PATHS
+                or path.startswith("/api/library/audio/")
+                or path.startswith("/api/youtube/download/")
+            )
         ):
             return
         super().log_request(code, size)
@@ -844,6 +985,142 @@ class Handler(BaseHTTPRequestHandler):
                 # This handler runs in a request thread, separate from serve_forever.
                 server.shutdown()
             return
+        if parts == ["update", "apply"]:
+            body = self.read_json()
+            target_version = str(body.get("target_version") or "").strip()
+            ytdlp_target = str(body.get("ytdlp_target_version") or "").strip() or None
+            explicit_ytdlp = body.get("update_ytdlp")
+            if explicit_ytdlp is not None and not isinstance(explicit_ytdlp, bool):
+                self.send_json({"error": "잘못된 update_ytdlp 값입니다"}, 400)
+                return
+            if not target_version and explicit_ytdlp is not True and not ytdlp_target:
+                self.send_json({"error": "업데이트할 버전을 지정하세요"}, 400)
+                return
+            if server.workspace.is_busy_for_lifecycle():
+                self.send_json({"error": "update_busy"}, 409)
+                return
+
+            if not target_version:
+                youtube = getattr(server.workspace, "youtube", None)
+                if not isinstance(youtube, ytdlp.YouTubeManager):
+                    self.send_json({"error": "유튜브 엔진 관리자를 사용할 수 없습니다"}, 400)
+                    return
+                with server.post_lock:
+                    if server.stopping:
+                        self.send_json({"error": "서버가 종료 중입니다."}, 503)
+                        return
+                    server.active_posts += 1
+                try:
+                    yt_info = youtube.check_update(timeout=10.0)
+                    if yt_info.get("error"):
+                        self.send_json({"error": str(yt_info["error"])}, 502)
+                        return
+                    if ytdlp_target and yt_info.get("latest_version") != ytdlp_target:
+                        self.send_json({"error": "요청한 yt-dlp 버전이 최신 안전 버전과 일치하지 않습니다"}, 409)
+                        return
+                    try:
+                        yt_updated = youtube.update_binary(
+                            target_version=ytdlp_target or yt_info.get("latest_version")
+                        )
+                    except BlockingIOError:
+                        self.send_json({"error": "update_busy"}, 409)
+                        return
+                    except (ValueError, RuntimeError) as exc:
+                        self.send_json({"error": str(exc)}, 400)
+                        return
+                    except OSError as exc:
+                        self.send_json({"error": str(exc)}, 502)
+                        return
+                    self.send_json({
+                        "ok": True,
+                        "target_version": None,
+                        "ytdlp_updated": True,
+                        "ytdlp_version": yt_updated.get("current_version"),
+                        "restarting": False,
+                        "status": server.workspace.update_status(),
+                    })
+                finally:
+                    with server.post_lock:
+                        server.active_posts -= 1
+                return
+
+            info = server.workspace.check_update(timeout=10.0)
+            if info.get("error"):
+                self.send_json({"error": str(info["error"])}, 502)
+                return
+            if not info.get("update_available") or info.get("latest_version") != target_version:
+                self.send_json({"error": "요청한 버전이 최신 릴리스와 일치하지 않습니다"}, 409)
+                return
+            if not info.get("can_apply"):
+                self.send_json({"error": str(info.get("block_reason") or "update_blocked")}, 409)
+                return
+            try:
+                staged = updater.stage_verified_bundle(ROOT, info)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, 400)
+                return
+            except OSError as exc:
+                self.send_json({"error": str(exc)}, 502)
+                return
+
+            yt_info = info.get("ytdlp") if isinstance(info.get("ytdlp"), dict) else {}
+            want_ytdlp = (explicit_ytdlp is True) or (
+                explicit_ytdlp is None and bool(yt_info.get("update_available"))
+            )
+            yt_updated = None
+            youtube = getattr(server.workspace, "youtube", None)
+            if want_ytdlp and isinstance(youtube, ytdlp.YouTubeManager):
+                try:
+                    yt_updated = youtube.update_binary(
+                        target_version=ytdlp_target or yt_info.get("latest_version")
+                    )
+                except BlockingIOError:
+                    shutil.rmtree(staged.staging_dir, ignore_errors=True)
+                    self.send_json({"error": "update_busy"}, 409)
+                    return
+                except (ValueError, RuntimeError) as exc:
+                    shutil.rmtree(staged.staging_dir, ignore_errors=True)
+                    self.send_json({"error": str(exc)}, 400)
+                    return
+                except OSError as exc:
+                    shutil.rmtree(staged.staging_dir, ignore_errors=True)
+                    self.send_json({"error": str(exc)}, 502)
+                    return
+
+            if not server.begin_shutdown():
+                shutil.rmtree(staged.staging_dir, ignore_errors=True)
+                self.send_json({"error": "update_busy"}, 409)
+                return
+            try:
+                updater.spawn_detached_updater(
+                    staged,
+                    root=ROOT,
+                    server_pid=os.getpid(),
+                    port=server.server_port,
+                    from_version=__version__,
+                    state_dir=server.workspace.queue.root,
+                )
+            except (OSError, ValueError, RuntimeError) as exc:
+                shutil.rmtree(staged.staging_dir, ignore_errors=True)
+                with server.post_lock:
+                    server.stopping = False
+                self.send_json({"error": str(exc)}, 500)
+                return
+            try:
+                self.send_json({
+                    "ok": True,
+                    "target_version": target_version,
+                    "ytdlp_updated": yt_updated is not None,
+                    "ytdlp_version": (
+                        yt_updated.get("current_version")
+                        if yt_updated is not None
+                        else yt_info.get("current_version")
+                    ),
+                    "restarting": True,
+                })
+            finally:
+                server.shutdown()
+            return
         with server.post_lock:
             if server.stopping:
                 self.send_json({"error": "서버가 종료 중입니다."}, 503)
@@ -876,6 +1153,49 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("저장 위치 또는 최종 정리 모델을 지정하세요")
             self.send_json(ws.settings())
+        elif method == "GET" and parts == ["update", "status"]:
+            self.send_json(ws.update_status())
+        elif method == "POST" and parts == ["update", "check"]:
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            self.send_json(ws.check_update(timeout=8.0))
+        elif method == "POST" and parts == ["update", "dismiss"]:
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            updater.dismiss_update_status(ROOT)
+            self.send_json({"ok": True})
+        elif method == "GET" and parts == ["youtube", "status"]:
+            self.send_json(ws.youtube.status())
+        elif method == "POST" and parts == ["youtube", "check-update"]:
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            self.send_json(ws.youtube.check_update(timeout=8.0))
+        elif method == "POST" and parts == ["youtube", "update"]:
+            body = self.read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+            target_version = str(body.get("target_version") or "").strip() or None
+            self.send_json(ws.youtube.update_binary(target_version=target_version))
+        elif method == "POST" and parts == ["youtube", "rollback"]:
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            self.send_json(ws.youtube.rollback_binary())
+        elif method == "POST" and parts == ["youtube", "probe"]:
+            body = self.read_json()
+            self.send_json(ytdlp.probe_youtube_video(str(body.get("url") or ""), root=ws.youtube.root))
+        elif method == "POST" and parts == ["youtube", "download"]:
+            body = self.read_json()
+            self.send_json(
+                ws.youtube.start_download(
+                    str(body.get("id") or ""),
+                    str(body.get("url") or ""),
+                    str(body.get("name") or ""),
+                )
+            )
+        elif method == "GET" and len(parts) == 3 and parts[:2] == ["youtube", "download"]:
+            self.send_json(ws.youtube.get_download(parts[2]))
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["youtube", "download"] and parts[3] == "cancel":
+            if int(self.headers.get("Content-Length") or "0") > 0:
+                self.read_json()
+            self.send_json(ws.youtube.cancel_download(parts[2]))
         elif method == "POST" and parts == ["open-export-dir"]:
             body = self.read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
             target = export_directory(queue.config, create_default=True)
@@ -1079,7 +1399,9 @@ class Handler(BaseHTTPRequestHandler):
             key, role, name = (query[field][0] for field in ("id", "role", "name"))
             self.send_json(queue.upload(key, role, name, self.rfile, int(self.headers["Content-Length"])))
         elif method == "POST" and parts == ["inputs", "discard"]:
-            queue.discard(self.read_json()["id"])
+            discard_id = self.read_json()["id"]
+            ws.youtube.cancel_download(discard_id)
+            queue.discard(discard_id)
             self.send_json({})
         elif method == "POST" and parts == ["jobs", "cleanup"]:
             ids = self.read_json()["ids"]
@@ -1400,6 +1722,8 @@ def _serve(port, state, config):
     with Server(("127.0.0.1", port), workspace, assets) as server:
         Thread(target=workspace.watch, daemon=True).start()
         Thread(target=workspace.index_library, daemon=True).start()
+        if os.environ.get("VIDEOKNOW_DISABLE_AUTO_UPDATE_CHECK") != "1":
+            Thread(target=workspace.check_update_in_background, daemon=True).start()
         if not workspace.embedder.installed:
             print("The document search model is unavailable. Search will use keywords. "
                   "Run python3 scripts/setup_assets.py to install the model.", file=sys.stderr, flush=True)
