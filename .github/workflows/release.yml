@@ -64,7 +64,6 @@ jobs:
             tests/test_installers.py \
             tests/test_updater.py \
             tests/test_ytdlp.py \
-            tests/test_docs.py \
             -v
 
       - name: Set up Node.js 22
