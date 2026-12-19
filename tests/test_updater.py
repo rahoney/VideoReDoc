@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -104,8 +105,12 @@ def _copy_runtime_tree(
 
     pyproject = dest / "pyproject.toml"
     pyproject.write_text(
-        pyproject.read_text(encoding="utf-8").replace(
-            'version = "1.4.2"', f'version = "{version}"', 1
+        re.sub(
+            r'^version = "[^"]+"',
+            f'version = "{version}"',
+            pyproject.read_text(encoding="utf-8"),
+            count=1,
+            flags=re.MULTILINE,
         ),
         encoding="utf-8",
     )
