@@ -490,6 +490,7 @@ class UpdaterUnitTests(unittest.TestCase):
 
         env = dict(os.environ)
         env["VIDEOKNOW_UPDATE_MANIFEST_URL"] = f"{release_base}/latest.json"
+        env["VIDEOKNOW_YTDLP_RELEASE_URL"] = f"{release_base}/missing-ytdlp.json"
         env["VIDEOKNOW_UPDATE_RESTART_CMD_JSON"] = json.dumps(launch_cmd)
         env.pop("VIDEOKNOW_DISABLE_AUTO_UPDATE_CHECK", None)
 

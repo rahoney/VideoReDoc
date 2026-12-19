@@ -940,8 +940,14 @@ def spawn_detached_updater(
         "--state-dir",
         str(state_dir.resolve()),
     ]
-    if verify_python is not None:
-        cmd.extend(["--verify-python", str(verify_python)])
+    effective_verify_python = verify_python
+    if (
+        effective_verify_python is None
+        and not (resolved / ".venv/bin/python").is_file()
+    ):
+        effective_verify_python = Path(sys.executable)
+    if effective_verify_python is not None:
+        cmd.extend(["--verify-python", str(effective_verify_python)])
 
     env_restart = os.environ.get("VIDEOKNOW_UPDATE_RESTART_CMD_JSON", "").strip()
     if restart_cmd is not None:
