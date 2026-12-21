@@ -417,8 +417,12 @@ vrd search library/seminar "timeout"
 
 ---
 
+## Support
+
+If VideoReDoc helps your workflow, you can support development via [GitHub Sponsors](https://github.com/sponsors/rahoney), [Ko-fi](https://ko-fi.com/wikihoney) (international), or [Ctee](https://ctee.kr/place/wikihoney) (Korea).
+
 ## License
 
-VideoReDoc is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
+© 2026 rahoney. VideoReDoc is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
 
 External models and runtime binaries downloaded at install time by [setup_assets.py](scripts/setup_assets.py) (`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`) are not bundled in this repository and remain subject to their respective upstream licenses. The same applies to the Qwen3-TTS, MLX and PyTorch. The reference voices in `videoknow/voices/` are synthetic voices designed with Qwen3-TTS VoiceDesign, not recordings of real people.

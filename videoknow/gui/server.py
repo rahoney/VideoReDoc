@@ -32,7 +32,7 @@ from ..config import (
 )
 from ..custom_ai import (
     custom_provider_by_backend, custom_providers, delete_custom_provider,
-    list_custom_provider_configs, save_custom_provider,
+    discover_local_models, list_custom_provider_configs, save_custom_provider,
 )
 from ..delivery import MarkdownExportUnavailable, _document_files, check_markdown_export_runtime, manifest_role_files
 from ..document_notes import reader_note
@@ -1249,6 +1249,9 @@ class Handler(BaseHTTPRequestHandler):
               and parts[5] == "delete" and parts[4].isdigit()):
             ws.chat_store.remove_attachment(parts[2], int(parts[4]))
             self.send_json({"ok": True})
+        elif method == "GET" and parts == ["local-models"]:
+            refresh = query.get("refresh", ["0"])[0] == "1"
+            self.send_json(discover_local_models(force=refresh))
         elif method == "GET" and parts == ["library", "bundles"]:
             self.send_json(ws.chat_store.list_bundles())
         elif method == "POST" and parts == ["library", "bundles"]:
@@ -1298,12 +1301,38 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(share_send(target, conf, title=str(body.get("title") or ""), markdown=markdown, audio=audio))
             except ShareError as exc:
                 raise RuntimeError(str(exc)) from None
+        elif method == "POST" and parts == ["library", "chats", "save-temp"]:
+            body = self.read_json(limit=2_000_000)
+            saved = ws.chat_store.save_ephemeral_thread(
+                title=str(body.get("title") or ""),
+                profile=str(body.get("profile") or queue.synthesis_profile()),
+                effort=str(body.get("effort") or "medium").lower(),
+                scope=str(body.get("scope") or "all"),
+                web_mode=str(body.get("web_mode") or "auto").lower(),
+                messages=body.get("messages") if isinstance(body.get("messages"), list) else [],
+            )
+            self.send_json(saved)
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "undo":
             before_audio = ws.chat_store.thread_audio_keys(parts[2])
             kept = ws.chat_store.undo_question(parts[2], str(self.read_json().get("message_id") or ""))
             keep_audio = ws.chat_store.referenced_audio_keys()
             ws.audio.prune(keep_audio, cancel=before_audio - keep_audio)
             self.send_json({"thread_exists": kept})
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "rename":
+            body = self.read_json()
+            self.send_json(ws.chat_store.rename_thread(parts[2], str(body.get("title") or "")))
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "replace":
+            body = self.read_json()
+            before_audio = ws.chat_store.thread_audio_keys(parts[2])
+            result = ws.chat_store.replace_from(
+                parts[2],
+                str(body.get("message_id") or ""),
+                keep_copy=bool(body.get("keep_copy")),
+                copy_suffix=str(body.get("copy_suffix") or "(수정 전)"),
+            )
+            keep_audio = ws.chat_store.referenced_audio_keys()
+            ws.audio.prune(keep_audio, cancel=before_audio - keep_audio)
+            self.send_json(result)
         elif method == "POST" and parts == ["library", "audio"]:
             body = self.read_json(limit=131_072)
             self.send_json(ws.audio.request(body.get("script"), engine="local" if body.get("engine") == "local" else None))
@@ -1341,7 +1370,8 @@ class Handler(BaseHTTPRequestHandler):
             profile = str(body.get("profile") or queue.synthesis_profile())
             effort = str(body.get("effort") or "medium").lower()
             web_mode = str(body.get("web_mode") or "auto").lower()
-            thread_id = str(body.get("thread_id") or "").strip() or None
+            ephemeral = bool(body.get("ephemeral"))
+            thread_id = None if ephemeral else (str(body.get("thread_id") or "").strip() or None)
             history = body.get("history") if isinstance(body.get("history"), list) else []
             doc_ids = body.get("doc_ids") if isinstance(body.get("doc_ids"), list) else None
             output_language = str(body.get("output_language") or "en")
@@ -1355,7 +1385,7 @@ class Handler(BaseHTTPRequestHandler):
                 export_roots=queue.export_roots(),
                 dest_to_job_id=ws._dest_to_job_id(),
                 export_dir=export_dir,
-                chat_store=ws.chat_store,
+                chat_store=None if ephemeral else ws.chat_store,
                 thread_id=thread_id,
                 history=history,
                 profile=profile,

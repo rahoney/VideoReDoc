@@ -10,7 +10,7 @@ import sys
 import tomllib
 from typing import Any
 
-from .custom_ai import custom_providers
+from .custom_ai import custom_providers, local_provider_by_profile
 from .paths import ROOT as ROOT
 from .storage import atomic_text
 
@@ -132,6 +132,9 @@ def chat_model(profile: str) -> tuple[str, str, str, str]:
     models = all_chat_models()
     if profile in models:
         return models[profile]
+    local = local_provider_by_profile(profile)
+    if local is not None:
+        return (f"Local · {local.name} · Default", profile, local.model, "low")
     return synthesis_model(profile)
 
 
@@ -148,6 +151,8 @@ def synthesis_provider_label(profile: str) -> str:
     _, backend, _, _ = chat_model(profile)
     if backend.startswith("custom:"):
         return "Custom API"
+    if backend.startswith("local:"):
+        return "Local LLM"
     return SYNTHESIS_PROVIDER_LABELS.get(backend, backend)
 SYNTHESIS_PROFILE_UPDATES = {
     "codex-terra": "codex-terra-medium",

@@ -31,7 +31,13 @@ from .config import (
     chat_model,
     output_language_names,
 )
-from .custom_ai import CustomApiError, custom_provider_by_backend, stream_custom_api_text
+from .custom_ai import (
+    CustomApiError,
+    custom_provider_by_backend,
+    local_provider_by_profile,
+    provider_supports_feature,
+    stream_custom_api_text,
+)
 from .delivery import manifest_role_files
 from .embedding import MODEL_NAME, Embedder
 from .pipeline.encoding import CACHE_BREAK
@@ -723,8 +729,14 @@ class ChatStore:
                 web_sources TEXT NOT NULL DEFAULT '[]',
                 artifacts TEXT NOT NULL DEFAULT '[]',
                 route TEXT NOT NULL DEFAULT '',
+                metrics TEXT NOT NULL DEFAULT '{}',
                 created REAL NOT NULL
             )""")
+            msg_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()
+            }
+            if "metrics" not in msg_cols:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN metrics TEXT NOT NULL DEFAULT '{}'")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_msg_thread ON chat_messages(thread_id, created)")
             # Files and links attached to one conversation; only their text is kept, and it goes with the conversation.
             conn.execute("""CREATE TABLE IF NOT EXISTS chat_attachments (
@@ -779,6 +791,11 @@ class ChatStore:
                     d[col] = json.loads(d[col] or "[]")
                 except ValueError:
                     d[col] = []
+            try:
+                parsed_metrics = json.loads(d.get("metrics") or "{}")
+                d["metrics"] = parsed_metrics if isinstance(parsed_metrics, dict) else {}
+            except ValueError:
+                d["metrics"] = {}
             messages.append(d)
         return {**dict(thread), "messages": messages, "attachments": [_attachment_info(a) for a in files]}
 
@@ -837,6 +854,7 @@ class ChatStore:
         web_sources: list[dict] | None = None,
         artifacts: list[dict] | None = None,
         route: str = "",
+        metrics: dict | None = None,
         summary: str | None = None,
         reply_to: str | None = None,
     ) -> str:
@@ -845,8 +863,10 @@ class ChatStore:
         now = time.time()
         with self._conn() as conn, conn:
             added = conn.execute(
-                """INSERT INTO chat_messages(id, thread_id, role, content, sources, web_sources, artifacts, route, created)
-                   SELECT ?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM chat_messages WHERE id = ?)""",
+                """INSERT INTO chat_messages(
+                       id, thread_id, role, content, sources, web_sources, artifacts, route, metrics, created
+                   )
+                   SELECT ?,?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM chat_messages WHERE id = ?)""",
                 (
                     msg_id,
                     thread_id,
@@ -856,6 +876,7 @@ class ChatStore:
                     json.dumps(web_sources or [], ensure_ascii=False),
                     json.dumps(artifacts or [], ensure_ascii=False),
                     route,
+                    json.dumps(metrics or {}, ensure_ascii=False),
                     now,
                     reply_to,
                     reply_to,
@@ -894,6 +915,150 @@ class ChatStore:
                 with suppress(sqlite3.OperationalError):
                     conn.execute("VACUUM")
             return not gone
+
+    def rename_thread(self, thread_id: str, title: str) -> dict:
+        clean = re.sub(r"\s+", " ", title).strip()[:60]
+        if not clean:
+            raise ValueError("대화 이름을 입력하세요")
+        with self._conn() as conn, conn:
+            cur = conn.execute("UPDATE chat_threads SET title=? WHERE id=?", (clean, thread_id))
+            if cur.rowcount == 0:
+                raise FileNotFoundError("대화를 찾을 수 없습니다")
+            row = conn.execute(
+                """SELECT t.*, (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id) AS message_count
+                   FROM chat_threads t WHERE t.id = ?""",
+                (thread_id,),
+            ).fetchone()
+        return dict(row)
+
+    def replace_from(
+        self,
+        thread_id: str,
+        message_id: str,
+        *,
+        keep_copy: bool = False,
+        copy_suffix: str = "(수정 전)",
+    ) -> dict:
+        """Remove a user question and all subsequent messages so it can be re-sent.
+
+        When `keep_copy` is true and later turns follow this turn, preserves the original
+        thread (with messages and attachments) as a backup copy before truncating.
+        """
+        now = time.time()
+        backup_id: str | None = None
+        with self._conn() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            thread = conn.execute("SELECT * FROM chat_threads WHERE id = ?", (thread_id,)).fetchone()
+            if thread is None:
+                raise FileNotFoundError("대화를 찾을 수 없습니다")
+            rows = conn.execute(
+                "SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created, rowid",
+                (thread_id,),
+            ).fetchall()
+            idx = next((i for i, r in enumerate(rows) if r["id"] == message_id), None)
+            if idx is None or rows[idx]["role"] != "user":
+                raise ValueError("수정할 질문을 찾을 수 없습니다. 대화를 다시 열어 확인하세요")
+            if keep_copy and idx + 2 < len(rows):
+                backup_id = uuid.uuid4().hex
+                suffix = re.sub(r"\s+", " ", copy_suffix).strip()[:20] or "(수정 전)"
+                max_base = max(1, 60 - len(suffix) - 1)
+                backup_title = f"{str(thread['title'])[:max_base]} {suffix}"
+                conn.execute(
+                    """INSERT INTO chat_threads(id, title, profile, effort, scope, web_mode, summary, created, updated)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (
+                        backup_id,
+                        backup_title,
+                        thread["profile"],
+                        thread["effort"],
+                        thread["scope"],
+                        thread["web_mode"],
+                        thread["summary"],
+                        thread["created"],
+                        float(thread["updated"]) - 0.001,
+                    ),
+                )
+                for row in rows:
+                    conn.execute(
+                        """INSERT INTO chat_messages(
+                               id, thread_id, role, content, sources, web_sources, artifacts, route, metrics, created
+                           ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                        (
+                            uuid.uuid4().hex,
+                            backup_id,
+                            row["role"],
+                            row["content"],
+                            row["sources"],
+                            row["web_sources"],
+                            row["artifacts"],
+                            row["route"],
+                            row["metrics"],
+                            row["created"],
+                        ),
+                    )
+                for att in conn.execute(
+                    "SELECT * FROM chat_attachments WHERE thread_id = ? ORDER BY num", (thread_id,)
+                ).fetchall():
+                    conn.execute(
+                        """INSERT INTO chat_attachments(thread_id, num, kind, name, url, text, created)
+                           VALUES(?,?,?,?,?,?,?)""",
+                        (backup_id, att["num"], att["kind"], att["name"], att["url"], att["text"], att["created"]),
+                    )
+            conn.executemany("DELETE FROM chat_messages WHERE id = ?", [(row["id"],) for row in rows[idx:]])
+            conn.execute("UPDATE chat_threads SET summary='', updated=? WHERE id=?", (now, thread_id))
+        return {"ok": True, "backup_thread_id": backup_id}
+
+    def save_ephemeral_thread(
+        self,
+        *,
+        title: str,
+        profile: str,
+        effort: str,
+        scope: str,
+        web_mode: str = "auto",
+        messages: list[dict],
+    ) -> dict:
+        """Persist a temporary conversation's messages into a new saved thread."""
+        valid = [
+            m for m in messages
+            if isinstance(m, dict)
+            and m.get("role") in ("user", "assistant")
+            and str(m.get("content") or "").strip()
+        ]
+        if not valid:
+            raise ValueError("저장할 대화 내용이 없습니다")
+        first_user = next((str(m.get("content") or "").strip() for m in valid if m["role"] == "user"), "")
+        clean_title = re.sub(r"\s+", " ", (title or first_user or "임시 대화")).strip()[:60] or "임시 대화"
+        eff = effort if effort in _VALID_EFFORTS else "medium"
+        wmode = web_mode if web_mode in _VALID_WEB_MODES else "auto"
+        scope_val = (scope or "all")[:4000]
+        tid = uuid.uuid4().hex
+        now = time.time()
+        with self._conn() as conn, conn:
+            conn.execute(
+                """INSERT INTO chat_threads(id, title, profile, effort, scope, web_mode, summary, created, updated)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (tid, clean_title, profile, eff, scope_val, wmode, "", now, now),
+            )
+            for idx, msg in enumerate(valid):
+                conn.execute(
+                    """INSERT INTO chat_messages(
+                           id, thread_id, role, content, sources, web_sources, artifacts, route, metrics, created
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        uuid.uuid4().hex,
+                        tid,
+                        msg["role"],
+                        str(msg.get("content") or "").strip(),
+                        json.dumps(msg.get("sources") or [], ensure_ascii=False),
+                        json.dumps(msg.get("web_sources") or [], ensure_ascii=False),
+                        json.dumps(msg.get("artifacts") or [], ensure_ascii=False),
+                        str(msg.get("route") or ""),
+                        json.dumps(msg.get("metrics") or {}, ensure_ascii=False),
+                        now + idx * 0.001,
+                    ),
+                )
+        return self.get_thread(tid)
 
     def thread_audio_keys(self, thread_id: str) -> set[str]:
         with self._conn() as conn:
@@ -2280,10 +2445,10 @@ def ask_chat_model(profile: str, system: str, text: str) -> str:
     """One short answer from a chat model, without tools or web search."""
     _, backend, model, _ = chat_model(profile)
     messages = [{"role": "user", "content": text}]
-    if backend.startswith("custom:"):
-        provider = custom_provider_by_backend(backend)
+    if backend.startswith(("custom:", "local:")):
+        provider = custom_provider_by_backend(backend) if backend.startswith("custom:") else local_provider_by_profile(backend)
         if provider is None:
-            raise RuntimeError("설정된 커스텀 API 모델을 찾을 수 없습니다.")
+            raise RuntimeError("설정된 커스텀 API 또는 로컬 모델을 찾을 수 없습니다.")
         return "".join(chunk for chunk in stream_custom_api_text(provider, messages, system=system, effort="low") if isinstance(chunk, str))
     answer = ""
     for event in _stream_cli_events(backend, model, "low", system, messages):
@@ -2498,6 +2663,13 @@ def stream_library_chat(
     and 'replace' sets the whole answer text."""
     eff = effort if effort in _VALID_EFFORTS else "medium"
     wmode = web_mode if web_mode in _VALID_WEB_MODES else "auto"
+    started_at = time.monotonic()
+    first_delta_at: float | None = None
+    steps_seen: list[str] = []
+
+    def _note_stage(stage_name: str) -> None:
+        if stage_name in ("searching_docs", "searching_web", "reasoning", "writing") and stage_name not in steps_seen:
+            steps_seen.append(stage_name)
     if task and task not in CHAT_TASKS:
         raise ValueError(f"알 수 없는 만들기 항목입니다: {task}")
     task_prompt = CHAT_TASKS.get(task, "")
@@ -2549,10 +2721,13 @@ def stream_library_chat(
     provider = None
     if backend.startswith("custom:"):
         provider = custom_provider_by_backend(backend)
+    elif backend.startswith("local:"):
+        provider = local_provider_by_profile(backend)
     tools_ok = (
         provider is not None
         and provider.api_format == "openai"
         and (provider.base_url, provider.model) not in _PROVIDERS_WITHOUT_TOOLS
+        and provider_supports_feature(provider, "tools")
     )
 
     hits: list[dict] = []
@@ -2651,9 +2826,9 @@ def stream_library_chat(
     full_chunks: list[str] = []
     try:
         yield {"type": "status", "stage": "thinking"}
-        if backend.startswith("custom:"):
+        if backend.startswith(("custom:", "local:")):
             if provider is None:
-                raise RuntimeError("설정된 커스텀 API 모델을 찾을 수 없습니다.")
+                raise RuntimeError("설정된 커스텀 API 또는 로컬 모델을 찾을 수 없습니다.")
             tools: list[dict] = []
             if tools_ok and intent["check_docs"]:
                 if docs_level != "yes" and documents:
@@ -2683,12 +2858,16 @@ def stream_library_chat(
                                     continue
                                 if stage != "writing":
                                     stage = "writing"
+                                    _note_stage(stage)
                                     yield {"type": "status", "stage": stage}
+                                if first_delta_at is None:
+                                    first_delta_at = time.monotonic()
                                 full_chunks.append(item)
                                 yield {"type": "delta", "text": item}
                             elif item["type"] == "reasoning":
                                 if not stage:
                                     stage = "reasoning"
+                                    _note_stage(stage)
                                     yield {"type": "status", "stage": stage}
                                 progress = tick(item["chars"])
                                 if progress:
@@ -2719,12 +2898,14 @@ def stream_library_chat(
                     yield {"type": "replace", "text": ""}
                 for name, text in _tool_queries(calls):
                     if name == "search_documents":
+                        _note_stage("searching_docs")
                         yield {"type": "status", "stage": "searching_docs"}
                         found = index.passages(text)
                         docs_empty = not found
                         tool_searched = True
                         _merge_hits(hits, found)
                     else:
+                        _note_stage("searching_web")
                         yield {"type": "status", "stage": "searching_web"}
                         find_web(text)
                 for event in context_events():
@@ -2738,10 +2919,16 @@ def stream_library_chat(
             for ev in _stream_cli_events(
                 backend, model, eff, system, messages, allow_web=(wmode != "off")
             ):
+                if ev.get("type") == "status":
+                    _note_stage(str(ev.get("stage") or ""))
                 if ev.get("type") == "replace":
                     full_chunks.clear()
                 if ev.get("type") in ("delta", "replace"):
-                    full_chunks.append(str(ev.get("text") or ""))
+                    txt = str(ev.get("text") or "")
+                    if txt and first_delta_at is None:
+                        first_delta_at = time.monotonic()
+                        _note_stage("writing")
+                    full_chunks.append(txt)
                 yield ev
 
         final_text = "".join(full_chunks)
@@ -2751,6 +2938,18 @@ def stream_library_chat(
             for event in context_events():
                 route_label = event.get("route", route_label)
                 yield event
+        if "docs" in route_label:
+            _note_stage("searching_docs")
+        if "web" in route_label:
+            _note_stage("searching_web")
+        metrics = {
+            "ttft_ms": round((first_delta_at - started_at) * 1000) if first_delta_at is not None else None,
+            "total_ms": round((time.monotonic() - started_at) * 1000),
+            "chars": len(final_text),
+            "steps": steps_seen,
+            "profile": profile,
+            "effort": eff,
+        }
         artifacts = save_chat_artifacts(final_text, export_dir) if export_dir is not None else []
         if artifacts:
             yield {"type": "artifacts", "files": artifacts}
@@ -2763,9 +2962,11 @@ def stream_library_chat(
                 web_sources=_public_web_sources(web_hits),
                 artifacts=artifacts,
                 route=route_label,
+                metrics=metrics,
                 summary=new_summary,
                 reply_to=question_id,
             )
+        yield {"type": "metrics", "metrics": metrics}
         yield {"type": "done"}
     except (CustomApiError, RuntimeError, OSError, ValueError, HTTPException) as exc:
         yield {"type": "error", "error": str(exc)}

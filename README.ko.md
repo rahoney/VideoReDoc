@@ -450,13 +450,14 @@ vrd search library/seminar "타임아웃"
 | `--ko-correction` | `false` | 한국어 STT 의심 구간에 대한 추가 텍스트 교정 활성화 |
 
 *(별칭: `videoredoc`, `vrd document ...`, `python -m videoknow ...` 모두 동일하게 지원됩니다.)*
-
 </details>
-
 ---
+## 후원
+
+VideoReDoc이 도움이 되셨다면 [GitHub Sponsors](https://github.com/sponsors/rahoney), [Ctee](https://ctee.kr/place/wikihoney)(국내), [Ko-fi](https://ko-fi.com/wikihoney)(해외)로 개발을 후원하실 수 있습니다.
 
 ## 라이선스
 
-VideoReDoc은 **GNU Affero General Public License v3.0 (AGPL-3.0)** 을 따릅니다. 전문은 [LICENSE](LICENSE)를 참고하세요.
+© 2026 rahoney. VideoReDoc은 **GNU Affero General Public License v3.0 (AGPL-3.0)** 을 따릅니다. 전문은 [LICENSE](LICENSE)를 참고하세요.
 
 설치 시 [setup_assets.py](scripts/setup_assets.py)로 내려받는 외부 모델·런타임(`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`)은 본 저장소에 포함되지 않으며, 각 배포처의 원래 라이선스를 따릅니다. 기본 설치하는 Qwen3-TTS 모델과 MLX, PyTorch도 마찬가지입니다. `videoknow/voices/`의 기준 목소리는 Qwen3-TTS VoiceDesign으로 설계한 합성 음성이며 실존 인물의 녹음이 아닙니다.
