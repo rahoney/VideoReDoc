@@ -84,6 +84,8 @@ export type ChatAttachment = {
   url: string
   chars: number
   preview: string
+  /** Present only for in-memory ephemeral chat attachments before saving. */
+  text?: string
 }
 export type ChatBundle = {
   id: string
@@ -341,6 +343,7 @@ export async function streamLibraryChat(
     output_language: string
     task?: string
     ephemeral?: boolean
+    attachments?: { num: number; kind: 'file' | 'link'; name: string; url: string; text: string }[]
   },
   onEvent: (event: ChatStreamEvent) => void,
   signal?: AbortSignal,

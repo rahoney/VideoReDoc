@@ -1017,8 +1017,9 @@ class ChatStore:
         scope: str,
         web_mode: str = "auto",
         messages: list[dict],
+        attachments: list[dict] | None = None,
     ) -> dict:
-        """Persist a temporary conversation's messages into a new saved thread."""
+        """Persist a temporary conversation's messages and attachments into a new saved thread."""
         valid = [
             m for m in messages
             if isinstance(m, dict)
@@ -1040,6 +1041,27 @@ class ChatStore:
                    VALUES(?,?,?,?,?,?,?,?,?)""",
                 (tid, clean_title, profile, eff, scope_val, wmode, "", now, now),
             )
+            used_nums: set[int] = set()
+            next_num = 1
+            for att in (attachments or [])[:attach.MAX_PER_THREAD]:
+                if not isinstance(att, dict):
+                    continue
+                text = str(att.get("text") or "")[:attach.MAX_TEXT_CHARS]
+                name = str(att.get("name") or "").strip()[:200]
+                if not name or not text:
+                    continue
+                raw_num = att.get("num")
+                num = raw_num if isinstance(raw_num, int) and raw_num > 0 and raw_num not in used_nums else next_num
+                while num in used_nums:
+                    num += 1
+                used_nums.add(num)
+                next_num = max(next_num, num + 1)
+                kind = "link" if att.get("kind") == "link" else "file"
+                url = str(att.get("url") or "")[:2000]
+                conn.execute(
+                    "INSERT INTO chat_attachments(thread_id, num, kind, name, url, text, created) VALUES(?,?,?,?,?,?,?)",
+                    (tid, num, kind, name, url, text, now),
+                )
             for idx, msg in enumerate(valid):
                 conn.execute(
                     """INSERT INTO chat_messages(
@@ -2656,6 +2678,7 @@ def stream_library_chat(
     task: str = "",
     instructions: str = "",
     scope: str | None = None,
+    extra_attachments: list[dict] | None = None,
 ) -> Iterator[dict]:
     """Yield SSE events: thread -> route -> sources -> web_sources -> delta... -> artifacts -> done.
 
@@ -2704,7 +2727,11 @@ def stream_library_chat(
             existing_summary = thread_meta.get("summary", "")
         question_id = chat_store.append_message(thread_meta["id"], role="user", content=query.strip())
         yield {"type": "thread", "thread": thread_meta, "message_id": question_id}
-    attached_files = chat_store.attachments(thread_meta["id"]) if chat_store is not None and thread_meta else []
+    attached_files = (
+        chat_store.attachments(thread_meta["id"])
+        if chat_store is not None and thread_meta
+        else list(extra_attachments or [])
+    )
 
     intent = classify_chat_intent(
         query,

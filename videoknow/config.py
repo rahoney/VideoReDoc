@@ -84,6 +84,7 @@ SYNTHESIS_PROVIDER_LABELS = {
 CHAT_EXTRA_MODELS = {
     "codex-luna": ("Codex · GPT-6 Luna · Low", "codex", "gpt-6-luna", "low"),
     "gemini-carbon": ("Antigravity · Gemini 4 Carbon · Low", "agy", "gemini-4-carbon-low", "low"),
+    "gemini-helium": ("Antigravity · Gemini Helium · Low", "agy", "gemini-helium-low", "low"),
     "claude-haiku": ("Claude · Haiku 5.5 · Low", "claude", "claude-haiku-5-5", "low"),
 }
 _CHAT_BUILTIN_ORDER = (
@@ -93,6 +94,7 @@ _CHAT_BUILTIN_ORDER = (
     "gemini-carbon",
     "gemini-neon-low",
     "gemini-hydrogen-medium",
+    "gemini-helium",
     "claude-opus-low",
     "claude-sonnet",
     "claude-haiku",

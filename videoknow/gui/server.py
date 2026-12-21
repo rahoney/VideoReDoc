@@ -300,7 +300,19 @@ class Workspace:
         return {"result": result, "settings": self.settings()}
 
     def attach_to(self, thread_id, options, **attachment):
-        """Attach to a conversation; to 'new', open one first, only now that the file has been read."""
+        """Attach to a conversation; to 'new', open one first; to 'temp', return extracted text without saving."""
+        if thread_id == "temp":
+            text = str(attachment.get("text") or "")
+            return {
+                "num": 0,
+                "kind": str(attachment.get("kind") or "file"),
+                "name": str(attachment.get("name") or "")[:200],
+                "url": str(attachment.get("url") or ""),
+                "chars": len(text),
+                "preview": re.sub(r"\s+", " ", text[:280]).strip(),
+                "text": text,
+                "thread": None,
+            }
         thread = None
         if thread_id == "new":
             thread = self.chat_store.create_thread(
@@ -1302,7 +1314,7 @@ class Handler(BaseHTTPRequestHandler):
             except ShareError as exc:
                 raise RuntimeError(str(exc)) from None
         elif method == "POST" and parts == ["library", "chats", "save-temp"]:
-            body = self.read_json(limit=2_000_000)
+            body = self.read_json(limit=8_000_000)
             saved = ws.chat_store.save_ephemeral_thread(
                 title=str(body.get("title") or ""),
                 profile=str(body.get("profile") or queue.synthesis_profile()),
@@ -1310,6 +1322,7 @@ class Handler(BaseHTTPRequestHandler):
                 scope=str(body.get("scope") or "all"),
                 web_mode=str(body.get("web_mode") or "auto").lower(),
                 messages=body.get("messages") if isinstance(body.get("messages"), list) else [],
+                attachments=body.get("attachments") if isinstance(body.get("attachments"), list) else None,
             )
             self.send_json(saved)
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "undo":
@@ -1363,7 +1376,7 @@ class Handler(BaseHTTPRequestHandler):
                 visual=(previewable and not download_flag),
             )
         elif method == "POST" and parts == ["library", "chat"]:
-            body = self.read_json()
+            body = self.read_json(limit=8_000_000)
             q = str(body.get("query") or "").strip()
             if not q:
                 raise ValueError("질문 내용을 입력하세요")
@@ -1378,6 +1391,23 @@ class Handler(BaseHTTPRequestHandler):
             task = str(body.get("task") or "")
             if task and task not in CHAT_TASKS:
                 raise ValueError("알 수 없는 만들기 항목입니다")
+            extra_attachments: list[dict] = []
+            if ephemeral and isinstance(body.get("attachments"), list):
+                for idx, raw_att in enumerate(body["attachments"][:attach.MAX_PER_THREAD], start=1):
+                    if not isinstance(raw_att, dict):
+                        continue
+                    att_text = str(raw_att.get("text") or "")[:attach.MAX_TEXT_CHARS]
+                    att_name = str(raw_att.get("name") or "").strip()[:200]
+                    if not att_name or not att_text:
+                        continue
+                    att_num = raw_att.get("num")
+                    extra_attachments.append({
+                        "num": att_num if isinstance(att_num, int) and att_num > 0 else idx,
+                        "kind": "link" if raw_att.get("kind") == "link" else "file",
+                        "name": att_name,
+                        "url": str(raw_att.get("url") or "")[:2000],
+                        "text": att_text,
+                    })
             export_dir = export_directory(queue.config, create_default=True)
             events = stream_library_chat(
                 ws.search_index,
@@ -1396,6 +1426,7 @@ class Handler(BaseHTTPRequestHandler):
                 task=task,
                 instructions=queue.chat_instructions(),
                 scope=str(body.get("scope") or "") or None,
+                extra_attachments=extra_attachments or None,
             )
             # A chat about chosen documents must not send the others to the AI.
             self.send_sse(events if doc_ids else ws.describe_videos_after(events, profile))

@@ -868,6 +868,7 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
   // The conversation attachments go to; a ref, so files dropped together all reach the one the first opened.
   const attachThread = useRef<string | null>(null)
   const attachEpoch = useRef(0)
+  const tempAttachNum = useRef(0)
   const [input, setInput] = useState(() => chatDrafts.get('new') ?? '')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [streaming, setStreaming] = useState(false)
@@ -1004,13 +1005,18 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     if (streaming) return
     if (ephemeral) {
       if (messages.length > 0) return
+      attachEpoch.current += 1
+      tempAttachNum.current = 0
       setEphemeral(false)
       setSaveTempError('')
+      setAttachments([])
+      setPending([])
       setInput(chatDrafts.get('new') ?? '')
       return
     }
     attachEpoch.current += 1
     attachThread.current = null
+    tempAttachNum.current = 0
     setThreadId(null)
     setEphemeral(true)
     setSaveTempError('')
@@ -1038,6 +1044,9 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
           route: m.route ?? '',
           metrics: m.metrics ?? {},
         }))
+      const attPayload = attachments
+        .filter(a => a.text)
+        .map(a => ({ num: a.num, kind: a.kind, name: a.name, url: a.url, text: a.text ?? '' }))
       const saved = await api<ChatThreadDetail>('/library/chats/save-temp', {
         title: '',
         profile: activeProfile,
@@ -1045,12 +1054,15 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
         scope: scopeText(scope),
         web_mode: 'auto',
         messages: payload,
+        attachments: attPayload,
       })
       chatDrafts.delete('temp')
+      tempAttachNum.current = 0
       attachThread.current = saved.id
       setEphemeral(false)
       setThreadId(saved.id)
       setMessages(saved.messages.map(m => ({ ...m, saved: true })))
+      setAttachments(saved.attachments ?? [])
       void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
     } catch (err) {
       setSaveTempError(String((err as Error).message ?? err))
@@ -1135,6 +1147,11 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
 
   /** Keep an attachment; one made without a conversation opened it, named after the file until the first question. */
   function attached({ thread, ...added }: AttachResult) {
+    if (ephemeral) {
+      const nextNum = ++tempAttachNum.current
+      setAttachments(prev => [...prev, { ...added, num: nextNum }])
+      return
+    }
     if (thread) {
       attachThread.current = thread.id
       setThreadId(thread.id)
@@ -1150,17 +1167,24 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     const epoch = attachEpoch.current
     const ids = files.map(() => crypto.randomUUID())
     setPending(prev => [...prev, ...files.map((file, i) => ({ id: ids[i], name: file.name }))])
+    let tempCount = attachments.length
     for (const [i, file] of files.entries()) {
       if (attachEpoch.current !== epoch) return
+      if (ephemeral && tempCount >= 20) {
+        setPending(prev => prev.map(p => p.id === ids[i] ? { ...p, error: '한 대화에는 20개까지 첨부할 수 있습니다' } : p))
+        continue
+      }
       if (file.size > ATTACH_MAX_MB * 1024 * 1024) {
         // Refused before sending: a server that stops reading mid-upload looks like a broken connection.
         setPending(prev => prev.map(p => p.id === ids[i] ? { ...p, error: t('attachTooBig', { max: ATTACH_MAX_MB }) } : p))
         continue
       }
       try {
-        const result = await uploadAttachment(attachThread.current ?? 'new', file, attachOptions())
+        const target = ephemeral ? 'temp' : (attachThread.current ?? 'new')
+        const result = await uploadAttachment(target, file, attachOptions())
         if (attachEpoch.current !== epoch) return
         attached(result)
+        tempCount += 1
         setPending(prev => prev.filter(p => p.id !== ids[i]))
       } catch (err) {
         if (attachEpoch.current !== epoch) return
@@ -1171,12 +1195,20 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
 
   async function attachLink(url: string) {
     const epoch = attachEpoch.current
-    const result = await api<AttachResult>('/library/chats/' + (attachThread.current ?? 'new') + '/link', { url, ...attachOptions() })
+    if (ephemeral && attachments.length >= 20) {
+      throw new Error('한 대화에는 20개까지 첨부할 수 있습니다')
+    }
+    const target = ephemeral ? 'temp' : (attachThread.current ?? 'new')
+    const result = await api<AttachResult>('/library/chats/' + target + '/link', { url, ...attachOptions() })
     if (attachEpoch.current !== epoch) return
     attached(result)
   }
 
   async function removeAttachment(num: number) {
+    if (ephemeral) {
+      setAttachments(prev => prev.filter(a => a.num !== num))
+      return
+    }
     if (!threadId) return
     try {
       await api('/library/chats/' + threadId + '/attachments/' + num + '/delete', {})
@@ -1277,6 +1309,9 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
           output_language: lang,
           task: opts?.task,
           ephemeral: ephemeral || undefined,
+          attachments: ephemeral && attachments.length
+            ? attachments.filter(a => a.text).map(a => ({ num: a.num, kind: a.kind, name: a.name, url: a.url, text: a.text ?? '' }))
+            : undefined,
         },
         ev => {
           if (ev.type === 'thread') {
@@ -1475,13 +1510,13 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     </aside>}
 
     <div className={'panel chat-shell' + (dragging ? ' dropping' : '')}
-      onDragOver={e => { if (!streaming && !ephemeral && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
+      onDragOver={e => { if (!streaming && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) }}
       onDrop={e => {
         if (!e.dataTransfer.files.length) return
         e.preventDefault()
         setDragging(false)
-        if (!streaming && !ephemeral) void attachFiles([...e.dataTransfer.files])
+        if (!streaming) void attachFiles([...e.dataTransfer.files])
       }}>
       <div className="chat-controls">
         {sidebarFolded && <div className="chat-folded-tools">
@@ -1688,7 +1723,7 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
             onBlur={() => window.setTimeout(() => setActiveMention(null), 120)}
             onPaste={e => {
               const pasted = Array.from(e.clipboardData.files)
-              if (!pasted.length || streaming || ephemeral) return
+              if (!pasted.length || streaming) return
               e.preventDefault()
               void attachFiles(pasted)
             }}
@@ -1727,9 +1762,7 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
                 aria-controls="chat-make-strip" disabled={!settings} onClick={() => setMakeOpen(!makeOpen)}>
                 <WandSparkles size={16} aria-hidden="true" /><span>{t('chatMake')}</span>
               </button>
-              <span title={ephemeral ? t('chatTempNoAttach') : undefined}>
-                <AttachButton disabled={streaming || ephemeral} onFiles={files => void attachFiles(files)} onLink={attachLink} />
-              </span>
+              <AttachButton disabled={streaming} onFiles={files => void attachFiles(files)} onLink={attachLink} />
             </div>
             <div className="chat-composer-right">
               <ModelPicker
