@@ -34,13 +34,14 @@
 
 ## About VideoReDoc
 
+> [!TIP]
+> **Latest version: `v1.5.1`** — Upgraded AI Chat & Documents, YouTube URL download & one-click safe updates, and improved document generation performance ([Releases](https://github.com/rahoney/VideoReDoc/releases)).
+
 VideoReDoc turns speech and on-screen content into **knowledge documents** you can read without rewatching the video. It works with lectures, interviews, stories, talks, and screen-heavy technical sessions.
 
 It also captures what appears only on screen: charts, tables, graphs, code, software UI, formulas, and diagrams.
 
 Study a range of topics systematically and ask AI questions about your documents. Connect ideas across videos, compare where they agree and disagree, check the evidence, and develop new insights.
-
-> **What's New**: Paste a YouTube link to download and process videos directly, and update VideoReDoc and the YouTube download engine in one click from the web UI with automatic rollback ([Releases](https://github.com/rahoney/VideoReDoc/releases)).
 
 > **Want to start right away?** See [Installation](#requirements--installation) and [Usage](#usage) at the bottom of this page. Use `bash scripts/install.sh` on Windows WSL2, Linux and Apple Silicon Macs.
 
@@ -173,7 +174,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 <tr><td>🧩 <b>Isolated OCR on NVIDIA GPUs</b></td><td>RapidOCR runs inside an isolated CUDA worker (2 GiB cap) and releases 100% of VRAM upon exit before <code>llama-server</code> loads local VLMs sequentially.</td></tr>
 <tr><td>⚡ <b>Prompt Caching &amp; Token Efficiency</b></td><td>Lossless OCR packing, auto-windowing (≤25m), <code>CACHE_BREAK</code> bit-identical static prefix KV caching (Claude 1h / Anthropic / OpenAI / Gemini), chat history observation masking, rolling episodic thread memory, and fast-path intent routing.</td></tr>
 <tr><td>✅ <b>Source Citations, Auto-Repair &amp; Fact Checks</b></td><td>3-pass grounded synthesis + <code>verify.py</code> for Knowledge docs; automatic <code>InputLimit</code> window splitting and JSON/schema repair across Knowledge, Visual, Subtitle, and Custom API jobs.</td></tr>
-<tr><td>🔌 <b>Built-in CLIs + UI Custom API / Local LLM Setup</b></td><td>Use signed-in <b>Codex</b> (<code>Sol / Terra / Luna</code>), <b>Antigravity</b> (<code>Carbon / Neon / Hydrogen</code>), and <b>Claude</b> (<code>Opus / Sonnet / Haiku</code>), OR add up to <b>3 Custom API / Local LLM slots</b> (OpenAI-compatible, Anthropic, Gemini, <b>Ollama / LM Studio</b>) directly from the <b>Model Setup</b> modal — <code>.env</code> is created/updated automatically with live connection tests.</td></tr>
+<tr><td>🔌 <b>Built-in CLIs + UI Custom API / Local LLM Setup</b></td><td>Use signed-in <b>Codex</b> (<code>Sol / Terra / Luna</code>), <b>Antigravity</b> (<code>Carbon / Neon / Helium</code>), and <b>Claude</b> (<code>Opus / Sonnet / Haiku</code>), or add up to <b>3 Custom API / Local LLM slots</b> (OpenAI-compatible, Anthropic, Gemini, <b>Ollama / LM Studio</b>) in <b>Model Setup</b> (auto-saved to <code>.env</code>). For quality, document synthesis limits selection to recommended (<code>Sol · Neon · Opus</code>) and minimum-tier (<code>Terra · Helium · Sonnet</code>) models.</td></tr>
 <tr><td>🌐 <b>Native Web Search &amp; Rich Visual Chat</b></td><td>Built-in CLIs use native web search (<code>codex --search</code>, Claude <code>WebSearch/WebFetch</code>, Antigravity <code>search_web</code>); Custom/Local LLMs use server-side keyless search (Exa → Parallel → Tavily → Wikipedia). Chat renders interactive charts, formulas, highlighted code, KPI cards, step cards, Mermaid 12 diagrams, colored callouts, and saves generated HTML/SVG/code files directly to your export folder.</td></tr>
 <tr><td>🧰 <b>Make Menu &amp; Audio Overview</b></td><td>One click turns the chosen videos into summaries, notes, briefing reports, Q&amp;A, slides, mind maps, infographics, flashcards, quizzes, or a guided study session. Audio overviews, briefings, interviews, and debates are spoken by local Qwen3-TTS or a speech API and saved as MP3.</td></tr>
 <tr><td>📎 <b>Attachments, Video Sets &amp; Sharing</b></td><td>Attach PDFs, Office/HWPX/EPUB files, images (local OCR), and web pages to a chat; save groups of videos as named sets; send any answer to Slack, Discord, Telegram, or Notion; and set standing chat instructions once for every conversation.</td></tr>
@@ -228,7 +229,7 @@ Completed **Knowledge Document** jobs output a clean, reader-facing package sepa
 | **Document Search** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | Splits finished documents into passages and ranks them by words and by meaning together; indexes new documents once in the background (idle CUDA GPU or CPU) and keeps the index between runs |
 | **Local Text-to-Speech** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), shared Python 3.14 environment, PyTorch on WSL2/Linux or MLX on Apple Silicon, FFmpeg `libmp3lame` | Speaks audio overview scripts by cloning the bundled reference voices (`videoknow/voices/`), one script at a time, and waits while videos are processed |
 | **Chat Attachments & Sharing** | `pypdf`, built-in DOCX/PPTX/XLSX/HWPX/EPUB readers, RapidOCR (CPU); Slack/Discord webhooks, Telegram Bot API, Notion API | Extracts text from attached files and pages (OCR for images and scanned PDF pages, kept off the GPU); formats answers for each service and splits long ones into messages |
-| **Remote & Custom LLMs** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **Custom API / Ollama** (`.env`, up to 3 slots) | Lossless OCR packing, auto-windowing, 3-pass synthesis, Claude 1h / Anthropic / Codex `seed + fork` prompt caching, native CLI web search + universal web fallback |
+| **Remote & Custom LLMs** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Helium`), **Claude Code** (`Opus / Sonnet / Haiku`), **Custom API / Ollama** (`.env`, up to 3 slots) | Lossless OCR packing, auto-windowing, 3-pass synthesis, Claude 1h / Anthropic / Codex `seed + fork` prompt caching, native CLI web search + universal web fallback |
 | **Verification & Export** | `verify.py`, Node.js 20+ (`micromark` GFM link rewriter) | Cross-checks document metrics vs raw OCR/STT, generates SHA-256 export manifests |
 
 ### Pipeline by Mode
@@ -405,7 +406,7 @@ vrd search library/seminar "timeout"
 | `--language` | `auto` | Video speech language (`auto`, `en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
 | `--output-language` | `ko` (`original` for `vrd subtitle`; Web UI syncs with UI language) | Final document or subtitle language (`original` in subtitle mode, or `en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
 | `--ocr-language` | `auto` | OCR model selection (`auto`, `ko`, `multi`) |
-| `--synthesis-profile` | `codex` | Remote CLI model (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-hydrogen-medium`, `gemini-neon-low`) |
+| `--synthesis-profile` | `codex` | Remote CLI model (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-helium-medium`, `gemini-neon-low`) |
 | `--sample-seconds {60,120}` | none | Keep full transcript while sampling frames at fixed intervals + window boundaries |
 | `--prepare-only` | `false` | Run local extraction & planning only (re-run without this flag to resume synthesis) |
 | `--use-local-stt` | `false` | Force local `faster-whisper` even when embedded text subtitles exist |
@@ -417,8 +418,12 @@ vrd search library/seminar "timeout"
 
 ---
 
+## Support
+
+If VideoReDoc helps your workflow, you can support development via [GitHub Sponsors](https://github.com/sponsors/rahoney), [Ko-fi](https://ko-fi.com/wikihoney) (international), or [Ctee](https://ctee.kr/place/wikihoney) (Korea).
+
 ## License
 
-VideoReDoc is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
+© 2026 rahoney. VideoReDoc is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) for full terms.
 
 External models and runtime binaries downloaded at install time by [setup_assets.py](scripts/setup_assets.py) (`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`) are not bundled in this repository and remain subject to their respective upstream licenses. The same applies to the Qwen3-TTS, MLX and PyTorch. The reference voices in `videoknow/voices/` are synthetic voices designed with Qwen3-TTS VoiceDesign, not recordings of real people.

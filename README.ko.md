@@ -34,13 +34,14 @@
 
 ## VideoReDoc 소개
 
+> [!TIP]
+> **최신 버전은 `v1.5.1`입니다.** — AI 대화·문서 보기 업그레이드, 유튜브 링크 다운로드 및 원클릭 안전 업데이트, 문서화 성능 개선 ([릴리스 보기](https://github.com/rahoney/VideoReDoc/releases)).
+
 VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 다시 보지 않아도 되는 **지식화 문서**로 만들어 줍니다. 강의, 인터뷰, 이야기형 영상, 일반 대담, 화면 중심의 기술 영상까지 **영상의 유형과 주제를 가리지 않고** 폭넓게 문서화할 수 있습니다.
 
 화면에만 나오는 차트, 표, 그래프, 코드, 소프트웨어 UI, 수식, 다이어그램도 빠뜨리지 않고 담습니다.
 
 정리된 문서로 다양한 주제를 체계적으로 학습하고 AI에게 질문할 수 있으며, 여러 영상의 내용을 연결해 공통점과 차이점, 상반된 주장을 비교하고 근거를 확인하며 새로운 인사이트를 얻을 수 있습니다.
-
-> **최근 업데이트**: 유튜브 영상 링크를 붙여넣어 바로 다운로드·문서화할 수 있고, 웹 화면 상단 버튼에서 VideoReDoc과 유튜브 다운로드 엔진을 원클릭으로 안전 업데이트(실패 시 자동 복구)할 수 있습니다 ([릴리스 보기](https://github.com/rahoney/VideoReDoc/releases)).
 
 > **바로 시작하려면?** 문서 맨 아래의 [설치 방법](#개발-환경-및-설치-방법)과 [사용 방법](#사용-방법)을 보세요. Windows WSL2, Linux, Apple Silicon Mac 모두 `bash scripts/install.sh`로 설치합니다.
 
@@ -195,7 +196,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
     </tr>
     <tr>
       <td>🔌 <b>기본 CLI + UI 커스텀 API / 로컬 LLM 관리</b></td>
-      <td>로그인된 <b>Codex</b>(<code>Sol / Terra / Luna</code>), <b>Antigravity</b>(<code>Carbon / Neon / Hydrogen</code>), <b>Claude</b>(<code>Opus / Sonnet / Haiku</code>)를 바로 쓰고, 상단 <b>모델 설정</b> 모달에서 <b>OpenAI 호환 API · Anthropic · Gemini · 로컬 LLM(Ollama / LM Studio)</b> 최대 3개를 입력하면 <code>.env</code>에 자동 저장·연결 테스트까지 완료됩니다.</td>
+      <td>로그인된 <b>Codex</b>(<code>Sol / Terra / Luna</code>), <b>Antigravity</b>(<code>Carbon / Neon / Helium</code>), <b>Claude</b>(<code>Opus / Sonnet / Haiku</code>)를 바로 쓰고, 상단 <b>모델 설정</b>에서 <b>OpenAI 호환 API · Anthropic · Gemini · 로컬 LLM(Ollama / LM Studio)</b> 최대 3개를 <code>.env</code>에 자동 저장·연결 테스트할 수 있습니다. 문서 정리 품질을 보장하기 위해 기본 문서 작성에서는 권장(<code>Sol · Neon · Opus</code>) 및 최소 기준(<code>Terra · Helium · Sonnet</code>) 모델만 선택할 수 있도록 제한해 두었습니다.</td>
     </tr>
     <tr>
       <td>🌐 <b>네이티브 웹 검색 &amp; 리치 시각화 대화</b></td>
@@ -266,7 +267,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | **문서 검색** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | 완성된 문서를 단락으로 나눠 낱말과 의미를 함께 비교해 순위를 매김. 새 문서는 백그라운드에서 한 번만 색인(CUDA 지원 시 유휴 GPU, 그 외 CPU)하고 다음 실행에도 유지 |
 | **로컬 음성 합성** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), 본체와 공유하는 Python 3.14 환경, WSL2·Linux의 PyTorch 또는 Apple Silicon의 MLX, FFmpeg `libmp3lame` | 함께 배포하는 기준 목소리(`videoknow/voices/`)를 복제해 오디오 대본을 한 번에 하나씩 읽고, 영상 처리 중에는 기다림 |
 | **대화 첨부 & 공유** | `pypdf`, 자체 DOCX/PPTX/XLSX/HWPX/EPUB 판독기, RapidOCR(CPU), Slack/Discord 웹훅, Telegram Bot API, Notion API | 첨부 파일·페이지에서 글자 추출(그림과 스캔 PDF 페이지는 GPU를 쓰지 않는 OCR), 서비스별 형식으로 답변을 바꾸고 긴 답변은 여러 메시지로 분할 |
-| **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
+| **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Helium`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
 | **자동 검증 & 내보내기** | `verify.py`, Node.js 20+ (`micromark` GFM 링크 변환기) | 본문·표·그래프 수치와 원본 발화·OCR 교차 대조, SHA-256 무결성 매니페스트 및 자동 내보내기 |
 
 ### 모드별 처리 파이프라인
@@ -443,20 +444,21 @@ vrd search library/seminar "타임아웃"
 | `--language` | `auto` | 영상 음성 인식 언어 지정 (`auto`, `en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
 | `--output-language` | `ko` (`vrd subtitle`은 `original`; 웹 GUI는 UI 언어 연동) | 최종 문서 또는 자막 언어 (자막 모드 `original` 및 `en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
 | `--ocr-language` | `auto` | OCR 모델 선택 (`auto`, `ko`, `multi`) |
-| `--synthesis-profile` | `codex` | 원격 정리 모델 선택 (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-hydrogen-medium`, `gemini-neon-low`) |
+| `--synthesis-profile` | `codex` | 원격 정리 모델 선택 (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-helium-medium`, `gemini-neon-low`) |
 | `--sample-seconds {60,120}` | 없음 | 장시간 영상에서 전편 대사는 유지하고 화면만 지정 간격·분할 경계로 표본 추출 |
 | `--prepare-only` | `false` | 로컬 추출(STT·OCR·VLM)과 문서 구성 계획까지만 실행 (이후 옵션 제거 시 이어서 재개) |
 | `--use-local-stt` | `false` | 내장 텍스트 자막이 있어도 로컬 `faster-whisper` 전사를 강제 실행 |
 | `--ko-correction` | `false` | 한국어 STT 의심 구간에 대한 추가 텍스트 교정 활성화 |
 
 *(별칭: `videoredoc`, `vrd document ...`, `python -m videoknow ...` 모두 동일하게 지원됩니다.)*
-
 </details>
-
 ---
+## 후원
+
+VideoReDoc이 도움이 되셨다면 [GitHub Sponsors](https://github.com/sponsors/rahoney), [Ctee](https://ctee.kr/place/wikihoney)(국내), [Ko-fi](https://ko-fi.com/wikihoney)(해외)로 개발을 후원하실 수 있습니다.
 
 ## 라이선스
 
-VideoReDoc은 **GNU Affero General Public License v3.0 (AGPL-3.0)** 을 따릅니다. 전문은 [LICENSE](LICENSE)를 참고하세요.
+© 2026 rahoney. VideoReDoc은 **GNU Affero General Public License v3.0 (AGPL-3.0)** 을 따릅니다. 전문은 [LICENSE](LICENSE)를 참고하세요.
 
 설치 시 [setup_assets.py](scripts/setup_assets.py)로 내려받는 외부 모델·런타임(`faster-whisper`, `RapidOCR`, `llama.cpp`, `MiniCPM-V`, `LFM3-VL`, `EmbeddingGemma 2`)은 본 저장소에 포함되지 않으며, 각 배포처의 원래 라이선스를 따릅니다. 기본 설치하는 Qwen3-TTS 모델과 MLX, PyTorch도 마찬가지입니다. `videoknow/voices/`의 기준 목소리는 Qwen3-TTS VoiceDesign으로 설계한 합성 음성이며 실존 인물의 녹음이 아닙니다.

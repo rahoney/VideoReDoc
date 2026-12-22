@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from collections import Counter, deque
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from itertools import pairwise
 import io
 import json
 import math
@@ -28,12 +29,16 @@ from .ocr_text import GUTTER_MIN_LINES, line_number_gutters as _line_number_gutt
 from .local_prompts import CLASSIFY, CLASSIFY_SCHEMA, PROMPT, response_schema
 from .scene_evidence import (
     Observation,
+    band_caption_tokens,
     camera_scene_equivalent,
     camera_token_norm,
     caption_tokens,
+    content_ocr_compatible,
+    detect_caption_band,
     ocr_key,
     same_except_captions,
     speech_text,
+    text_bounds,
     translated_caption_tokens,
 )
 
@@ -437,8 +442,9 @@ def _is_data_screen(tokens) -> bool:
 def _material_pip_mask(material_entries):
     """Detect a persistent corner presenter PIP webcam across same-slide material pairs.
 
-    Restricted to the four corners (never the wide bottom-center subtitle strip) and
-    measured after excluding OCR text boxes, so chart marks and captions are never masked.
+    Grows via corner-seeded connected components within bounded corner envelopes
+    after excluding OCR text boxes, so larger presenter heads/shoulders are covered
+    while chart marks and bottom-center captions are never masked.
     """
     import numpy as np
 
@@ -447,15 +453,14 @@ def _material_pip_mask(material_entries):
     height, width = SETTINGS["height"], SETTINGS["width"]
     rows, cols = SETTINGS["rows"], SETTINGS["columns"]
     bh, bw = height // rows, width // cols
-    zero = np.zeros((height, width), dtype=bool)
     pair_blocks = []
-    for (ta, tsa, toka, sa), (tb, tsb, tokb, sb) in zip(material_entries, material_entries[1:]):
+    for (ta, tsa, toka, sa), (tb, tsb, tokb, sb) in pairwise(material_entries):
         if tsb - tsa > 30.0 or ta.shape != (height, width) or tb.shape != (height, width):
             continue
-        nb, md = changed_blocks(ta, tb, zero, SETTINGS)
-        if nb >= 32 or md >= 0.06:
-            continue
         tmask = _text_mask(toka, sa, tb.shape) | _text_mask(tokb, sb, tb.shape)
+        nb, md = changed_blocks(ta, tb, tmask, SETTINGS)
+        if nb >= 48 or md >= 0.09:
+            continue
         delta = (np.abs(tb.astype(np.int16) - ta.astype(np.int16)) > SETTINGS["pixel_delta"]) & ~tmask
         blk = delta.reshape(rows, bh, cols, bw).mean(axis=(1, 3)) > SETTINGS["block_fraction"]
         pair_blocks.append(blk)
@@ -463,29 +468,113 @@ def _material_pip_mask(material_entries):
     if len(pair_blocks) < 6:
         return mask
     freq = np.mean(pair_blocks, axis=0)
-    corners = (
-        (slice(0, 5), slice(0, 5)),
-        (slice(0, 5), slice(cols - 5, cols)),
-        (slice(6, rows), slice(0, 5)),
-        (slice(6, rows), slice(cols - 5, cols)),
+    corner_specs = (
+        ((0, 5, 0, 5), (0, 7, 0, 8)),
+        ((0, 5, cols - 5, cols), (0, 7, cols - 8, cols)),
+        ((6, rows, 0, 5), (4, rows, 0, 8)),
+        ((6, rows, cols - 5, cols), (4, rows, cols - 8, cols)),
     )
     hot = np.zeros((rows, cols), dtype=bool)
-    for rs, cs in corners:
-        sub = freq[rs, cs] >= 0.25
-        if int(sub.sum()) >= 3:
-            # Dilate by 1 block inside the same corner to cover moving head/shoulder edges.
-            dil = sub.copy()
+    for (sr0, sr1, sc0, sc1), (er0, er1, ec0, ec1) in corner_specs:
+        if int((freq[sr0:sr1, sc0:sc1] >= 0.25).sum()) < 3:
+            continue
+        comp = np.zeros((rows, cols), dtype=bool)
+        queue: deque[tuple[int, int]] = deque()
+        for r in range(sr0, sr1):
+            for c in range(sc0, sc1):
+                if freq[r, c] >= 0.25:
+                    comp[r, c] = True
+                    queue.append((r, c))
+        while queue:
+            r, c = queue.popleft()
             for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                sr = slice(max(0, -dr), sub.shape[0] - max(0, dr))
-                sc = slice(max(0, -dc), sub.shape[1] - max(0, dc))
-                dr2 = slice(max(0, dr), sub.shape[0] - max(0, -dr))
-                dc2 = slice(max(0, dc), sub.shape[1] - max(0, -dc))
-                dil[dr2, dc2] |= sub[sr, sc]
-            hot[rs, cs] |= dil
-    if 0 < int(hot.sum()) <= (rows * cols) // 6:
+                nr, nc = r + dr, c + dc
+                if er0 <= nr < er1 and ec0 <= nc < ec1 and not comp[nr, nc] and freq[nr, nc] >= 0.18:
+                    comp[nr, nc] = True
+                    queue.append((nr, nc))
+        # Dilate by 1 block inside the same corner envelope to cover moving head/shoulder edges.
+        dil = comp.copy()
+        for r, c in zip(*np.where(comp)):
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nr, nc = r + dr, c + dc
+                if er0 <= nr < er1 and ec0 <= nc < ec1:
+                    dil[nr, nc] = True
+        hot |= dil
+    if 0 < int(hot.sum()) <= (rows * cols) // 4:
         for r, c in zip(*np.where(hot)):
             mask[r * bh : (r + 1) * bh, c * bw : (c + 1) * bw] = True
     return mask
+
+
+def _caption_thumb_mask(tokens, caption_indices, size, shape, pad=6):
+    import numpy as np
+
+    if not caption_indices:
+        return np.zeros(shape, dtype=bool)
+    selected = [tokens[i] for i in sorted(caption_indices) if 0 <= i < len(tokens)]
+    return _text_mask(selected, size, shape, pad=pad) if selected else np.zeros(shape, dtype=bool)
+
+
+def _content_tokens(tokens, caption_indices, size, pip_mask):
+    h_th, w_th = pip_mask.shape
+    width, height = max(size[0], 1), max(size[1], 1)
+    kept = []
+    for index, token in enumerate(tokens):
+        if index in caption_indices:
+            continue
+        left, top, right, bottom = text_bounds(token)
+        cx = min(w_th - 1, max(0, int((left + right) / 2 * w_th / width)))
+        cy = min(h_th - 1, max(0, int((top + bottom) / 2 * h_th / height)))
+        if not pip_mask[cy, cx]:
+            kept.append(token)
+    return kept
+
+
+def _is_static_view_repeat(
+    prev_thumb,
+    curr_thumb,
+    prev_time: float,
+    curr_time: float,
+    prev_tokens,
+    curr_tokens,
+    size,
+    *,
+    prev_captions=frozenset(),
+    curr_captions=frozenset(),
+    pip_mask=None,
+    max_gap: float = 90.0,
+) -> bool:
+    import numpy as np
+
+    from .visual import SETTINGS, changed_blocks
+
+    if curr_time < prev_time or curr_time - prev_time > max_gap:
+        return False
+    if prev_thumb.shape != curr_thumb.shape:
+        return False
+    base_pip = pip_mask if pip_mask is not None else np.zeros(curr_thumb.shape, dtype=bool)
+    ignore = (
+        base_pip
+        | _caption_thumb_mask(prev_tokens, prev_captions, size, curr_thumb.shape)
+        | _caption_thumb_mask(curr_tokens, curr_captions, size, curr_thumb.shape)
+    )
+    raw_diff = np.abs(curr_thumb.astype(np.int16) - prev_thumb.astype(np.int16))[~ignore]
+    if not raw_diff.size or float(raw_diff.mean()) >= 2.5:
+        return False
+    nb_c, md_c = changed_blocks(prev_thumb, curr_thumb, ignore, SETTINGS)
+    if nb_c > 3 or md_c >= 0.02:
+        return False
+    text_and_ignore = (
+        _text_mask(prev_tokens, size, curr_thumb.shape)
+        | _text_mask(curr_tokens, size, curr_thumb.shape)
+        | ignore
+    )
+    outside_nb, _ = changed_blocks(prev_thumb, curr_thumb, text_and_ignore, SETTINGS)
+    if outside_nb > OUTSIDE_TEXT_BLOCKS:
+        return False
+    prev_ctoks = _content_tokens(prev_tokens, prev_captions, size, base_pip)
+    curr_ctoks = _content_tokens(curr_tokens, curr_captions, size, base_pip)
+    return content_ocr_compatible(prev_ctoks, curr_ctoks)
 
 
 def _is_incremental_text_edit(
@@ -519,41 +608,96 @@ def _is_incremental_text_edit(
     return outside <= OUTSIDE_TEXT_BLOCKS
 
 
-def _mark_incremental_material_edits(scenes):
-    """Mark text-dense incremental/static-chart repeats as ocr_only using a corner PIP mask."""
-    thumbs = {}
+def _mark_incremental_material_edits(scenes, *, thumbs=None, caption_band=None, cues=None):
+    """Mark incremental text edits and static visual material repeats as ocr_only."""
+    resolved_thumbs = dict(thumbs) if thumbs is not None else {}
     material_entries = []
     for path, _, data in scenes:
         if data["classification"].get("category") != "material":
             continue
-        thumb = _visual_thumb(path)
-        thumbs[data["scene_id"]] = thumb
+        scene_id = data["scene_id"]
+        thumb = resolved_thumbs.get(scene_id)
+        if thumb is None:
+            thumb = _visual_thumb(path)
+            resolved_thumbs[scene_id] = thumb
         material_entries.append(
             (thumb, data["time_seconds"], data["ocr_tokens"], (data["width"], data["height"]))
         )
     pip_mask = _material_pip_mask(material_entries)
+    if caption_band is None and len(scenes) >= 12:
+        caption_band = detect_caption_band(
+            [(data["ocr_tokens"], (data["width"], data["height"])) for _, _, data in scenes]
+        )
+    spoken = (
+        [(c["t"], c["end"], speech_text(c["text"], transcript=True)) for c in cues]
+        if cues is not None
+        else None
+    )
     last_detailed = None
-    for _, _, data in scenes:
+    for _, nearby, data in scenes:
         classification = data["classification"]
-        tokens = data["ocr_tokens"]
-        if classification.get("category") == "material" and _is_text_dense(tokens):
-            curr_thumb = thumbs[data["scene_id"]]
-            if last_detailed is not None and _is_incremental_text_edit(
-                last_detailed[0],
-                curr_thumb,
-                last_detailed[1],
-                data["time_seconds"],
-                last_detailed[3],
-                tokens,
-                (data["width"], data["height"]),
-                pip_mask=pip_mask,
-            ):
-                classification["evidence_mode"] = "ocr_only"
-                classification["same_view_as"] = last_detailed[2]
-            else:
-                last_detailed = (curr_thumb, data["time_seconds"], data["scene_id"], tokens)
-        else:
+        if classification.get("category") != "material":
             last_detailed = None
+            continue
+        tokens = data["ocr_tokens"]
+        size = (data["width"], data["height"])
+        at = data["time_seconds"]
+        curr_thumb = resolved_thumbs[data["scene_id"]]
+        if spoken is not None:
+            speech = "".join(line for st, en, line in spoken if st <= at + 4 and en >= at - 4)
+        else:
+            speech = "".join(
+                speech_text(c["text"], transcript=True)
+                for c in nearby
+                if c["t"] <= at + 4 and c["end"] >= at - 4
+            )
+        curr_caps = (
+            caption_tokens(tokens, size, speech)
+            | translated_caption_tokens(tokens, size, speech)
+            | band_caption_tokens(tokens, size, caption_band)
+        )
+        skip = False
+        if last_detailed is not None and last_detailed["size"] == size:
+            pair_cap_mask = _caption_thumb_mask(
+                last_detailed["tokens"], last_detailed["captions"], size, curr_thumb.shape
+            ) | _caption_thumb_mask(tokens, curr_caps, size, curr_thumb.shape)
+            if _is_text_dense(last_detailed["tokens"]) and _is_text_dense(tokens):
+                skip = _is_incremental_text_edit(
+                    last_detailed["thumb"],
+                    curr_thumb,
+                    last_detailed["time"],
+                    at,
+                    last_detailed["tokens"],
+                    tokens,
+                    size,
+                    pip_mask=pip_mask | pair_cap_mask,
+                )
+            if not skip:
+                skip = _is_static_view_repeat(
+                    last_detailed["thumb"],
+                    curr_thumb,
+                    last_detailed["time"],
+                    at,
+                    last_detailed["tokens"],
+                    tokens,
+                    size,
+                    prev_captions=last_detailed["captions"],
+                    curr_captions=curr_caps,
+                    pip_mask=pip_mask,
+                    max_gap=90.0,
+                )
+        if skip and last_detailed is not None:
+            classification["evidence_mode"] = "ocr_only"
+            classification["same_view_as"] = last_detailed["scene_id"]
+        else:
+            last_detailed = {
+                "thumb": curr_thumb,
+                "time": at,
+                "scene_id": data["scene_id"],
+                "tokens": tokens,
+                "captions": curr_caps,
+                "size": size,
+            }
 
 
 def _pool_ocr(paths, total, done, report, *, workers, use_cuda, ocr_language="ko"):
@@ -709,8 +853,16 @@ def selected_scenes(
             device=ocr_device,
             ocr_language=ocr_language,
         )
+    obs_thumbs = [_visual_thumb(obs.path) for obs in observations]
+    obs_pip_mask = _material_pip_mask(
+        [(th, obs.first, obs.tokens, obs.size) for th, obs in zip(obs_thumbs, observations)]
+    )
+    caption_band = detect_caption_band([(obs.tokens, obs.size) for obs in observations])
+    can_reuse_classify = bool(obs_pip_mask.any() or caption_band is not None)
     scenes = []
+    thumbs_by_id = {}
     previous_camera = None
+    prev_classified = None
     recent_camera_angles: deque[list] = deque(maxlen=6)
     camera_text_counts: Counter[str] = Counter()
     text = {"type": "text", "text": CLASSIFY}
@@ -718,15 +870,49 @@ def selected_scenes(
         (stage("화면 분류", "gpu") if stage else nullcontext()) as report,
         server(assets, "classify", folder) as client,
     ):
-        for i, obs in enumerate(observations, 1):
-            try:
-                classification = ask(
-                    client, [local_image(obs.path, max_size=512), text], 64, CLASSIFY_SCHEMA
+        for i, (obs, th) in enumerate(zip(observations, obs_thumbs), 1):
+            obs_caps = (
+                obs.captions
+                | obs.translated_captions
+                | band_caption_tokens(obs.tokens, obs.size, caption_band)
+            )
+            if (
+                can_reuse_classify
+                and prev_classified is not None
+                and prev_classified["size"] == obs.size
+                and prev_classified["classification"].get("category") in ("material", "camera")
+                and _is_static_view_repeat(
+                    prev_classified["thumb"],
+                    th,
+                    prev_classified["time"],
+                    obs.first,
+                    prev_classified["tokens"],
+                    obs.tokens,
+                    obs.size,
+                    prev_captions=prev_classified["captions"],
+                    curr_captions=obs_caps,
+                    pip_mask=obs_pip_mask,
+                    max_gap=30.0,
                 )
-            except ValueError as exc:
-                classification = {
-                    "category": "unclear",
-                    "observations": str(exc),
+            ):
+                classification = dict(prev_classified["classification"])
+            else:
+                try:
+                    classification = ask(
+                        client, [local_image(obs.path, max_size=512), text], 64, CLASSIFY_SCHEMA
+                    )
+                except ValueError as exc:
+                    classification = {
+                        "category": "unclear",
+                        "observations": str(exc),
+                    }
+                prev_classified = {
+                    "thumb": th,
+                    "time": obs.first,
+                    "tokens": obs.tokens,
+                    "captions": obs_caps,
+                    "size": obs.size,
+                    "classification": dict(classification),
                 }
             if report:
                 report(i, len(observations))
@@ -782,8 +968,11 @@ def selected_scenes(
                 "local_meaning": {},
             }
             scenes.append((obs.path, nearby, data))
+            thumbs_by_id[scene_id] = th
             previous_camera = (key, data) if camera else None
-    _mark_incremental_material_edits(scenes)
+    _mark_incremental_material_edits(
+        scenes, thumbs=thumbs_by_id, caption_band=caption_band, cues=cues
+    )
     return scenes
 
 

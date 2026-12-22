@@ -34,6 +34,21 @@ _INPUT_LIMIT_RE = re.compile(
     re.I,
 )
 _TOOL_ERROR_RE = re.compile(r"\btools?\b|tool_choice|function.call|jinja", re.I)
+_REASONING_ERROR_RE = re.compile(r"reasoning_effort|reasoning|thinking|unsupported.*effort|unknown.*effort", re.I)
+_EMBED_MODEL_RE = re.compile(
+    r"(?:^|[-_/:])(embed|embedding|bge|e5|minilm|nomic-embed|mxbai-embed|arctic-embed|rerank)(?:[-_/:.]|$)",
+    re.I,
+)
+_LOCAL_SERVERS: tuple[tuple[str, str, str], ...] = (
+    ("ollama", "Local (Ollama)", "http://127.0.0.1:11434/v1"),
+    ("lmstudio", "Local (LM Studio)", "http://127.0.0.1:1234/v1"),
+)
+_LOCAL_SERVERS_BY_KIND = {kind: (label, base_url) for kind, label, base_url in _LOCAL_SERVERS}
+_CAP_LOCK = Lock()
+_REJECTED_FEATURES: dict[tuple[str, str], set[str]] = {}
+_OLLAMA_CAPS: dict[tuple[str, str], dict[str, bool]] = {}
+_LOCAL_MODELS_CACHE: tuple[float, dict] | None = None
+_LOCAL_MODELS_TTL = 30.0
 
 
 class CustomApiError(RuntimeError):
@@ -127,6 +142,140 @@ def custom_provider_by_backend(backend: str, env_path: Path | None = None) -> Cu
         return None
     slot = backend.split(":", 1)[1]
     return custom_providers(env_path).get(f"custom-{slot}")
+
+
+def local_provider_by_profile(profile: str) -> CustomProvider | None:
+    """Resolve an auto-discovered local profile id ('local:ollama:<model>' or 'local:lmstudio:<model>')."""
+    if not isinstance(profile, str) or not profile.startswith("local:"):
+        return None
+    parts = profile.split(":", 2)
+    if len(parts) != 3:
+        return None
+    _, kind, model = parts
+    info = _LOCAL_SERVERS_BY_KIND.get(kind)
+    clean_model = model.strip()
+    if info is None or not clean_model or len(clean_model) > 160:
+        return None
+    _, base_url = info
+    return CustomProvider(
+        slot=0,
+        name=clean_model,
+        base_url=base_url,
+        api_key="",
+        model=clean_model,
+        api_format="openai",
+        effort="",
+    )
+
+
+def _fetch_openai_model_ids(base_url: str, *, timeout: float = 1.2) -> tuple[list[str], str | None]:
+    url = base_url.rstrip("/") + "/models"
+    if urlsplit(url).scheme not in ("http", "https"):
+        return [], "invalid scheme"
+    req = Request(url, headers={"Accept": "application/json"}, method="GET")
+    try:
+        with urlopen(req, timeout=timeout) as resp:  # nosec B310 - scheme validated above
+            raw = resp.read().decode("utf-8", errors="replace")
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        return [], str(getattr(exc, "reason", exc))[:120]
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return [], "invalid JSON"
+    items = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return [], None
+    ids: list[str] = []
+    for item in items:
+        mid = str(item.get("id") or "").strip() if isinstance(item, dict) else ""
+        if mid and not _EMBED_MODEL_RE.search(mid):
+            ids.append(mid)
+    return list(dict.fromkeys(ids)), None
+
+
+def discover_local_models(*, force: bool = False, timeout: float = 1.2) -> dict:
+    """Scan local Ollama and LM Studio endpoints for chat-capable models (cached)."""
+    global _LOCAL_MODELS_CACHE
+    now = time.monotonic()
+    with _CAP_LOCK:
+        if not force and _LOCAL_MODELS_CACHE is not None and now - _LOCAL_MODELS_CACHE[0] < _LOCAL_MODELS_TTL:
+            return _LOCAL_MODELS_CACHE[1]
+
+    models: list[dict] = []
+    sources: dict[str, dict] = {}
+    for kind, provider_label, base_url in _LOCAL_SERVERS:
+        ids, err = _fetch_openai_model_ids(base_url, timeout=timeout)
+        sources[kind] = {"ok": err is None, "count": len(ids), "error": err}
+        for mid in ids:
+            pid = f"local:{kind}:{mid}"
+            models.append(
+                {
+                    "id": pid,
+                    "label": mid,
+                    "provider_label": provider_label,
+                    "backend": pid,
+                    "base_url": base_url,
+                    "model": mid,
+                    "available": True,
+                }
+            )
+    result = {"models": models, "sources": sources}
+    with _CAP_LOCK:
+        _LOCAL_MODELS_CACHE = (time.monotonic(), result)
+    return result
+
+
+def _ollama_capabilities(base_url: str, model: str, *, timeout: float = 1.5) -> dict[str, bool] | None:
+    if ":11434" not in base_url:
+        return None
+    key = (base_url, model)
+    with _CAP_LOCK:
+        cached = _OLLAMA_CAPS.get(key)
+    if cached is not None:
+        return cached
+    api_root = base_url.rstrip("/")
+    if api_root.endswith("/v1"):
+        api_root = api_root[:-3]
+    show_url = api_root + "/api/show"
+    if urlsplit(show_url).scheme not in ("http", "https"):
+        return None
+    req = Request(
+        show_url,
+        data=json.dumps({"model": model}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=timeout) as resp:  # nosec B310 - scheme validated above
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+        return None
+    found = data.get("capabilities") if isinstance(data, dict) else None
+    if not isinstance(found, list):
+        return None
+    caps = {
+        "tools": "tools" in found,
+        "reasoning": "thinking" in found,
+    }
+    with _CAP_LOCK:
+        _OLLAMA_CAPS[key] = caps
+    return caps
+
+
+def reject_provider_feature(base_url: str, model: str, feature: str) -> None:
+    with _CAP_LOCK:
+        _REJECTED_FEATURES.setdefault((base_url, model), set()).add(feature)
+
+
+def provider_supports_feature(provider: CustomProvider, feature: str) -> bool:
+    key = (provider.base_url, provider.model)
+    with _CAP_LOCK:
+        if feature in _REJECTED_FEATURES.get(key, ()):
+            return False
+    caps = _ollama_capabilities(provider.base_url, provider.model)
+    if caps is not None and feature in caps:
+        return caps[feature]
+    return True
 
 
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1", "host.docker.internal"})
@@ -493,6 +642,8 @@ def _open_stream(
     tools: list[dict] | None,
     timeout: int,
 ):
+    if effort and provider.api_format == "openai" and not provider_supports_feature(provider, "reasoning"):
+        effort = None
     while True:
         req = _build_request(provider, messages, system=system, effort=effort, stream=True, tools=tools)
         try:
@@ -500,11 +651,13 @@ def _open_stream(
         except HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
             # Retry once without reasoning_effort if the provider rejects the parameter.
-            if exc.code == 400 and effort and provider.api_format == "openai" and "reasoning_effort" in body:
+            if exc.code in (400, 422) and effort and provider.api_format == "openai" and _REASONING_ERROR_RE.search(body):
+                reject_provider_feature(provider.base_url, provider.model, "reasoning")
                 effort = None
                 continue
             error = _extract_error(exc.code, body)
             if tools and error.kind == "error" and (exc.code in (400, 404, 422) or _TOOL_ERROR_RE.search(body)):
+                reject_provider_feature(provider.base_url, provider.model, "tools")
                 error.kind = "tools"
             raise error from exc
         except TimeoutError as exc:
@@ -565,6 +718,7 @@ def stream_custom_api_text(
     resp = _open_stream(provider, messages, system=system, effort=effort, tools=tools, timeout=timeout)
     splitter = _ThinkTagSplitter()
     calls: dict[int, dict] = {}
+    truncated = False
     with resp:
         for raw_line in resp:
             line = raw_line.decode("utf-8", errors="replace").strip()
@@ -582,8 +736,14 @@ def stream_custom_api_text(
                 if event.get("type") == "content_block_delta":
                     delta = event.get("delta") or {}
                     thought, answer = str(delta.get("thinking") or ""), str(delta.get("text") or "")
+                elif event.get("type") == "message_delta":
+                    stop_reason = (event.get("delta") or {}).get("stop_reason")
+                    if stop_reason == "max_tokens":
+                        truncated = True
             elif provider.api_format == "gemini":
                 cands = event.get("candidates") or []
+                if cands and str(cands[0].get("finishReason") or "") == "MAX_TOKENS":
+                    truncated = True
                 for part in (cands[0].get("content", {}).get("parts", []) if cands else []):
                     if isinstance(part, dict) and part.get("text"):
                         if part.get("thought"):
@@ -594,6 +754,8 @@ def stream_custom_api_text(
                 if event.get("error"):
                     raise _extract_error(200, json.dumps(event["error"], ensure_ascii=False))
                 choices = event.get("choices") or []
+                if choices and str(choices[0].get("finish_reason") or "") in ("length", "max_tokens"):
+                    truncated = True
                 delta = (choices[0].get("delta") or {}) if choices else {}
                 thought = str(delta.get("reasoning_content") or delta.get("reasoning") or "")
                 inline_thought, answer = splitter.feed(str(delta.get("content") or ""))
@@ -619,6 +781,8 @@ def stream_custom_api_text(
         yield rest
     if events and calls:
         yield {"type": "tool_calls", "calls": list(calls.values())}
+    elif events and truncated:
+        yield {"type": "truncated", "reason": "length"}
 
 
 def ping_custom_provider(provider: CustomProvider, *, timeout: int = 25) -> dict:

@@ -10,7 +10,7 @@ import sys
 import tomllib
 from typing import Any
 
-from .custom_ai import custom_providers
+from .custom_ai import custom_providers, local_provider_by_profile
 from .paths import ROOT as ROOT
 from .storage import atomic_text
 
@@ -63,14 +63,15 @@ def output_language_names(code: str) -> tuple[str, str, str]:
 SYNTHESIS_MODELS = {
     "codex": ("Codex · GPT-6.2 Sol · Low", "codex", DOCUMENT_MODEL, "low"),
     "codex-terra-medium": ("Codex · GPT-6.1 Terra · Medium", "codex", "gpt-6.1-terra", "medium"),
-    "gemini-neon-low": ("Antigravity · Gemini 4 Neon · Low", "agy", "gemini-4-neon-low", "low"),
-    "gemini-hydrogen-medium": ("Antigravity · Gemini 4 Hydrogen · Medium", "agy", "gemini-4-hydrogen-medium", "medium"),
+    "gemini-neon-low": ("Antigravity · Gemini Neon · Low", "agy", "gemini-4-neon-low", "low"),
+    "gemini-helium-medium": ("Antigravity · Gemini Helium · Medium", "agy", "gemini-helium-medium", "medium"),
     "claude-opus-low": ("Claude · Opus 5.5 · Low", "claude", "claude-opus-5-5", "low"),
     "claude-sonnet": ("Claude · Sonnet 5.5 · Medium", "claude", "claude-sonnet-5-5", "medium"),
     "codex-terra": ("Codex · GPT-6.1 Terra · Low", "codex", "gpt-6.1-terra", "low"),
-    "gemini-hydrogen": ("Antigravity · Gemini 4 Hydrogen · Low", "agy", "gemini-4-hydrogen-low", "low"),
-    "gemini-argon-low": ("Antigravity · Gemini 4 Argon · Low", "agy", "gemini-4-argon-low", "low"),
-    "gemini-argon": ("Antigravity · Gemini 4 Argon · Medium", "agy", "gemini-4-argon-medium", "medium"),
+    "gemini-hydrogen-medium": ("Antigravity · Gemini Hydrogen · Medium", "agy", "gemini-4-hydrogen-medium", "medium"),
+    "gemini-hydrogen": ("Antigravity · Gemini Hydrogen · Low", "agy", "gemini-4-hydrogen-low", "low"),
+    "gemini-argon-low": ("Antigravity · Gemini Argon · Low", "agy", "gemini-4-argon-low", "low"),
+    "gemini-argon": ("Antigravity · Gemini Argon · Medium", "agy", "gemini-4-argon-medium", "medium"),
     "claude-sonnet-low": ("Claude · Sonnet 5.5 · Low", "claude", "claude-sonnet-5-5", "low"),
     "claude-opus": ("Claude · Opus 5.5 · Medium", "claude", "claude-opus-5-5", "medium"),
 }
@@ -83,7 +84,7 @@ SYNTHESIS_PROVIDER_LABELS = {
 
 CHAT_EXTRA_MODELS = {
     "codex-luna": ("Codex · GPT-6 Luna · Low", "codex", "gpt-6-luna", "low"),
-    "gemini-carbon": ("Antigravity · Gemini 4 Carbon · Low", "agy", "gemini-4-carbon-low", "low"),
+    "gemini-carbon": ("Antigravity · Gemini Carbon · Low", "agy", "gemini-4-carbon-low", "low"),
     "claude-haiku": ("Claude · Haiku 5.5 · Low", "claude", "claude-haiku-5-5", "low"),
 }
 _CHAT_BUILTIN_ORDER = (
@@ -92,7 +93,7 @@ _CHAT_BUILTIN_ORDER = (
     "codex-luna",
     "gemini-carbon",
     "gemini-neon-low",
-    "gemini-hydrogen-medium",
+    "gemini-helium-medium",
     "claude-opus-low",
     "claude-sonnet",
     "claude-haiku",
@@ -132,6 +133,9 @@ def chat_model(profile: str) -> tuple[str, str, str, str]:
     models = all_chat_models()
     if profile in models:
         return models[profile]
+    local = local_provider_by_profile(profile)
+    if local is not None:
+        return (f"Local · {local.name} · Default", profile, local.model, "low")
     return synthesis_model(profile)
 
 
@@ -148,10 +152,13 @@ def synthesis_provider_label(profile: str) -> str:
     _, backend, _, _ = chat_model(profile)
     if backend.startswith("custom:"):
         return "Custom API"
+    if backend.startswith("local:"):
+        return "Local LLM"
     return SYNTHESIS_PROVIDER_LABELS.get(backend, backend)
 SYNTHESIS_PROFILE_UPDATES = {
     "codex-terra": "codex-terra-medium",
-    "gemini-hydrogen": "gemini-hydrogen-medium",
+    "gemini-hydrogen": "gemini-helium-medium",
+    "gemini-hydrogen-medium": "gemini-helium-medium",
     "gemini-argon-low": "gemini-neon-low",
     "gemini-argon": "gemini-neon-low",
     "claude-sonnet-low": "claude-sonnet",

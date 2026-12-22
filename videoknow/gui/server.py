@@ -32,7 +32,7 @@ from ..config import (
 )
 from ..custom_ai import (
     custom_provider_by_backend, custom_providers, delete_custom_provider,
-    list_custom_provider_configs, save_custom_provider,
+    discover_local_models, list_custom_provider_configs, save_custom_provider,
 )
 from ..delivery import MarkdownExportUnavailable, _document_files, check_markdown_export_runtime, manifest_role_files
 from ..document_notes import reader_note
@@ -300,12 +300,25 @@ class Workspace:
         return {"result": result, "settings": self.settings()}
 
     def attach_to(self, thread_id, options, **attachment):
-        """Attach to a conversation; to 'new', open one first, only now that the file has been read."""
+        """Attach to a conversation; to 'new', open one first; to 'temp', return extracted text without saving."""
+        if thread_id == "temp":
+            text = str(attachment.get("text") or "")
+            return {
+                "num": 0,
+                "kind": str(attachment.get("kind") or "file"),
+                "name": str(attachment.get("name") or "")[:200],
+                "url": str(attachment.get("url") or ""),
+                "chars": len(text),
+                "preview": re.sub(r"\s+", " ", text[:280]).strip(),
+                "text": text,
+                "thread": None,
+            }
         thread = None
         if thread_id == "new":
             thread = self.chat_store.create_thread(
                 title=attachment["name"], profile=str(options.get("profile") or ""),
                 effort=str(options.get("effort") or "medium"), scope=str(options.get("scope") or "all")[:4000],
+                folder_id=str(options.get("folder_id") or "") or None,
             )
             thread_id = thread["id"]
         return {**self.chat_store.add_attachment(thread_id, **attachment), "thread": thread}
@@ -1249,18 +1262,72 @@ class Handler(BaseHTTPRequestHandler):
               and parts[5] == "delete" and parts[4].isdigit()):
             ws.chat_store.remove_attachment(parts[2], int(parts[4]))
             self.send_json({"ok": True})
+        elif method == "GET" and parts == ["local-models"]:
+            refresh = query.get("refresh", ["0"])[0] == "1"
+            self.send_json(discover_local_models(force=refresh))
+        elif method == "GET" and parts == ["library", "folders"]:
+            self.send_json(ws.chat_store.list_folders())
+        elif method == "POST" and parts == ["library", "folders"]:
+            body = self.read_json()
+            self.send_json(
+                ws.chat_store.save_folder(
+                    str(body.get("id") or "") or None,
+                    name=str(body.get("name") or ""),
+                    color=int(body.get("color") or 0),
+                    instructions=str(body.get("instructions") or ""),
+                    default_scope=str(body.get("default_scope") or ""),
+                )
+            )
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "folders"] and parts[3] == "delete":
+            ws.chat_store.delete_folder(parts[2])
+            self.send_json({"ok": True})
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "move":
+            body = self.read_json()
+            self.send_json(ws.chat_store.move_thread(parts[2], str(body.get("folder_id") or "") or None))
         elif method == "GET" and parts == ["library", "bundles"]:
             self.send_json(ws.chat_store.list_bundles())
         elif method == "POST" and parts == ["library", "bundles"]:
             body = self.read_json()
             members = body.get("members") if isinstance(body.get("members"), list) else []
-            self.send_json(ws.chat_store.save_bundle(str(body.get("id") or "") or None, name=str(body.get("name") or ""), members=members))
+            raw_color = body.get("color")
+            self.send_json(
+                ws.chat_store.save_bundle(
+                    str(body.get("id") or "") or None,
+                    name=str(body.get("name") or ""),
+                    members=members,
+                    color=int(raw_color) if raw_color is not None else None,
+                )
+            )
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "bundles"] and parts[3] == "delete":
             ws.chat_store.delete_bundle(parts[2])
             self.send_json({"ok": True})
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "bundles"] and parts[3] == "prune":
             gone = self.read_json().get("gone")
             self.send_json(ws.chat_store.drop_members(parts[2], gone if isinstance(gone, list) else []))
+        elif method == "GET" and parts == ["library", "doc-folders"]:
+            self.send_json(ws.chat_store.list_doc_folders())
+        elif method == "POST" and parts == ["library", "doc-folders"]:
+            body = self.read_json()
+            raw_members = body.get("members")
+            self.send_json(
+                ws.chat_store.save_doc_folder(
+                    str(body.get("id") or "") or None,
+                    name=str(body.get("name") or ""),
+                    color=int(body.get("color") or 0),
+                    members=raw_members if isinstance(raw_members, list) else None,
+                )
+            )
+        elif method == "POST" and parts == ["library", "doc-folders", "move"]:
+            body = self.read_json()
+            self.send_json(
+                ws.chat_store.move_doc_to_folder(
+                    str(body.get("member") or ""),
+                    str(body.get("folder_id") or "") or None,
+                )
+            )
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "doc-folders"] and parts[3] == "delete":
+            ws.chat_store.delete_doc_folder(parts[2])
+            self.send_json({"ok": True})
         elif method == "GET" and parts == ["share"]:
             self.send_json(ws.share.summary())
         elif method == "POST" and parts == ["share", "save"]:
@@ -1298,12 +1365,40 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(share_send(target, conf, title=str(body.get("title") or ""), markdown=markdown, audio=audio))
             except ShareError as exc:
                 raise RuntimeError(str(exc)) from None
+        elif method == "POST" and parts == ["library", "chats", "save-temp"]:
+            body = self.read_json(limit=8_000_000)
+            saved = ws.chat_store.save_ephemeral_thread(
+                title=str(body.get("title") or ""),
+                profile=str(body.get("profile") or queue.synthesis_profile()),
+                effort=str(body.get("effort") or "medium").lower(),
+                scope=str(body.get("scope") or "all"),
+                web_mode=str(body.get("web_mode") or "auto").lower(),
+                messages=body.get("messages") if isinstance(body.get("messages"), list) else [],
+                attachments=body.get("attachments") if isinstance(body.get("attachments"), list) else None,
+                folder_id=str(body.get("folder_id") or "") or None,
+            )
+            self.send_json(saved)
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "undo":
             before_audio = ws.chat_store.thread_audio_keys(parts[2])
             kept = ws.chat_store.undo_question(parts[2], str(self.read_json().get("message_id") or ""))
             keep_audio = ws.chat_store.referenced_audio_keys()
             ws.audio.prune(keep_audio, cancel=before_audio - keep_audio)
             self.send_json({"thread_exists": kept})
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "rename":
+            body = self.read_json()
+            self.send_json(ws.chat_store.rename_thread(parts[2], str(body.get("title") or "")))
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "replace":
+            body = self.read_json()
+            before_audio = ws.chat_store.thread_audio_keys(parts[2])
+            result = ws.chat_store.replace_from(
+                parts[2],
+                str(body.get("message_id") or ""),
+                keep_copy=bool(body.get("keep_copy")),
+                copy_suffix=str(body.get("copy_suffix") or "(수정 전)"),
+            )
+            keep_audio = ws.chat_store.referenced_audio_keys()
+            ws.audio.prune(keep_audio, cancel=before_audio - keep_audio)
+            self.send_json(result)
         elif method == "POST" and parts == ["library", "audio"]:
             body = self.read_json(limit=131_072)
             self.send_json(ws.audio.request(body.get("script"), engine="local" if body.get("engine") == "local" else None))
@@ -1334,20 +1429,39 @@ class Handler(BaseHTTPRequestHandler):
                 visual=(previewable and not download_flag),
             )
         elif method == "POST" and parts == ["library", "chat"]:
-            body = self.read_json()
+            body = self.read_json(limit=8_000_000)
             q = str(body.get("query") or "").strip()
             if not q:
                 raise ValueError("질문 내용을 입력하세요")
             profile = str(body.get("profile") or queue.synthesis_profile())
             effort = str(body.get("effort") or "medium").lower()
             web_mode = str(body.get("web_mode") or "auto").lower()
-            thread_id = str(body.get("thread_id") or "").strip() or None
+            ephemeral = bool(body.get("ephemeral"))
+            thread_id = None if ephemeral else (str(body.get("thread_id") or "").strip() or None)
             history = body.get("history") if isinstance(body.get("history"), list) else []
             doc_ids = body.get("doc_ids") if isinstance(body.get("doc_ids"), list) else None
             output_language = str(body.get("output_language") or "en")
             task = str(body.get("task") or "")
             if task and task not in CHAT_TASKS:
                 raise ValueError("알 수 없는 만들기 항목입니다")
+            extra_attachments: list[dict] = []
+            if ephemeral and isinstance(body.get("attachments"), list):
+                for idx, raw_att in enumerate(body["attachments"][:attach.MAX_PER_THREAD], start=1):
+                    if not isinstance(raw_att, dict):
+                        continue
+                    att_text = str(raw_att.get("text") or "")[:attach.MAX_TEXT_CHARS]
+                    att_name = str(raw_att.get("name") or "").strip()[:200]
+                    if not att_name or not att_text:
+                        continue
+                    att_num = raw_att.get("num")
+                    extra_attachments.append({
+                        "num": att_num if isinstance(att_num, int) and att_num > 0 else idx,
+                        "kind": "link" if raw_att.get("kind") == "link" else "file",
+                        "name": att_name,
+                        "url": str(raw_att.get("url") or "")[:2000],
+                        "text": att_text,
+                    })
+            scope_val = str(body.get("scope") or "") or None
             export_dir = export_directory(queue.config, create_default=True)
             events = stream_library_chat(
                 ws.search_index,
@@ -1355,7 +1469,7 @@ class Handler(BaseHTTPRequestHandler):
                 export_roots=queue.export_roots(),
                 dest_to_job_id=ws._dest_to_job_id(),
                 export_dir=export_dir,
-                chat_store=ws.chat_store,
+                chat_store=None if ephemeral else ws.chat_store,
                 thread_id=thread_id,
                 history=history,
                 profile=profile,
@@ -1365,10 +1479,12 @@ class Handler(BaseHTTPRequestHandler):
                 output_language=output_language,
                 task=task,
                 instructions=queue.chat_instructions(),
-                scope=str(body.get("scope") or "") or None,
+                scope=scope_val,
+                extra_attachments=extra_attachments or None,
+                folder_id=str(body.get("folder_id") or "") or None,
             )
-            # A chat about chosen documents must not send the others to the AI.
-            self.send_sse(events if doc_ids else ws.describe_videos_after(events, profile))
+            # A chat about chosen documents (or explicitly without documents) must not scan the library in the background.
+            self.send_sse(events if (doc_ids or scope_val == "none") else ws.describe_videos_after(events, profile))
         elif method == "POST" and parts == ["preflight"]:
             self.send_json(ws.preflight(self.read_json().get("items")))
         elif method == "GET" and parts == ["jobs"]:

@@ -31,7 +31,13 @@ from .config import (
     chat_model,
     output_language_names,
 )
-from .custom_ai import CustomApiError, custom_provider_by_backend, stream_custom_api_text
+from .custom_ai import (
+    CustomApiError,
+    custom_provider_by_backend,
+    local_provider_by_profile,
+    provider_supports_feature,
+    stream_custom_api_text,
+)
 from .delivery import manifest_role_files
 from .embedding import MODEL_NAME, Embedder
 from .pipeline.encoding import CACHE_BREAK
@@ -723,8 +729,14 @@ class ChatStore:
                 web_sources TEXT NOT NULL DEFAULT '[]',
                 artifacts TEXT NOT NULL DEFAULT '[]',
                 route TEXT NOT NULL DEFAULT '',
+                metrics TEXT NOT NULL DEFAULT '{}',
                 created REAL NOT NULL
             )""")
+            msg_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()
+            }
+            if "metrics" not in msg_cols:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN metrics TEXT NOT NULL DEFAULT '{}'")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_msg_thread ON chat_messages(thread_id, created)")
             # Files and links attached to one conversation; only their text is kept, and it goes with the conversation.
             conn.execute("""CREATE TABLE IF NOT EXISTS chat_attachments (
@@ -742,11 +754,43 @@ class ChatStore:
             conn.execute("""CREATE TABLE IF NOT EXISTS chat_bundles (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
+                color INTEGER NOT NULL DEFAULT 0,
                 members TEXT NOT NULL DEFAULT '[]',
                 seen_missing TEXT NOT NULL DEFAULT '[]',
                 created REAL NOT NULL,
                 updated REAL NOT NULL
             )""")
+            bundle_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(chat_bundles)").fetchall()
+            }
+            if "color" not in bundle_cols:
+                conn.execute("ALTER TABLE chat_bundles ADD COLUMN color INTEGER NOT NULL DEFAULT 0")
+            conn.execute("""CREATE TABLE IF NOT EXISTS doc_folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color INTEGER NOT NULL DEFAULT 0,
+                created REAL NOT NULL,
+                updated REAL NOT NULL
+            )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS doc_folder_items (
+                member TEXT PRIMARY KEY,
+                folder_id TEXT NOT NULL,
+                updated REAL NOT NULL
+            )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS chat_folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color INTEGER NOT NULL DEFAULT 0,
+                instructions TEXT NOT NULL DEFAULT '',
+                default_scope TEXT NOT NULL DEFAULT '',
+                created REAL NOT NULL,
+                updated REAL NOT NULL
+            )""")
+            thread_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(chat_threads)").fetchall()
+            }
+            if "folder_id" not in thread_cols:
+                conn.execute("ALTER TABLE chat_threads ADD COLUMN folder_id TEXT NOT NULL DEFAULT ''")
 
     def _conn(self):
         conn = sqlite3.connect(self.db_path, timeout=15)
@@ -779,6 +823,11 @@ class ChatStore:
                     d[col] = json.loads(d[col] or "[]")
                 except ValueError:
                     d[col] = []
+            try:
+                parsed_metrics = json.loads(d.get("metrics") or "{}")
+                d["metrics"] = parsed_metrics if isinstance(parsed_metrics, dict) else {}
+            except ValueError:
+                d["metrics"] = {}
             messages.append(d)
         return {**dict(thread), "messages": messages, "attachments": [_attachment_info(a) for a in files]}
 
@@ -791,8 +840,10 @@ class ChatStore:
         effort: str,
         scope: str,
         web_mode: str,
+        folder_id: str | None = None,
     ) -> dict:
         now = time.time()
+        clean_folder = str(folder_id or "").strip()
         with self._conn() as conn, conn:
             if thread_id:
                 existing = conn.execute("SELECT * FROM chat_threads WHERE id = ?", (thread_id,)).fetchone()
@@ -810,10 +861,12 @@ class ChatStore:
                     return dict(existing)
             tid = thread_id or uuid.uuid4().hex
             clean_title = re.sub(r"\s+", " ", title).strip()[:60] or "New Chat"
+            if clean_folder and conn.execute("SELECT 1 FROM chat_folders WHERE id = ?", (clean_folder,)).fetchone() is None:
+                clean_folder = ""
             conn.execute(
-                """INSERT INTO chat_threads(id, title, profile, effort, scope, web_mode, summary, created, updated)
-                   VALUES(?,?,?,?,?,?,'',?,?)""",
-                (tid, clean_title, profile, effort, scope, web_mode, now, now),
+                """INSERT INTO chat_threads(id, title, profile, effort, scope, web_mode, summary, folder_id, created, updated)
+                   VALUES(?,?,?,?,?,?,'',?,?,?)""",
+                (tid, clean_title, profile, effort, scope, web_mode, clean_folder, now, now),
             )
             return {
                 "id": tid,
@@ -823,6 +876,7 @@ class ChatStore:
                 "scope": scope,
                 "web_mode": web_mode,
                 "summary": "",
+                "folder_id": clean_folder,
                 "created": now,
                 "updated": now,
             }
@@ -837,6 +891,7 @@ class ChatStore:
         web_sources: list[dict] | None = None,
         artifacts: list[dict] | None = None,
         route: str = "",
+        metrics: dict | None = None,
         summary: str | None = None,
         reply_to: str | None = None,
     ) -> str:
@@ -845,8 +900,10 @@ class ChatStore:
         now = time.time()
         with self._conn() as conn, conn:
             added = conn.execute(
-                """INSERT INTO chat_messages(id, thread_id, role, content, sources, web_sources, artifacts, route, created)
-                   SELECT ?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM chat_messages WHERE id = ?)""",
+                """INSERT INTO chat_messages(
+                       id, thread_id, role, content, sources, web_sources, artifacts, route, metrics, created
+                   )
+                   SELECT ?,?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM chat_messages WHERE id = ?)""",
                 (
                     msg_id,
                     thread_id,
@@ -856,6 +913,7 @@ class ChatStore:
                     json.dumps(web_sources or [], ensure_ascii=False),
                     json.dumps(artifacts or [], ensure_ascii=False),
                     route,
+                    json.dumps(metrics or {}, ensure_ascii=False),
                     now,
                     reply_to,
                     reply_to,
@@ -895,6 +953,177 @@ class ChatStore:
                     conn.execute("VACUUM")
             return not gone
 
+    def rename_thread(self, thread_id: str, title: str) -> dict:
+        clean = re.sub(r"\s+", " ", title).strip()[:60]
+        if not clean:
+            raise ValueError("대화 이름을 입력하세요")
+        with self._conn() as conn, conn:
+            cur = conn.execute("UPDATE chat_threads SET title=? WHERE id=?", (clean, thread_id))
+            if cur.rowcount == 0:
+                raise FileNotFoundError("대화를 찾을 수 없습니다")
+            row = conn.execute(
+                """SELECT t.*, (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id) AS message_count
+                   FROM chat_threads t WHERE t.id = ?""",
+                (thread_id,),
+            ).fetchone()
+        return dict(row)
+
+    def replace_from(
+        self,
+        thread_id: str,
+        message_id: str,
+        *,
+        keep_copy: bool = False,
+        copy_suffix: str = "(수정 전)",
+    ) -> dict:
+        """Remove a user question and all subsequent messages so it can be re-sent.
+
+        When `keep_copy` is true and later turns follow this turn, preserves the original
+        thread (with messages and attachments) as a backup copy before truncating.
+        """
+        now = time.time()
+        backup_id: str | None = None
+        with self._conn() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            thread = conn.execute("SELECT * FROM chat_threads WHERE id = ?", (thread_id,)).fetchone()
+            if thread is None:
+                raise FileNotFoundError("대화를 찾을 수 없습니다")
+            rows = conn.execute(
+                "SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created, rowid",
+                (thread_id,),
+            ).fetchall()
+            idx = next((i for i, r in enumerate(rows) if r["id"] == message_id), None)
+            if idx is None or rows[idx]["role"] != "user":
+                raise ValueError("수정할 질문을 찾을 수 없습니다. 대화를 다시 열어 확인하세요")
+            if keep_copy and idx + 2 < len(rows):
+                backup_id = uuid.uuid4().hex
+                suffix = re.sub(r"\s+", " ", copy_suffix).strip()[:20] or "(수정 전)"
+                max_base = max(1, 60 - len(suffix) - 1)
+                backup_title = f"{str(thread['title'])[:max_base]} {suffix}"
+                conn.execute(
+                    """INSERT INTO chat_threads(id, title, profile, effort, scope, web_mode, summary, folder_id, created, updated)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        backup_id,
+                        backup_title,
+                        thread["profile"],
+                        thread["effort"],
+                        thread["scope"],
+                        thread["web_mode"],
+                        thread["summary"],
+                        thread["folder_id"] or "",
+                        thread["created"],
+                        float(thread["updated"]) - 0.001,
+                    ),
+                )
+                for row in rows:
+                    conn.execute(
+                        """INSERT INTO chat_messages(
+                               id, thread_id, role, content, sources, web_sources, artifacts, route, metrics, created
+                           ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                        (
+                            uuid.uuid4().hex,
+                            backup_id,
+                            row["role"],
+                            row["content"],
+                            row["sources"],
+                            row["web_sources"],
+                            row["artifacts"],
+                            row["route"],
+                            row["metrics"],
+                            row["created"],
+                        ),
+                    )
+                for att in conn.execute(
+                    "SELECT * FROM chat_attachments WHERE thread_id = ? ORDER BY num", (thread_id,)
+                ).fetchall():
+                    conn.execute(
+                        """INSERT INTO chat_attachments(thread_id, num, kind, name, url, text, created)
+                           VALUES(?,?,?,?,?,?,?)""",
+                        (backup_id, att["num"], att["kind"], att["name"], att["url"], att["text"], att["created"]),
+                    )
+            conn.executemany("DELETE FROM chat_messages WHERE id = ?", [(row["id"],) for row in rows[idx:]])
+            conn.execute("UPDATE chat_threads SET summary='', updated=? WHERE id=?", (now, thread_id))
+        return {"ok": True, "backup_thread_id": backup_id}
+
+    def save_ephemeral_thread(
+        self,
+        *,
+        title: str,
+        profile: str,
+        effort: str,
+        scope: str,
+        web_mode: str = "auto",
+        messages: list[dict],
+        attachments: list[dict] | None = None,
+        folder_id: str | None = None,
+    ) -> dict:
+        """Persist a temporary conversation's messages and attachments into a new saved thread."""
+        valid = [
+            m for m in messages
+            if isinstance(m, dict)
+            and m.get("role") in ("user", "assistant")
+            and str(m.get("content") or "").strip()
+        ]
+        if not valid:
+            raise ValueError("저장할 대화 내용이 없습니다")
+        first_user = next((str(m.get("content") or "").strip() for m in valid if m["role"] == "user"), "")
+        clean_title = re.sub(r"\s+", " ", (title or first_user or "임시 대화")).strip()[:60] or "임시 대화"
+        eff = effort if effort in _VALID_EFFORTS else "medium"
+        wmode = web_mode if web_mode in _VALID_WEB_MODES else "auto"
+        scope_val = (scope or "all")[:4000]
+        clean_folder = str(folder_id or "").strip()
+        tid = uuid.uuid4().hex
+        now = time.time()
+        with self._conn() as conn, conn:
+            if clean_folder and conn.execute("SELECT 1 FROM chat_folders WHERE id = ?", (clean_folder,)).fetchone() is None:
+                clean_folder = ""
+            conn.execute(
+                """INSERT INTO chat_threads(id, title, profile, effort, scope, web_mode, summary, folder_id, created, updated)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (tid, clean_title, profile, eff, scope_val, wmode, "", clean_folder, now, now),
+            )
+            used_nums: set[int] = set()
+            next_num = 1
+            for att in (attachments or [])[:attach.MAX_PER_THREAD]:
+                if not isinstance(att, dict):
+                    continue
+                text = str(att.get("text") or "")[:attach.MAX_TEXT_CHARS]
+                name = str(att.get("name") or "").strip()[:200]
+                if not name or not text:
+                    continue
+                raw_num = att.get("num")
+                num = raw_num if isinstance(raw_num, int) and raw_num > 0 and raw_num not in used_nums else next_num
+                while num in used_nums:
+                    num += 1
+                used_nums.add(num)
+                next_num = max(next_num, num + 1)
+                kind = "link" if att.get("kind") == "link" else "file"
+                url = str(att.get("url") or "")[:2000]
+                conn.execute(
+                    "INSERT INTO chat_attachments(thread_id, num, kind, name, url, text, created) VALUES(?,?,?,?,?,?,?)",
+                    (tid, num, kind, name, url, text, now),
+                )
+            for idx, msg in enumerate(valid):
+                conn.execute(
+                    """INSERT INTO chat_messages(
+                           id, thread_id, role, content, sources, web_sources, artifacts, route, metrics, created
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        uuid.uuid4().hex,
+                        tid,
+                        msg["role"],
+                        str(msg.get("content") or "").strip(),
+                        json.dumps(msg.get("sources") or [], ensure_ascii=False),
+                        json.dumps(msg.get("web_sources") or [], ensure_ascii=False),
+                        json.dumps(msg.get("artifacts") or [], ensure_ascii=False),
+                        str(msg.get("route") or ""),
+                        json.dumps(msg.get("metrics") or {}, ensure_ascii=False),
+                        now + idx * 0.001,
+                    ),
+                )
+        return self.get_thread(tid)
+
     def thread_audio_keys(self, thread_id: str) -> set[str]:
         with self._conn() as conn:
             rows = conn.execute(
@@ -928,9 +1157,80 @@ class ChatStore:
             with suppress(sqlite3.OperationalError):
                 conn.execute("VACUUM")
 
-    def create_thread(self, *, title: str, profile: str, effort: str, scope: str) -> dict:
+    def create_thread(self, *, title: str, profile: str, effort: str, scope: str, folder_id: str | None = None) -> dict:
         """A conversation with no question yet, to hold what is attached before the first question."""
-        return self.ensure_thread(None, title=title, profile=profile, effort=effort, scope=scope, web_mode="auto")
+        return self.ensure_thread(None, title=title, profile=profile, effort=effort, scope=scope, web_mode="auto", folder_id=folder_id)
+
+    def list_folders(self) -> list[dict]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM chat_folders ORDER BY created ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def get_folder(self, folder_id: str) -> dict | None:
+        clean = str(folder_id or "").strip()
+        if not clean:
+            return None
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM chat_folders WHERE id = ?", (clean,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def save_folder(
+        self,
+        folder_id: str | None,
+        *,
+        name: str,
+        color: int = 0,
+        instructions: str = "",
+        default_scope: str = "",
+    ) -> dict:
+        clean = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
+        if not clean:
+            raise ValueError("폴더 이름을 입력하세요")
+        safe_color = max(0, min(7, int(color))) if isinstance(color, int) else 0
+        clean_inst = str(instructions or "").strip()[:2000]
+        clean_scope = str(default_scope or "").strip()[:4000]
+        now = time.time()
+        with self._conn() as conn, conn:
+            if folder_id:
+                cur = conn.execute(
+                    "UPDATE chat_folders SET name=?, color=?, instructions=?, default_scope=?, updated=? WHERE id=?",
+                    (clean, safe_color, clean_inst, clean_scope, now, folder_id),
+                )
+                if cur.rowcount == 0:
+                    raise FileNotFoundError("폴더를 찾을 수 없습니다")
+                fid = folder_id
+            else:
+                fid = uuid.uuid4().hex
+                conn.execute(
+                    """INSERT INTO chat_folders(id, name, color, instructions, default_scope, created, updated)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (fid, clean, safe_color, clean_inst, clean_scope, now, now),
+                )
+            row = conn.execute("SELECT * FROM chat_folders WHERE id = ?", (fid,)).fetchone()
+        return dict(row)
+
+    def delete_folder(self, folder_id: str) -> None:
+        """Ungroup a folder without deleting any of its conversations."""
+        with self._conn() as conn, conn:
+            conn.execute("UPDATE chat_threads SET folder_id='' WHERE folder_id = ?", (folder_id,))
+            cur = conn.execute("DELETE FROM chat_folders WHERE id = ?", (folder_id,))
+            if cur.rowcount == 0:
+                raise FileNotFoundError("폴더를 찾을 수 없습니다")
+
+    def move_thread(self, thread_id: str, folder_id: str | None) -> dict:
+        clean_folder = str(folder_id or "").strip()
+        with self._conn() as conn, conn:
+            if clean_folder and conn.execute("SELECT 1 FROM chat_folders WHERE id = ?", (clean_folder,)).fetchone() is None:
+                raise FileNotFoundError("폴더를 찾을 수 없습니다")
+            cur = conn.execute("UPDATE chat_threads SET folder_id=? WHERE id=?", (clean_folder, thread_id))
+            if cur.rowcount == 0:
+                raise FileNotFoundError("대화를 찾을 수 없습니다")
+            row = conn.execute(
+                """SELECT t.*, (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id) AS message_count
+                   FROM chat_threads t WHERE t.id = ?""",
+                (thread_id,),
+            ).fetchone()
+        return dict(row)
 
     def attachments(self, thread_id: str) -> list[dict]:
         with self._conn() as conn:
@@ -973,13 +1273,21 @@ class ChatStore:
             rows = conn.execute("SELECT * FROM chat_bundles ORDER BY name COLLATE NOCASE").fetchall()
         return [_bundle_info(r) for r in rows]
 
-    def save_bundle(self, bundle_id: str | None, *, name: str, members: list[str]) -> dict:
+    def save_bundle(
+        self,
+        bundle_id: str | None,
+        *,
+        name: str,
+        members: list[str],
+        color: int | None = None,
+    ) -> dict:
         clean = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
         if not clean:
             raise ValueError("묶음 이름을 입력하세요")
         keys = list(dict.fromkeys(str(m) for m in members if isinstance(m, str) and m))[:500]
         if not keys:
             raise ValueError("묶음에 넣을 영상을 하나 이상 고르세요")
+        safe_color = max(0, min(7, int(color))) if color is not None else None
         now = time.time()
         with self._conn() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -989,20 +1297,129 @@ class ChatStore:
             if clash is not None:
                 raise ValueError("같은 이름의 묶음이 있습니다")
             if bundle_id:
-                cur = conn.execute(
-                    "UPDATE chat_bundles SET name=?, members=?, updated=? WHERE id=?",
-                    (clean, json.dumps(keys), now, bundle_id),
-                )
+                if safe_color is None:
+                    cur = conn.execute(
+                        "UPDATE chat_bundles SET name=?, members=?, updated=? WHERE id=?",
+                        (clean, json.dumps(keys), now, bundle_id),
+                    )
+                else:
+                    cur = conn.execute(
+                        "UPDATE chat_bundles SET name=?, color=?, members=?, updated=? WHERE id=?",
+                        (clean, safe_color, json.dumps(keys), now, bundle_id),
+                    )
                 if not cur.rowcount:
                     raise FileNotFoundError("묶음을 찾을 수 없습니다")
             else:
                 bundle_id = uuid.uuid4().hex
                 conn.execute(
-                    "INSERT INTO chat_bundles(id, name, members, seen_missing, created, updated) VALUES(?,?,?,'[]',?,?)",
-                    (bundle_id, clean, json.dumps(keys), now, now),
+                    "INSERT INTO chat_bundles(id, name, color, members, seen_missing, created, updated) VALUES(?,?,?,?,'[]',?,?)",
+                    (bundle_id, clean, safe_color or 0, json.dumps(keys), now, now),
                 )
             row = conn.execute("SELECT * FROM chat_bundles WHERE id = ?", (bundle_id,)).fetchone()
         return _bundle_info(row)
+
+    def list_doc_folders(self) -> list[dict]:
+        """Return independent document-library folders (1 document belongs to at most 1 folder)."""
+        with self._conn() as conn:
+            folders = conn.execute("SELECT * FROM doc_folders ORDER BY name COLLATE NOCASE").fetchall()
+            items = conn.execute("SELECT folder_id, member FROM doc_folder_items ORDER BY updated ASC").fetchall()
+        by_folder: dict[str, list[str]] = {}
+        for item in items:
+            by_folder.setdefault(item["folder_id"], []).append(item["member"])
+        return [
+            {
+                "id": f["id"],
+                "name": f["name"],
+                "color": int(f["color"] or 0),
+                "members": by_folder.get(f["id"], []),
+                "updated": f["updated"],
+            }
+            for f in folders
+        ]
+
+    def save_doc_folder(
+        self,
+        folder_id: str | None,
+        *,
+        name: str,
+        color: int = 0,
+        members: list[str] | None = None,
+    ) -> dict:
+        clean = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
+        if not clean:
+            raise ValueError("폴더 이름을 입력하세요")
+        safe_color = max(0, min(7, int(color)))
+        now = time.time()
+        with self._conn() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            clash = conn.execute(
+                "SELECT id FROM doc_folders WHERE name = ? COLLATE NOCASE AND id != ?",
+                (clean, folder_id or ""),
+            ).fetchone()
+            if clash is not None:
+                raise ValueError("같은 이름의 폴더가 있습니다")
+            if folder_id:
+                cur = conn.execute(
+                    "UPDATE doc_folders SET name=?, color=?, updated=? WHERE id=?",
+                    (clean, safe_color, now, folder_id),
+                )
+                if not cur.rowcount:
+                    raise FileNotFoundError("폴더를 찾을 수 없습니다")
+            else:
+                folder_id = uuid.uuid4().hex
+                conn.execute(
+                    "INSERT INTO doc_folders(id, name, color, created, updated) VALUES(?,?,?,?,?)",
+                    (folder_id, clean, safe_color, now, now),
+                )
+            if members is not None:
+                keys = list(dict.fromkeys(str(m).strip() for m in members if isinstance(m, str) and m.strip()))[:500]
+                conn.execute("DELETE FROM doc_folder_items WHERE folder_id = ?", (folder_id,))
+                for key in keys:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO doc_folder_items(member, folder_id, updated) VALUES(?,?,?)",
+                        (key, folder_id, now),
+                    )
+            row = conn.execute("SELECT * FROM doc_folders WHERE id = ?", (folder_id,)).fetchone()
+            mem_rows = conn.execute(
+                "SELECT member FROM doc_folder_items WHERE folder_id = ? ORDER BY updated ASC",
+                (folder_id,),
+            ).fetchall()
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "color": int(row["color"] or 0),
+            "members": [r["member"] for r in mem_rows],
+            "updated": row["updated"],
+        }
+
+    def move_doc_to_folder(self, member: str, folder_id: str | None) -> list[dict]:
+        """Assign a document to one folder (moving it from any previous folder), or unfile when folder_id is empty."""
+        key = str(member or "").strip()
+        if not key:
+            raise ValueError("문서 키가 비어 있습니다")
+        fid = str(folder_id or "").strip()
+        now = time.time()
+        with self._conn() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if fid:
+                if conn.execute("SELECT 1 FROM doc_folders WHERE id = ?", (fid,)).fetchone() is None:
+                    raise FileNotFoundError("폴더를 찾을 수 없습니다")
+                conn.execute(
+                    "INSERT OR REPLACE INTO doc_folder_items(member, folder_id, updated) VALUES(?,?,?)",
+                    (key, fid, now),
+                )
+                conn.execute("UPDATE doc_folders SET updated=? WHERE id=?", (now, fid))
+            else:
+                conn.execute("DELETE FROM doc_folder_items WHERE member = ?", (key,))
+        return self.list_doc_folders()
+
+    def delete_doc_folder(self, folder_id: str) -> None:
+        """Delete a document folder; documents inside safely become unfiled."""
+        with self._conn() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM doc_folder_items WHERE folder_id = ?", (folder_id,))
+            if not conn.execute("DELETE FROM doc_folders WHERE id = ?", (folder_id,)).rowcount:
+                raise FileNotFoundError("폴더를 찾을 수 없습니다")
 
     def delete_bundle(self, bundle_id: str) -> None:
         with self._conn() as conn, conn:
@@ -1033,7 +1450,7 @@ def _attachment_info(row: dict) -> dict:
 
 def _bundle_info(row) -> dict:
     return {
-        "id": row["id"], "name": row["name"],
+        "id": row["id"], "name": row["name"], "color": int(row["color"] or 0),
         "members": json.loads(row["members"] or "[]"), "updated": row["updated"],
     }
 
@@ -1703,12 +2120,11 @@ CHAT_TASKS: dict[str, str] = {
         "paragraph and its citations. Answer only what the documents support."
     ),
     "mindmap": (
-        "Draw a mind map of the documents as one ```mermaid block of the `mindmap` diagram. The first line is "
-        "`mindmap`; the second is the root, `  root((...))` with the documents' main subject in a few words in place of "
-        "the dots; each child is indented two spaces more than its parent. "
-        "Give 3 to 7 main branches for the main themes and up to 4 leaves under each for key terms, figures or "
-        "conclusions. Node text is plain words of at most about 6, without brackets, parentheses, quotes or colons. "
-        "After the diagram, explain each main branch in one bullet with its citation."
+        "Draw a mind map of the documents as one ```mindmap block (native interactive SVG outline). "
+        "First line: `layout: both` (or `right` for a tree, `down` for a top-down hierarchy/org chart, or `radial` if requested). "
+        "Second line: `# Central Topic` in a few crisp words. "
+        "Then write a Markdown bullet list (`- ...`) indented two spaces deeper per level (3 to 7 main branches, up to 4 levels deep, short crisp phrases). "
+        "After the diagram, summarize each main branch in one bullet with its `[1]` citation."
     ),
     "flashcards": (
         "Make 10 to 16 flashcards for remembering the key facts, terms, figures and reasons of the documents, in one "
@@ -1725,13 +2141,20 @@ CHAT_TASKS: dict[str, str] = {
         "Make a one-page infographic of the documents in one ```infographic block of JSON; the app lays it out as a "
         'poster: {"title":"","subtitle":"one line of context","message":"the key message in one sentence",'
         '"theme":"teal","stats":[{"label":"","value":"12.6ms","delta":"-70.4%","note":"from 42.5ms [1]"}],'
+        '"compare":{"vs":true,"left":{"title":"A","points":["point [1]"]},"right":{"title":"B","points":["point [2]"]}},'
+        '"timeline":{"across":false,"items":[{"date":"2026 Q1","title":"","desc":""}]},'
+        '"bars":[{"label":"","value":"72%","percent":72}],'
+        '"pyramid":[{"title":"","desc":""}],'
         '"chart":{"type":"bar","title":"","unit":"","labels":["A","B"],"series":[{"name":"","values":[1,2]}]},'
         '"sections":[{"heading":"","points":["short point"],"cite":[1]}],"steps":[{"title":"","desc":""}],'
+        '"checks":[{"text":"key takeaway","ok":true}],'
         '"takeaway":"one closing sentence"}. '
-        "`theme` is one of teal, indigo, amber, rose, emerald, slate, chosen to suit the subject. Give 2 to 4 `stats` "
-        "with figures the documents state; add `chart` (any chart type above) only when they give comparable numbers, "
-        "otherwise leave it out; give 2 to 4 `sections` of 2 or 3 points of at most about 12 words; add `steps` (3 to 5) "
-        "only for a process or sequence, otherwise leave it out. Never invent a figure. " + _JSON_BLOCK_RULE
+        "`theme` is one of teal, indigo, amber, rose, emerald, slate, chosen to suit the subject. "
+        "Choose ONLY the parts that genuinely fit the content (2 to 4 parts total — never cram all parts): "
+        "`stats` (2–4 stated figures), `compare` (A vs B comparison), `timeline` (chronology/roadmap), "
+        "`bars` (percentage/share bars 0–100), `pyramid` (3–5 hierarchy tiers), `chart` (comparable numbers), "
+        "`sections` (2–4 key themes), `steps` (3–5 sequence stages), `checks` (dos/don'ts or pros/cons). "
+        "Never invent a figure. " + _JSON_BLOCK_RULE
     ),
     "study": (
         "Be a patient tutor who guides the user through the documents. Now give the learning goals (3 to 5 bullets) "
@@ -1869,8 +2292,8 @@ def _static_system_prompt(output_language: str, *, native_web: bool, visual: boo
         "     `classDef warn fill:#fef3c7,stroke:#d97706,color:#0f172a,stroke-width:1.5px`",
         "     `classDef muted fill:#f1f5f9,stroke:#64748b,color:#334155`",
         "",
-        "## Standalone File Generation (```artifact:filename.ext)",
-        "- When the user asks to create a standalone file (HTML page, CSS, interactive web app, SVG illustration, Markdown report, Python/JS code), wrap the full file inside ```artifact:filename.ext (e.g. ```artifact:dashboard.html or ```artifact:infographic.svg). It saves automatically to the user's export folder.",
+        "- **Interactive Mind Maps (`mindmap`)**: For mind maps, outlines, or org charts, prefer a ```mindmap block (`layout: both|right|down|radial`, `# Central Topic`, then 2-space indented `-` bullets up to 4 levels) — renders as a crisp interactive SVG with layout switching and branch folding.",
+        "- **Standalone File Generation (```artifact:filename.ext)** & **Inline Static HTML (`html`)**: When the user asks to create a standalone file, wrap it in ```artifact:filename.ext (saved to export folder). For a bespoke static HTML poster/infographic with no `<script>`, you may use ```html with `<div class=\"ig\">` kit classes (`.ig-grid`, `.ig-card`, `.ig-num`, `.ig-compare.ig-vs`, `.ig-timeline`, `.ig-flow`, `.ig-pyramid`, `.ig-bars`, `.ig-checks`, `.ig-quote`; tones `.c1`–`.c8`); it previews inline and exports to PNG.",
     ])
 
 
@@ -2280,10 +2703,10 @@ def ask_chat_model(profile: str, system: str, text: str) -> str:
     """One short answer from a chat model, without tools or web search."""
     _, backend, model, _ = chat_model(profile)
     messages = [{"role": "user", "content": text}]
-    if backend.startswith("custom:"):
-        provider = custom_provider_by_backend(backend)
+    if backend.startswith(("custom:", "local:")):
+        provider = custom_provider_by_backend(backend) if backend.startswith("custom:") else local_provider_by_profile(backend)
         if provider is None:
-            raise RuntimeError("설정된 커스텀 API 모델을 찾을 수 없습니다.")
+            raise RuntimeError("설정된 커스텀 API 또는 로컬 모델을 찾을 수 없습니다.")
         return "".join(chunk for chunk in stream_custom_api_text(provider, messages, system=system, effort="low") if isinstance(chunk, str))
     answer = ""
     for event in _stream_cli_events(backend, model, "low", system, messages):
@@ -2491,6 +2914,8 @@ def stream_library_chat(
     task: str = "",
     instructions: str = "",
     scope: str | None = None,
+    extra_attachments: list[dict] | None = None,
+    folder_id: str | None = None,
 ) -> Iterator[dict]:
     """Yield SSE events: thread -> route -> sources -> web_sources -> delta... -> artifacts -> done.
 
@@ -2498,6 +2923,13 @@ def stream_library_chat(
     and 'replace' sets the whole answer text."""
     eff = effort if effort in _VALID_EFFORTS else "medium"
     wmode = web_mode if web_mode in _VALID_WEB_MODES else "auto"
+    started_at = time.monotonic()
+    first_delta_at: float | None = None
+    steps_seen: list[str] = []
+
+    def _note_stage(stage_name: str) -> None:
+        if stage_name in ("searching_docs", "searching_web", "reasoning", "writing") and stage_name not in steps_seen:
+            steps_seen.append(stage_name)
     if task and task not in CHAT_TASKS:
         raise ValueError(f"알 수 없는 만들기 항목입니다: {task}")
     task_prompt = CHAT_TASKS.get(task, "")
@@ -2517,6 +2949,7 @@ def stream_library_chat(
             effort=eff,
             scope=scope_val,
             web_mode=wmode,
+            folder_id=folder_id,
         )
         if thread_id and not stored_history:
             try:
@@ -2532,27 +2965,48 @@ def stream_library_chat(
             existing_summary = thread_meta.get("summary", "")
         question_id = chat_store.append_message(thread_meta["id"], role="user", content=query.strip())
         yield {"type": "thread", "thread": thread_meta, "message_id": question_id}
-    attached_files = chat_store.attachments(thread_meta["id"]) if chat_store is not None and thread_meta else []
-
-    intent = classify_chat_intent(
-        query,
-        doc_ids=doc_ids,
-        has_history=bool(stored_history),
-        web_mode=wmode,
+    attached_files = (
+        chat_store.attachments(thread_meta["id"])
+        if chat_store is not None and thread_meta
+        else list(extra_attachments or [])
     )
-    if task_prompt:
-        # A make-menu item reads the documents themselves; the web is only asked when the user turned it on.
-        intent = {"check_docs": True, "require_docs": True, "use_web": wmode == "on"}
-    elif attached_files and attach.asks_about_attachment(query):
-        # "Summarize the attached file" is about the file: the videos come in only when they match the question.
-        intent = {**intent, "require_docs": False}
+    active_folder_id = str((thread_meta or {}).get("folder_id") or folder_id or "").strip()
+    if chat_store is not None and active_folder_id:
+        folder = chat_store.get_folder(active_folder_id)
+        if folder and str(folder.get("instructions") or "").strip():
+            f_inst = str(folder["instructions"]).strip()
+            instructions = f"{instructions.strip()}\n\n{f_inst}" if instructions.strip() else f_inst
+
+    no_docs = (scope or "").strip() == "none"
+    if no_docs:
+        intent = {
+            "check_docs": False,
+            "require_docs": False,
+            "use_web": wmode == "on" or (wmode == "auto" and bool(_WEB_HINT_RE.search(query))),
+        }
+    else:
+        intent = classify_chat_intent(
+            query,
+            doc_ids=doc_ids,
+            has_history=bool(stored_history),
+            web_mode=wmode,
+        )
+        if task_prompt:
+            # A make-menu item reads the documents themselves; the web is only asked when the user turned it on.
+            intent = {"check_docs": True, "require_docs": True, "use_web": wmode == "on"}
+        elif attached_files and attach.asks_about_attachment(query):
+            # "Summarize the attached file" is about the file: the videos come in only when they match the question.
+            intent = {**intent, "require_docs": False}
     provider = None
     if backend.startswith("custom:"):
         provider = custom_provider_by_backend(backend)
+    elif backend.startswith("local:"):
+        provider = local_provider_by_profile(backend)
     tools_ok = (
         provider is not None
         and provider.api_format == "openai"
         and (provider.base_url, provider.model) not in _PROVIDERS_WITHOUT_TOOLS
+        and provider_supports_feature(provider, "tools")
     )
 
     hits: list[dict] = []
@@ -2615,6 +3069,12 @@ def stream_library_chat(
                 "A web search was tried but no service answered. Say that live information could not be checked, "
                 "and do not present remembered facts as current."
             )
+        if no_docs and task_prompt:
+            notes.append(
+                "The user explicitly chose no video documents for this chat. Ignore any mention of video documents "
+                "in the task instructions and build the output from the user's prompt, conversation history, attached "
+                "files/links, and general knowledge (omit video citations)."
+            )
         if docs_empty and not hits:
             notes.append("The user's video documents were searched and contain nothing about this.")
         if hits and docs_level in ("maybe", "weak"):
@@ -2651,22 +3111,26 @@ def stream_library_chat(
     full_chunks: list[str] = []
     try:
         yield {"type": "status", "stage": "thinking"}
-        if backend.startswith("custom:"):
+        if backend.startswith(("custom:", "local:")):
             if provider is None:
-                raise RuntimeError("설정된 커스텀 API 모델을 찾을 수 없습니다.")
+                raise RuntimeError("설정된 커스텀 API 또는 로컬 모델을 찾을 수 없습니다.")
             tools: list[dict] = []
-            if tools_ok and intent["check_docs"]:
-                if docs_level != "yes" and documents:
+            if tools_ok:
+                if intent["check_docs"] and docs_level != "yes" and documents:
                     tools.append(_DOCUMENT_TOOL)
-                if wmode != "off" and (docs_level != "yes" or web_hint or web_hits):
+                if (intent["check_docs"] or no_docs) and wmode != "off" and (docs_level != "yes" or web_hint or web_hits):
                     tools.append(_WEB_TOOL)
             tick = _reasoning_ticker()
             may_wait = True
+            continuations = 0
             # First answer or search request, then at most two more calls: one may search again, the last may not.
             for round_no in range(3):
                 if round_no == 2:
                     tools = []
                 calls: list[dict] = []
+                was_truncated = False
+                system = ""
+                messages: list[dict] = []
                 while True:
                     system, messages, new_summary = build(_tool_guide(tools, documents))
                     stage = ""
@@ -2683,18 +3147,24 @@ def stream_library_chat(
                                     continue
                                 if stage != "writing":
                                     stage = "writing"
+                                    _note_stage(stage)
                                     yield {"type": "status", "stage": stage}
+                                if first_delta_at is None:
+                                    first_delta_at = time.monotonic()
                                 full_chunks.append(item)
                                 yield {"type": "delta", "text": item}
                             elif item["type"] == "reasoning":
                                 if not stage:
                                     stage = "reasoning"
+                                    _note_stage(stage)
                                     yield {"type": "status", "stage": stage}
                                 progress = tick(item["chars"])
                                 if progress:
                                     yield progress
                             elif item["type"] == "tool_calls":
                                 calls = item["calls"]
+                            elif item["type"] == "truncated":
+                                was_truncated = True
                     except CustomApiError as exc:
                         if exc.kind == "tools" and not full_chunks:
                             # This server or model has no tool support: use the local decision instead.
@@ -2712,6 +3182,54 @@ def stream_library_chat(
                             continue
                         raise
                     break
+                if not calls and was_truncated and continuations < 2 and "".join(full_chunks).strip():
+                    # Silently continue when a custom/local API cuts off at max output tokens.
+                    while was_truncated and continuations < 2:
+                        continuations += 1
+                        so_far = "".join(full_chunks)
+                        cut_word = re.search(r"(?<=\s)\S{1,40}\Z", so_far)
+                        kept = so_far[: cut_word.start()] if cut_word else so_far
+                        shown_tail = cut_word.group() if cut_word else ""
+                        cont_messages = [
+                            *messages,
+                            {"role": "assistant", "content": kept},
+                            {
+                                "role": "user",
+                                "content": (
+                                    "Your previous message was cut off by the output length limit. "
+                                    "Continue exactly from where it ends. Output only the continuation: "
+                                    "no preamble, no repeated text, and if you were inside a code block do not open it again."
+                                ),
+                            },
+                        ]
+                        was_truncated = False
+                        head_buf = ""
+                        added_chars = 0
+                        try:
+                            for item in stream_custom_api_text(
+                                provider, cont_messages, system=system, effort=eff, events=True
+                            ):
+                                if isinstance(item, str):
+                                    chunk_out = item
+                                    if shown_tail:
+                                        head_buf += chunk_out
+                                        stripped = head_buf.lstrip()
+                                        if len(stripped) < len(shown_tail) and shown_tail.startswith(stripped):
+                                            continue
+                                        chunk_out = stripped[len(shown_tail):] if stripped.startswith(shown_tail) else head_buf
+                                        shown_tail = ""
+                                        head_buf = ""
+                                    if chunk_out:
+                                        added_chars += len(chunk_out)
+                                        full_chunks.append(chunk_out)
+                                        yield {"type": "delta", "text": chunk_out}
+                                elif item["type"] == "truncated":
+                                    was_truncated = True
+                        except CustomApiError:
+                            break
+                        if added_chars < 20:
+                            break
+                    break
                 if not calls or not tools:
                     break
                 if full_chunks:
@@ -2719,12 +3237,14 @@ def stream_library_chat(
                     yield {"type": "replace", "text": ""}
                 for name, text in _tool_queries(calls):
                     if name == "search_documents":
+                        _note_stage("searching_docs")
                         yield {"type": "status", "stage": "searching_docs"}
                         found = index.passages(text)
                         docs_empty = not found
                         tool_searched = True
                         _merge_hits(hits, found)
                     else:
+                        _note_stage("searching_web")
                         yield {"type": "status", "stage": "searching_web"}
                         find_web(text)
                 for event in context_events():
@@ -2738,10 +3258,16 @@ def stream_library_chat(
             for ev in _stream_cli_events(
                 backend, model, eff, system, messages, allow_web=(wmode != "off")
             ):
+                if ev.get("type") == "status":
+                    _note_stage(str(ev.get("stage") or ""))
                 if ev.get("type") == "replace":
                     full_chunks.clear()
                 if ev.get("type") in ("delta", "replace"):
-                    full_chunks.append(str(ev.get("text") or ""))
+                    txt = str(ev.get("text") or "")
+                    if txt and first_delta_at is None:
+                        first_delta_at = time.monotonic()
+                        _note_stage("writing")
+                    full_chunks.append(txt)
                 yield ev
 
         final_text = "".join(full_chunks)
@@ -2751,6 +3277,18 @@ def stream_library_chat(
             for event in context_events():
                 route_label = event.get("route", route_label)
                 yield event
+        if "docs" in route_label:
+            _note_stage("searching_docs")
+        if "web" in route_label:
+            _note_stage("searching_web")
+        metrics = {
+            "ttft_ms": round((first_delta_at - started_at) * 1000) if first_delta_at is not None else None,
+            "total_ms": round((time.monotonic() - started_at) * 1000),
+            "chars": len(final_text),
+            "steps": steps_seen,
+            "profile": profile,
+            "effort": eff,
+        }
         artifacts = save_chat_artifacts(final_text, export_dir) if export_dir is not None else []
         if artifacts:
             yield {"type": "artifacts", "files": artifacts}
@@ -2763,9 +3301,11 @@ def stream_library_chat(
                 web_sources=_public_web_sources(web_hits),
                 artifacts=artifacts,
                 route=route_label,
+                metrics=metrics,
                 summary=new_summary,
                 reply_to=question_id,
             )
+        yield {"type": "metrics", "metrics": metrics}
         yield {"type": "done"}
     except (CustomApiError, RuntimeError, OSError, ValueError, HTTPException) as exc:
         yield {"type": "error", "error": str(exc)}

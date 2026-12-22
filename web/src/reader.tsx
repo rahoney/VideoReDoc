@@ -1,12 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeft, BookOpen, ChartPie, Check, ChevronDown, ClipboardList, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderOpen, Globe, GraduationCap, Headphones, Image as ImageIcon, ImageDown, Info, Layers, LayoutTemplate, Lightbulb, List, ListChecks, Loader2, Maximize2, MessageCircleQuestion, MessageSquare, Mic, Network, NotebookPen, Plus, Presentation, Quote, Radio, Paperclip, Search, Send, Settings2, Share2, Sparkles, Square, Trash2, Undo2, Users, WandSparkles, X, type LucideIcon } from 'lucide-react'
-import { Children, cloneElement, createContext, isValidElement, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, ArrowDown, ArrowLeft, BookOpen, ChartPie, Check, ChevronDown, ChevronRight, ClipboardList, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderInput, FolderOpen, FolderPlus, Globe, GraduationCap, Headphones, Image as ImageIcon, ImageDown, Inbox, Info, Layers, LayoutTemplate, Lightbulb, List, ListChecks, Loader2, Maximize2, MessageCircleQuestion, MessageSquare, MessageSquareDashed, Mic, Network, NotebookPen, PanelLeft, Paperclip, Pencil, Plus, Presentation, Quote, Radio, RotateCcw, Save, Search, Send, Settings as SettingsIcon, Settings2, Share2, Sparkles, Square, Trash2, Undo2, Users, WandSparkles, X, type LucideIcon } from 'lucide-react'
+import { Children, cloneElement, createContext, isValidElement, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
-import { api, clock, streamLibraryChat, uploadAttachment, type AttachResult, type ChatArtifact, type ChatAttachment, type ChatBundle, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type LibrarySearchResponse, type Settings } from './api'
+import { api, clock, streamLibraryChat, uploadAttachment, type AttachResult, type ChatArtifact, type ChatAttachment, type ChatBundle, type ChatFolder, type ChatMetrics, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type DocFolder, type LibrarySearchResponse, type LocalModelsResponse, type Settings } from './api'
 import { AttachButton, AttachList, type PendingAttachment } from './attach'
-import { ScopePicker, parseScope, scopeDocIds, scopeLabel, scopeText, type Scope, type ScopeDoc } from './scope'
+import { FolderDialog, FolderDot } from './chatFolder'
+import { buildMentionCandidates, findActiveMention, insertMentionToken, type ActiveMention, type MentionCandidate } from './chatMentions'
+import { ChatViewerPanel, type ChatViewerTarget } from './chatViewer'
+import { DocFolderDialog } from './docFolder'
+import { FigureGuard } from './guard'
+import { HtmlPreview, isStaticHtml } from './htmlPreview'
+import { MindMapBlock } from './mindmap'
+import { ModelPicker } from './modelPicker'
+import { ScopePicker, docKey, parseScope, scopeDocIds, scopeLabel, scopeText, type Scope, type ScopeDoc } from './scope'
 import { ShareDialog } from './share'
 import { ChatChart, KpiCards, StepsFlow, visualsAsText } from './charts'
 import { CiteContext, CiteMark, SourcePeek, rehypeCitations } from './cite'
@@ -333,22 +341,64 @@ function SvgBlock({ code, streaming }: { code: string; streaming: boolean }) {
 
 const Streaming = createContext(false)
 
+function CodeBlockPre({ children }: { children?: ReactNode }) {
+  const { t } = useLang()
+  const streaming = useContext(Streaming)
+  const preRef = useRef<HTMLPreElement>(null)
+  const [copied, setCopied] = useState(false)
+  const cls = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children.props.className || '' : ''
+  const lang = /language-([^\s]+)/.exec(cls)?.[1] ?? ''
+  const raw = isValidElement<{ children?: ReactNode }>(children) ? extractPlainText(children.props.children).replace(/\n$/, '') : ''
+
+  useEffect(() => {
+    if (!copied) return
+    const id = window.setTimeout(() => setCopied(false), 1800)
+    return () => window.clearTimeout(id)
+  }, [copied])
+
+  if (/^(mermaid|chart|kpi|steps|svg|mindmap|flashcards|quiz|slides|infographic|podcast)$/.test(lang) || lang.startsWith('artifact:')) {
+    return <>{children}</>
+  }
+  if (lang === 'html' && !streaming && isStaticHtml(raw)) {
+    return <>{children}</>
+  }
+  return <div className="md-code-box">
+    <div className="md-code-head">
+      <span>{lang || t('codeLabel')}</span>
+      <button type="button" onClick={() => void navigator.clipboard.writeText(preRef.current?.textContent ?? raw).then(() => setCopied(true))}>
+        {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+        <span>{copied ? t('chatCopied') : t('chatCopy')}</span>
+      </button>
+    </div>
+    <pre ref={preRef}>{children}</pre>
+  </div>
+}
+
 function RichCode({ className, children }: { className?: string; children?: ReactNode }) {
   const streaming = useContext(Streaming)
   const kind = /language-([^\s]+)/.exec(className || '')?.[1] ?? ''
   const raw = extractPlainText(children).replace(/\n$/, '')
-  if (kind === 'kpi') return <KpiCards code={raw} streaming={streaming} />
-  if (kind === 'steps') return <StepsFlow code={raw} streaming={streaming} />
-  if (kind === 'chart') return <ChatChart code={raw} streaming={streaming} />
-  if (kind === 'mermaid') return <MermaidBlock code={raw} streaming={streaming} />
-  if (kind === 'svg') return <SvgBlock code={raw} streaming={streaming} />
-  if (kind === 'flashcards') return <FlashcardDeck code={raw} streaming={streaming} />
-  if (kind === 'quiz') return <QuizBlock code={raw} streaming={streaming} />
-  if (kind === 'slides') return <SlideDeck code={raw} streaming={streaming} />
-  if (kind === 'infographic') return <InfographicBlock code={raw} streaming={streaming} />
-  if (kind === 'podcast') return <AudioOverview code={raw} streaming={streaming} />
+  const fallback = <pre><code>{raw}</code></pre>
+  if (kind === 'kpi') return <FigureGuard source={raw} fallback={fallback}><KpiCards code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'steps') return <FigureGuard source={raw} fallback={fallback}><StepsFlow code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'chart') return <FigureGuard source={raw} fallback={fallback}><ChatChart code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'mermaid') return <FigureGuard source={raw} fallback={fallback}><MermaidBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'mindmap') return <FigureGuard source={raw} fallback={fallback}><MindMapBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'svg') return <FigureGuard source={raw} fallback={fallback}><SvgBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'flashcards') return <FigureGuard source={raw} fallback={fallback}><FlashcardDeck code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'quiz') return <FigureGuard source={raw} fallback={fallback}><QuizBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'slides') return <FigureGuard source={raw} fallback={fallback}><SlideDeck code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'infographic') return <FigureGuard source={raw} fallback={fallback}><InfographicBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'podcast') return <FigureGuard source={raw} fallback={fallback}><AudioOverview code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'html' && !streaming && isStaticHtml(raw)) {
+    return <FigureGuard source={raw} fallback={fallback}><HtmlPreview html={raw} title="infographic.html" /></FigureGuard>
+  }
   if (kind.startsWith('artifact:')) {
-    return <div className="artifact-code-note"><FileCode2 size={14} /> <code>{kind.slice('artifact:'.length)}</code></div>
+    const fname = kind.slice('artifact:'.length)
+    if (!streaming && /\.html?$/i.test(fname) && isStaticHtml(raw)) {
+      return <FigureGuard source={raw} fallback={fallback}><HtmlPreview html={raw} title={fname} /></FigureGuard>
+    }
+    return <div className="artifact-code-note"><FileCode2 size={14} /> <code>{fname}</code></div>
   }
   return <code className={className}>{children}</code>
 }
@@ -380,10 +430,7 @@ const richComponents: Components = {
     </div>
   },
   td: ({ children, className, style }) => <td className={className} style={style}>{renderHighlightedText(children)}</td>,
-  pre: ({ children }) => {
-    const cls = isValidElement<{ className?: string }>(children) ? children.props.className || '' : ''
-    return /language-(mermaid|chart|kpi|steps|svg|flashcards|quiz|slides|infographic|podcast|artifact:)/.test(cls) ? <>{children}</> : <pre>{children}</pre>
-  },
+  pre: ({ children }) => <CodeBlockPre>{children}</CodeBlockPre>,
   code: RichCode,
   cite: CiteMark,
 }
@@ -425,7 +472,7 @@ async function loadMath() {
 
 async function loadCode() {
   const highlight = await import('rehype-highlight')
-  return codeExtras ??= { remark: [], rehype: [[highlight.default, { plainText: ['svg', 'chart', 'kpi', 'steps', 'mermaid', 'flashcards', 'quiz', 'slides', 'infographic', 'podcast'] }]] }
+  return codeExtras ??= { remark: [], rehype: [[highlight.default, { plainText: ['svg', 'chart', 'kpi', 'steps', 'mermaid', 'mindmap', 'flashcards', 'quiz', 'slides', 'infographic', 'podcast'] }]] }
 }
 
 // Only ~~text~~ is struck out: a single ~ is a range here, as in "5~7 or 8~9 months".
@@ -453,19 +500,32 @@ function revealIfOpen(href: string) {
   if (location.hash === href) document.querySelector('.reader-page')?.scrollIntoView()
 }
 
-export default function Documents({ id, settings, onConnectAi }: {
-  id: string | null; settings?: Settings; onConnectAi: () => void
+export default function Documents({ id, mode, settings, onConnectAi }: {
+  id: string | null; mode: 'browse' | 'chat'; settings?: Settings; onConnectAi: () => void
 }) {
   const { t } = useLang()
+  const queryClient = useQueryClient()
   const list = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ id: string; name: string; state: string; output_mode?: string }[]>('/jobs'), refetchInterval: 3000 })
-  const [subTab, setSubTab] = useState<'browse' | 'chat'>('browse')
-  const [chatOpened, setChatOpened] = useState(false)
+  const docFoldersQuery = useQuery({ queryKey: ['doc-folders'], queryFn: () => api<DocFolder[]>('/library/doc-folders'), staleTime: 30_000 })
+  const docFolders = docFoldersQuery.data ?? []
+  const [chatOpened, setChatOpened] = useState(mode === 'chat')
+  const [pendingChatScope, setPendingChatScope] = useState<Scope | null>(null)
+  useEffect(() => { if (mode === 'chat') setChatOpened(true) }, [mode])
   // The document already scrolled to: switching tabs must not scroll to it again.
   const revealed = useRef<string | null>(null)
   useEffect(() => { if (!id) revealed.current = null }, [id])
   const [expanded, setExpanded] = useState(true)
   const [openingDir, setOpeningDir] = useState(false)
   const [filter, setFilter] = useState<'all' | 'document' | 'visual'>('all')
+  const [folderFilter, setFolderFilter] = useState<string>('all')
+  const [folderQuery, setFolderQuery] = useState('')
+  const [docSidebarFolded, setDocSidebarFolded] = useState(() => {
+    try { return localStorage.getItem('vrd:doc-sidebar-folded') === '1' } catch { return false }
+  })
+  const [folderModal, setFolderModal] = useState<{ open: boolean; folderId?: string | null; createNew?: boolean; members?: string[] }>({ open: false })
+  const [assignDocId, setAssignDocId] = useState<string | null>(null)
+  const [dragDocKey, setDragDocKey] = useState<string | null>(null)
+  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null)
   const [page, setPage] = useState(0)
   const [searchText, setSearchText] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
@@ -475,48 +535,126 @@ export default function Documents({ id, settings, onConnectAi }: {
     return () => window.clearTimeout(handle)
   }, [searchText])
 
+  useEffect(() => {
+    if (!assignDocId) return
+    const close = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target?.closest('.doc-card-move-wrap')) setAssignDocId(null)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAssignDocId(null) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [assignDocId])
+
   const searchRes = useQuery({
     queryKey: ['library-search', debouncedQuery],
     queryFn: () => api<LibrarySearchResponse>('/library/search?q=' + encodeURIComponent(debouncedQuery)),
     staleTime: 10000,
   })
+  const searchDocs = searchRes.data?.documents ?? []
+  const docById = useMemo(() => new Map(searchDocs.map(d => [d.doc_id, d])), [searchDocs])
+  const jobKey = (jobId: string) => {
+    const meta = docById.get(jobId)
+    return meta ? docKey(meta) : jobId
+  }
 
   const allComplete = (list.data ?? []).filter(job => job.output_mode !== 'subtitle' && ['saved', 'existing', 'cleaning', 'cleanup_failed'].includes(job.state))
   const complete = filter === 'all'
     ? allComplete
     : allComplete.filter(job => (job.output_mode === 'visual' ? 'visual' : 'document') === filter)
+
+  const docFolderByMember = useMemo(() => {
+    const map = new Map<string, DocFolder>()
+    for (const f of docFolders) {
+      for (const m of f.members) map.set(m, f)
+    }
+    return map
+  }, [docFolders])
+
+  const activeDocFolder = docFolders.find(f => f.id === folderFilter) ?? null
+  const effectiveFolder = folderFilter === 'all' || folderFilter === 'unfiled' || activeDocFolder ? folderFilter : 'all'
+  const unfiledCount = complete.filter(j => !docFolderByMember.has(jobKey(j.id))).length
+  const folderMemberSets = useMemo(() => new Map(docFolders.map(f => [f.id, new Set(f.members)])), [docFolders])
+  const visibleComplete = effectiveFolder === 'all'
+    ? complete
+    : effectiveFolder === 'unfiled'
+      ? complete.filter(j => !docFolderByMember.has(jobKey(j.id)))
+      : complete.filter(j => folderMemberSets.get(effectiveFolder)?.has(jobKey(j.id)))
+
   const selectedJob = allComplete.find(job => job.id === id)
-  const pageCount = Math.max(1, Math.ceil(complete.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(visibleComplete.length / PAGE_SIZE))
   const visiblePage = Math.min(page, pageCount - 1)
+
+  async function moveDocToFolder(key: string, targetFolderId: string | null) {
+    try {
+      const updated = await api<DocFolder[]>('/library/doc-folders/move', { member: key, folder_id: targetFolderId ?? '' })
+      queryClient.setQueryData<DocFolder[]>(['doc-folders'], updated)
+    } catch { /* ignore */ }
+  }
+
+  async function handleDropOnTarget(target: string, e: DragEvent) {
+    e.preventDefault()
+    const key = dragDocKey || e.dataTransfer.getData('text/plain')
+    setDragOverTarget(null)
+    setDragDocKey(null)
+    if (!key) return
+    await moveDocToFolder(key, target === 'unfiled' ? null : target)
+  }
+
+  function toggleDocSidebar() {
+    setDocSidebarFolded(v => {
+      const next = !v
+      try { localStorage.setItem('vrd:doc-sidebar-folded', next ? '1' : '0') } catch { /* ignore */ }
+      return next
+    })
+  }
+
+  const trimmedFolderQuery = folderQuery.trim().toLocaleLowerCase()
+  const shownDocFolders = trimmedFolderQuery
+    ? docFolders.filter(f => f.name.toLocaleLowerCase().includes(trimmedFolderQuery))
+    : docFolders
+
+  function openChatWithFolder(folder: DocFolder) {
+    const present = new Set(searchDocs.map(docKey))
+    const keys = folder.members.filter(m => present.has(m))
+    if (!keys.length) return
+    setPendingChatScope({ kind: 'docs', keys })
+    setChatOpened(true)
+    location.hash = '#chat'
+  }
 
   function openSource(docId: string, sectionId?: string) {
     revealed.current = null
-    setSubTab('browse')
     location.hash = '#document=' + docId + (sectionId ? '&section=' + sectionId : '')
   }
 
   return <>
-    <section className="page document-library" aria-labelledby="library-title">
-      <div className="workspace-mode-bar mb-5" role="group" aria-label={t('navDocuments')}>
-        <button type="button" aria-pressed={subTab === 'browse'} onClick={() => setSubTab('browse')}>
-          <BookOpen size={16} /><span>{t('docTabBrowse')}</span>
-        </button>
-        <button type="button" aria-pressed={subTab === 'chat'} onClick={() => { setSubTab('chat'); setChatOpened(true) }}>
-          <Sparkles size={16} /><span>{t('docTabAiChat')}</span>
-        </button>
-      </div>
-
-      {chatOpened && <div hidden={subTab !== 'chat'}><LibraryChat
+    <section
+      className={'page document-library' + (mode === 'chat' ? ' chat-mode' : '')}
+      aria-labelledby={mode === 'browse' ? 'library-title' : undefined}
+      aria-label={mode === 'chat' ? t('navAiChat') : undefined}
+    >
+      {chatOpened && <div hidden={mode !== 'chat'}><LibraryChat
         settings={settings}
-        documents={searchRes.data?.documents ?? []}
+        documents={searchDocs}
+        pendingScope={pendingChatScope}
+        onConsumePendingScope={() => setPendingChatScope(null)}
         onOpenSource={openSource}
         onConnectAi={onConnectAi}
       /></div>}
-      {subTab === 'browse' && <div className="panel">
+      {mode === 'browse' && <div className="panel">
         <div className="panel-title jobs-title">
+          {docSidebarFolded && expanded && <button type="button" className="icon-button doc-sidebar-unfold"
+            aria-label={t('chatToggleSidebar')} title={t('chatToggleSidebar')} onClick={toggleDocSidebar}>
+            <PanelLeft size={16} aria-hidden="true" />
+          </button>}
           <div className="section-icon"><BookOpen size={20} /></div>
           <h2 id="library-title">{t('completedDocs')}</h2>
-          <span className="count">{t('docsCount', { count: complete.length })}</span>
+          <span className="count">{t('docsCount', { count: visibleComplete.length })}</span>
           <div className="doc-filter" role="group" aria-label={t('outputModeLabel')}>
             <button type="button" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setPage(0) }}>{t('filterAll')}</button>
             <button type="button" aria-pressed={filter === 'document'} onClick={() => { setFilter('document'); setPage(0) }}>{t('tagModeDocument')}</button>
@@ -534,60 +672,222 @@ export default function Documents({ id, settings, onConnectAi }: {
           <button className="button secondary" aria-expanded={expanded} aria-controls="document-list"
             onClick={() => setExpanded(!expanded)}><ChevronDown size={16} />{expanded ? t('collapse') : t('expand')}</button>
         </div>
-        <div id="document-list" hidden={!expanded}>
-          <div className="library-search-box">
-            <div className="library-search-input">
-              <Search size={16} aria-hidden="true" />
-              <input type="search" value={searchText} placeholder={t('searchPlaceholder')}
-                onChange={e => setSearchText(e.target.value)} />
-              {searchText && <button type="button" className="button ghost" onClick={() => setSearchText('')}>{t('searchClear')}</button>}
+        <div id="document-list" hidden={!expanded} className={'doc-browser-grid' + (docSidebarFolded ? ' folded' : '')}>
+          {!docSidebarFolded && <aside className="doc-folder-sidebar" aria-label={t('docFolderTitle')}>
+            <div className="doc-folder-sidebar-head">
+              <strong>{t('folderHeading')}</strong>
+              <div className="doc-folder-sidebar-actions">
+                <button type="button" className="icon-button doc-sb-act" aria-label={t('docFolderNew')} title={t('docFolderNew')}
+                  onClick={() => setFolderModal({ open: true, createNew: true })}>
+                  <FolderPlus size={14} aria-hidden="true" />
+                </button>
+                {docFolders.length > 0 && <button type="button" className="icon-button doc-sb-act" aria-label={t('docFolderManage')} title={t('docFolderManage')}
+                  onClick={() => setFolderModal({ open: true, folderId: activeDocFolder?.id ?? docFolders[0]?.id })}>
+                  <Settings2 size={14} aria-hidden="true" />
+                </button>}
+                <button type="button" className="icon-button doc-sb-act" aria-label={t('chatToggleSidebar')} title={t('chatToggleSidebar')}
+                  onClick={toggleDocSidebar}>
+                  <PanelLeft size={14} aria-hidden="true" />
+                </button>
+              </div>
             </div>
-            <small>{t('searchLatestNote')}</small>
-          </div>
-          {debouncedQuery ? <div className="search-hits">
-            {searchRes.isFetching && <p className="empty">{t('searchingDocs')}</p>}
-            {!searchRes.isFetching && (searchRes.data?.hits.length ? <>
-              <div className="search-hits-head"><small>{t('searchHitsCount', { count: searchRes.data.hits.length })}</small></div>
-              <ul>{searchRes.data.hits.map(hit => <li key={hit.doc_id + ':' + hit.section_id}>
-                <a href={'#document=' + hit.doc_id + '&section=' + hit.section_id}
-                  onClick={event => revealIfOpen(event.currentTarget.hash)}>
-                  <div className="hit-head">
-                    <span className={'mode-pill ' + (hit.doc_kind === 'visual' ? 'mode-visual' : 'mode-document')}>
-                      {hit.doc_kind === 'visual' ? t('tagModeVisual') : t('tagModeDocument')}
-                    </span>
-                    <strong>{hit.doc_title}</strong>
-                    <time>{hit.time_label}</time>
-                  </div>
-                  <div className="hit-sub">{hit.heading}</div>
-                  <p>{hit.snippet}</p>
-                </a>
-              </li>)}</ul>
-            </> : <p className="empty">{t('searchNoHits')}</p>)}
-          </div> : <>
-            {list.isError && <p className="alert error" role="alert">{String(list.error)}</p>}
-            {complete.length ? <ul className="document-choices">
-              {complete.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE).map(job => {
-                const isVisual = job.output_mode === 'visual'
-                return <li key={job.id}>
-                  <a href={'#document=' + job.id} aria-current={job.id === id ? 'page' : undefined}
+            {docFolders.length >= 6 && <label className="doc-folder-search">
+              <Search size={13} aria-hidden="true" />
+              <input type="search" value={folderQuery} placeholder={t('docFolderSearch')}
+                aria-label={t('docFolderSearch')} autoComplete="off"
+                onChange={e => setFolderQuery(e.target.value)} />
+            </label>}
+            <div className="doc-folder-nav">
+              <button type="button" className={'doc-folder-row-btn' + (effectiveFolder === 'all' ? ' on' : '')}
+                aria-pressed={effectiveFolder === 'all'}
+                onClick={() => { setFolderFilter('all'); setPage(0); setSearchText('') }}>
+                <BookOpen size={14} aria-hidden="true" />
+                <span className="doc-folder-name">{t('docFolderAll')}</span>
+                <small>{complete.length}</small>
+              </button>
+              <button type="button"
+                className={'doc-folder-row-btn' + (effectiveFolder === 'unfiled' ? ' on' : '') + (dragOverTarget === 'unfiled' ? ' drop-into' : '')}
+                aria-pressed={effectiveFolder === 'unfiled'}
+                onClick={() => { setFolderFilter('unfiled'); setPage(0); setSearchText('') }}
+                onDragOver={e => { if (dragDocKey) { e.preventDefault(); setDragOverTarget('unfiled') } }}
+                onDragLeave={() => setDragOverTarget(prev => prev === 'unfiled' ? null : prev)}
+                onDrop={e => void handleDropOnTarget('unfiled', e)}>
+                <Inbox size={14} aria-hidden="true" />
+                <span className="doc-folder-name">{t('docFolderUnfiled')}</span>
+                <small>{unfiledCount}</small>
+              </button>
+              <div className="doc-folder-divider" role="separator" />
+              <div className="doc-folder-scroll">
+                {!docFolders.length ? <p className="doc-folder-hint">{t('docFolderHint')}</p>
+                  : !shownDocFolders.length ? <p className="doc-folder-hint">{t('scopeNoMatch')}</p>
+                    : shownDocFolders.map(folder => {
+                      const memberSet = folderMemberSets.get(folder.id)
+                      const count = memberSet ? complete.filter(j => memberSet.has(jobKey(j.id))).length : 0
+                      const isOn = effectiveFolder === folder.id
+                      return <div key={folder.id}
+                        className={'doc-folder-item' + (isOn ? ' on' : '') + (dragOverTarget === folder.id ? ' drop-into' : '')}
+                        onDragOver={e => { if (dragDocKey) { e.preventDefault(); setDragOverTarget(folder.id) } }}
+                        onDragLeave={() => setDragOverTarget(prev => prev === folder.id ? null : prev)}
+                        onDrop={e => void handleDropOnTarget(folder.id, e)}>
+                        <button type="button" className="doc-folder-item-open" aria-pressed={isOn} title={folder.name}
+                          onClick={() => { setFolderFilter(folder.id); setPage(0); setSearchText('') }}>
+                          <FolderDot color={folder.color ?? 0} size={14} />
+                          <span className="doc-folder-name">{folder.name}</span>
+                          <small>{count}</small>
+                        </button>
+                        <button type="button" className="icon-button doc-folder-item-edit" aria-label={t('docFolderEdit')} title={t('docFolderEdit')}
+                          onClick={() => setFolderModal({ open: true, folderId: folder.id })}>
+                          <Pencil size={12} aria-hidden="true" />
+                        </button>
+                      </div>
+                    })}
+              </div>
+            </div>
+          </aside>}
+          <div className="doc-browser-main">
+            <div className="library-search-box">
+              <div className="library-search-input">
+                <Search size={16} aria-hidden="true" />
+                <input type="search" value={searchText} placeholder={t('searchPlaceholder')}
+                  onChange={e => setSearchText(e.target.value)} />
+                {searchText && <button type="button" className="button ghost" onClick={() => setSearchText('')}>{t('searchClear')}</button>}
+              </div>
+              <small>{t('searchLatestNote')}</small>
+            </div>
+            {debouncedQuery ? <div className="search-hits">
+              {searchRes.isFetching && <p className="empty">{t('searchingDocs')}</p>}
+              {!searchRes.isFetching && (searchRes.data?.hits.length ? <>
+                <div className="search-hits-head"><small>{t('searchHitsCount', { count: searchRes.data.hits.length })}</small></div>
+                <ul>{searchRes.data.hits.map(hit => <li key={hit.doc_id + ':' + hit.section_id}>
+                  <a href={'#document=' + hit.doc_id + '&section=' + hit.section_id}
                     onClick={event => revealIfOpen(event.currentTarget.hash)}>
-                    {isVisual ? <LayoutTemplate size={16} /> : <FileText size={16} />}
-                    <span className={'mode-pill ' + (isVisual ? 'mode-visual' : 'mode-document')}>{isVisual ? t('tagModeVisual') : t('tagModeDocument')}</span>
-                    <span>{job.name}</span>
+                    <div className="hit-head">
+                      <span
+                        className={'mode-pill ' + (hit.doc_kind === 'visual' ? 'mode-visual' : 'mode-document')}
+                        title={hit.doc_kind === 'visual' ? t('tagModeVisual') : t('tagModeDocument')}
+                      >
+                        {hit.doc_kind === 'visual' ? <ImageIcon size={12} aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
+                        <span>{hit.doc_kind === 'visual' ? t('chatScopeVisual') : t('chatScopeDoc')}</span>
+                      </span>
+                      <strong>{hit.doc_title}</strong>
+                      <time>{hit.time_label}</time>
+                    </div>
+                    <div className="hit-sub">{hit.heading}</div>
+                    <p>{hit.snippet}</p>
                   </a>
-                </li>
-              })}
-            </ul> : <p className="empty">{list.isPending ? t('searchingDocs') : t('noCompletedDocs')}</p>}
-            {pageCount > 1 && <nav className="document-pagination" aria-label={t('docListPages')}>
-              <button type="button" className="button secondary" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>{t('prev')}</button>
-              <span>{visiblePage + 1} / {pageCount}</span>
-              <button type="button" className="button secondary" disabled={visiblePage + 1 === pageCount} onClick={() => setPage(visiblePage + 1)}>{t('next')}</button>
-            </nav>}
-          </>}
+                </li>)}</ul>
+              </> : <p className="empty">{t('searchNoHits')}</p>)}
+            </div> : <>
+              {activeDocFolder && <div className="doc-active-folder-bar">
+                <div className="doc-active-folder-title">
+                  <FolderDot color={activeDocFolder.color ?? 0} size={15} />
+                  <strong>{activeDocFolder.name}</strong>
+                  <small>{t('docsCount', { count: visibleComplete.length })}</small>
+                </div>
+                <div className="doc-folder-actions">
+                  {activeDocFolder.members.length > 0 && <button type="button" className="doc-folder-act-btn accent"
+                    onClick={() => openChatWithFolder(activeDocFolder)}>
+                    <Sparkles size={13} aria-hidden="true" /><span>{t('docFolderChatWith')}</span>
+                  </button>}
+                  <button type="button" className="doc-folder-act-btn"
+                    onClick={() => setFolderModal({ open: true, folderId: activeDocFolder.id })}>
+                    <Pencil size={13} aria-hidden="true" /><span>{t('docFolderEdit')}</span>
+                  </button>
+                </div>
+              </div>}
+              {list.isError && <p className="alert error" role="alert">{String(list.error)}</p>}
+              {visibleComplete.length ? <ul className="document-choices">
+                {visibleComplete.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE).map(job => {
+                  const isVisual = job.output_mode === 'visual'
+                  const key = jobKey(job.id)
+                  const assignedFolder = docFolderByMember.get(key)
+                  const menuOpen = assignDocId === job.id
+                  return <li key={job.id}
+                    className={'doc-card-item' + (dragDocKey === key ? ' dragging' : '') + (menuOpen ? ' menu-open' : '')}
+                    draggable
+                    onDragStart={e => {
+                      setDragDocKey(key)
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', key)
+                    }}
+                    onDragEnd={() => { setDragDocKey(null); setDragOverTarget(null) }}>
+                    <a href={'#document=' + job.id} aria-current={job.id === id ? 'page' : undefined}
+                      onClick={event => revealIfOpen(event.currentTarget.hash)}>
+                      <span
+                        className={'mode-pill ' + (isVisual ? 'mode-visual' : 'mode-document')}
+                        title={isVisual ? t('tagModeVisual') : t('tagModeDocument')}
+                      >
+                        {isVisual ? <ImageIcon size={12} aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
+                        <span>{isVisual ? t('chatScopeVisual') : t('chatScopeDoc')}</span>
+                      </span>
+                      <span className="doc-card-title">{job.name}</span>
+                      {effectiveFolder === 'all' && assignedFolder && <span className="doc-card-badges">
+                        <span className="doc-card-badge" title={assignedFolder.name}>
+                          <FolderDot color={assignedFolder.color ?? 0} size={11} />
+                          <span>{assignedFolder.name}</span>
+                        </span>
+                      </span>}
+                    </a>
+                    <div className="doc-card-move-wrap">
+                      <button type="button" className={'icon-button doc-card-move-btn' + (menuOpen ? ' on' : '')}
+                        aria-label={t('docFolderAssign')} title={t('docFolderAssign')} aria-expanded={menuOpen}
+                        onClick={e => { e.stopPropagation(); setAssignDocId(prev => prev === job.id ? null : job.id) }}>
+                        <FolderInput size={14} aria-hidden="true" />
+                      </button>
+                      {menuOpen && <div className="doc-move-pop" role="menu">
+                        {docFolders.map(f => {
+                          const inIt = assignedFolder?.id === f.id
+                          return <button key={f.id} type="button" role="menuitemradio" aria-checked={inIt}
+                            className={inIt ? 'active' : ''}
+                            onClick={() => { setAssignDocId(null); void moveDocToFolder(key, inIt ? null : f.id) }}>
+                            <FolderDot color={f.color ?? 0} size={13} />
+                            <span>{f.name}</span>
+                            {inIt && <Check size={12} aria-hidden="true" />}
+                          </button>
+                        })}
+                        {assignedFolder && <button type="button" role="menuitem" className="remove"
+                          onClick={() => { setAssignDocId(null); void moveDocToFolder(key, null) }}>
+                          <X size={13} aria-hidden="true" /><span>{t('docFolderRemoveAll')}</span>
+                        </button>}
+                        <button type="button" role="menuitem" className="create"
+                          onClick={() => { setAssignDocId(null); setFolderModal({ open: true, createNew: true, members: [key] }) }}>
+                          <FolderPlus size={13} aria-hidden="true" /><span>{t('docFolderNew')}</span>
+                        </button>
+                      </div>}
+                    </div>
+                  </li>
+                })}
+              </ul> : <p className="empty">
+                {list.isPending ? t('searchingDocs') : effectiveFolder !== 'all' ? t('docFolderEmpty') : t('noCompletedDocs')}
+              </p>}
+              {pageCount > 1 && <nav className="document-pagination" aria-label={t('docListPages')}>
+                <button type="button" className="button secondary" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>{t('prev')}</button>
+                <span>{visiblePage + 1} / {pageCount}</span>
+                <button type="button" className="button secondary" disabled={visiblePage + 1 === pageCount} onClick={() => setPage(visiblePage + 1)}>{t('next')}</button>
+              </nav>}
+            </>}
+          </div>
         </div>
       </div>}
     </section>
-    {subTab === 'browse' && id && (list.isPending
+    {folderModal.open && <DocFolderDialog
+      docs={searchDocs}
+      folders={docFolders}
+      initialFolderId={folderModal.folderId}
+      createNew={folderModal.createNew}
+      members={folderModal.members}
+      onClose={() => setFolderModal({ open: false })}
+      onSaved={saved => {
+        if (folderModal.createNew) {
+          setFolderFilter(saved.id)
+          setPage(0)
+        }
+      }}
+      onDeleted={deletedId => {
+        if (folderFilter === deletedId) setFolderFilter('all')
+      }}
+    />}
+    {mode === 'browse' && id && (list.isPending
       ? <main className="page">{t('loadingDocument')}</main>
       : selectedJob?.output_mode === 'visual'
         ? <VisualViewer key={id} id={id} name={selectedJob.name} revealed={revealed} />
@@ -603,6 +903,7 @@ type ChatMessage = {
   web_sources?: ChatWebSource[]
   artifacts?: ChatArtifact[]
   route?: string
+  metrics?: ChatMetrics
   statusStage?: string
   steps?: ChatStep[]
   reasoned?: number
@@ -612,6 +913,123 @@ type ChatMessage = {
   streaming?: boolean
   /** A question the server has stored under this id. */
   saved?: boolean
+}
+
+const chatDrafts = new Map<string, string>()
+const LONG_QUESTION_CHARS = 400
+const LONG_QUESTION_LINES = 6
+const isLongQuestion = (text: string) =>
+  text.length > LONG_QUESTION_CHARS || text.split('\n').length > LONG_QUESTION_LINES
+const isComposingKey = (e: ReactKeyboardEvent) =>
+  e.nativeEvent.isComposing || e.keyCode === 229
+
+function groupThreadsByDate(threads: ChatThreadSummary[], t: (key: MessageKey) => string) {
+  const now = new Date()
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000
+  const yesterdayStart = todayStart - 86400
+  const weekStart = todayStart - 7 * 86400
+  const buckets: { key: string; label: string; items: ChatThreadSummary[] }[] = [
+    { key: 'today', label: t('chatDateToday'), items: [] },
+    { key: 'yesterday', label: t('chatDateYesterday'), items: [] },
+    { key: 'week', label: t('chatDateWeek'), items: [] },
+    { key: 'older', label: t('chatDateOlder'), items: [] },
+  ]
+  for (const th of threads) {
+    if (th.updated >= todayStart) buckets[0].items.push(th)
+    else if (th.updated >= yesterdayStart) buckets[1].items.push(th)
+    else if (th.updated >= weekStart) buckets[2].items.push(th)
+    else buckets[3].items.push(th)
+  }
+  return buckets.filter(b => b.items.length > 0)
+}
+
+function QuestionInlineEditor({ initialText, hasFollowing, onCancel, onSubmit }: {
+  initialText: string
+  hasFollowing: boolean
+  onCancel: () => void
+  onSubmit: (nextText: string) => void
+}) {
+  const { t } = useLang()
+  const [value, setValue] = useState(initialText)
+  const submit = () => {
+    const trimmed = value.trim()
+    if (trimmed) onSubmit(trimmed)
+  }
+  return <div className="chat-edit-box">
+    <textarea
+      autoFocus
+      rows={3}
+      aria-label={t('chatEditQuestion')}
+      value={value}
+      onFocus={e => e.target.setSelectionRange(value.length, value.length)}
+      onChange={e => setValue(e.target.value)}
+      onKeyDown={e => {
+        if (isComposingKey(e)) return
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          onCancel()
+        } else if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault()
+          submit()
+        }
+      }}
+    />
+    <div className="chat-edit-foot">
+      {hasFollowing && <small>{t('chatEditBackupNote')}</small>}
+      <div className="chat-edit-btns">
+        <button type="button" className="button secondary" onClick={onCancel}>{t('cancel')}</button>
+        <button type="button" className="button primary" disabled={!value.trim()} onClick={submit}>{t('chatEditSave')}</button>
+      </div>
+    </div>
+  </div>
+}
+
+function AnswerMetaBar({ msg, routeNode, modelLabel }: {
+  msg: ChatMessage
+  routeNode: ReactNode
+  modelLabel?: string
+}) {
+  const { t } = useLang()
+  const [open, setOpen] = useState(false)
+  const metrics = msg.metrics
+  const rawSteps = metrics?.steps?.length ? metrics.steps : (msg.steps ?? [])
+  const hasDetails = Boolean(
+    (metrics && (metrics.total_ms != null || metrics.ttft_ms != null || metrics.chars != null))
+    || rawSteps.length > 0
+  )
+  if (!routeNode && !hasDetails) return null
+  const parts: string[] = []
+  if (metrics?.ttft_ms != null) parts.push(t('chatMetricsTtft', { s: (metrics.ttft_ms / 1000).toFixed(1) }))
+  if (metrics?.total_ms != null) parts.push(t('chatMetricsTotal', { s: (metrics.total_ms / 1000).toFixed(1) }))
+  if (metrics?.chars != null && metrics.chars > 0) parts.push(t('chatMetricsChars', { count: metrics.chars.toLocaleString() }))
+  if (modelLabel) parts.push(modelLabel)
+  if (metrics?.effort) parts.push(metrics.effort)
+
+  const stepLabelKey = (s: string): MessageKey =>
+    s === 'searching_docs' || s === 'docs' ? 'chatStepDocs'
+      : s === 'searching_web' || s === 'web' ? 'chatStepWeb'
+        : s === 'reasoning' ? 'chatStepReasoning'
+          : 'chatStepWriting'
+
+  return <div className="chat-run-meta">
+    <span className={'chat-rail-node' + (msg.streaming ? ' now' : msg.error ? ' bad' : ' ok')} aria-hidden="true">
+      {msg.streaming ? <Loader2 size={12} className="spin" /> : msg.error ? <AlertTriangle size={11} /> : <Check size={11} />}
+    </span>
+    <div className="chat-meta-row">
+      {routeNode}
+      {hasDetails && !msg.streaming && <button type="button" className={'chat-meta-toggle' + (open ? ' open' : '')}
+        aria-expanded={open} onClick={() => setOpen(v => !v)}>
+        {metrics?.total_ms != null && <span>{(metrics.total_ms / 1000).toFixed(1)}s</span>}
+        <ChevronRight size={13} aria-hidden="true" />
+      </button>}
+    </div>
+    {open && !msg.streaming && <div className="chat-meta-details">
+      {rawSteps.length > 0 && <ol className="chat-meta-steps">
+        {rawSteps.map((s, idx) => <li key={s + ':' + idx}><Check size={11} aria-hidden="true" /> {t(stepLabelKey(s))}</li>)}
+      </ol>}
+      {parts.length > 0 && <p className="chat-metrics-line">{parts.join(' · ')}</p>}
+    </div>}
+  </div>
 }
 
 function CopyButton({ text }: { text: () => string }) {
@@ -704,16 +1122,36 @@ const MAKE_GROUPS: [MessageKey, [MakeTask, MessageKey, LucideIcon][]][] = [
 /** The largest file the server reads (attachments.MAX_FILE_BYTES). */
 const ATTACH_MAX_MB = 30
 
-function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
+function LibraryChat({ settings, documents, pendingScope, onConsumePendingScope, onOpenSource, onConnectAi }: {
   settings?: Settings
   documents: ScopeDoc[]
+  pendingScope?: Scope | null
+  onConsumePendingScope?: () => void
   onOpenSource: (docId: string, sectionId?: string) => void
   onConnectAi: () => void
 }) {
   const { lang, t } = useLang()
   const queryClient = useQueryClient()
   const modelList = settings?.chat_models ?? settings?.synthesis_models ?? []
-  const availableModels = modelList.filter(m => m.available)
+  const localModelsQuery = useQuery({
+    queryKey: ['local-models'],
+    queryFn: () => api<LocalModelsResponse>('/local-models'),
+    staleTime: 60_000,
+    retry: false,
+  })
+  const [refreshingLocal, setRefreshingLocal] = useState(false)
+  const localModels = useMemo(() => {
+    const configuredLocal = new Set(
+      (settings?.custom_providers ?? []).filter(p => p.is_local).map(p => p.model.toLowerCase()),
+    )
+    return (localModelsQuery.data?.models ?? [])
+      .filter(m => !configuredLocal.has(m.model.toLowerCase()))
+      .map(m => ({ ...m, isLocal: true }))
+  }, [localModelsQuery.data, settings?.custom_providers])
+  const availableModels = useMemo(
+    () => [...modelList.filter(m => m.available), ...localModels.filter(m => m.available)],
+    [modelList, localModels],
+  )
   const threadsQuery = useQuery({
     queryKey: ['chat-threads'],
     queryFn: () => api<ChatThreadSummary[]>('/library/chats'),
@@ -725,6 +1163,19 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
   const [scope, setScope] = useState<Scope>({ kind: 'all' })
   const bundlesQuery = useQuery({ queryKey: ['chat-bundles'], queryFn: () => api<ChatBundle[]>('/library/bundles'), staleTime: 30_000 })
   const bundles = bundlesQuery.data ?? []
+  const foldersQuery = useQuery({ queryKey: ['chat-folders'], queryFn: () => api<ChatFolder[]>('/library/folders'), staleTime: 30_000 })
+  const folders = foldersQuery.data ?? []
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null)
+  const [openFolders, setOpenFolders] = useState<Set<string>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('vrd:chat-open-folders') || '[]')
+      return new Set(Array.isArray(saved) ? saved.filter((x): x is string => typeof x === 'string') : [])
+    } catch { return new Set() }
+  })
+  const [folderDialog, setFolderDialog] = useState<{ open: boolean; folder: ChatFolder | null }>({ open: false, folder: null })
+  const [dragThreadId, setDragThreadId] = useState<string | null>(null)
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null)
+  const [moveThreadId, setMoveThreadId] = useState<string | null>(null)
   const [attachments, setAttachments] = useState<ChatAttachment[]>([])
   const [pending, setPending] = useState<PendingAttachment[]>([])
   const [dragging, setDragging] = useState(false)
@@ -732,28 +1183,283 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
   // The conversation attachments go to; a ref, so files dropped together all reach the one the first opened.
   const attachThread = useRef<string | null>(null)
   const attachEpoch = useRef(0)
-  const [input, setInput] = useState('')
+  const tempAttachNum = useRef(0)
+  const [input, setInput] = useState(() => chatDrafts.get('new') ?? '')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [streaming, setStreaming] = useState(false)
   const [loadingThread, setLoadingThread] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const follow = useRef(true)
   const lastTop = useRef(0)
+  const [away, setAway] = useState(false)
+  const [sidebarFolded, setSidebarFolded] = useState(() => {
+    try { return localStorage.getItem('vrd:chat-sidebar-folded') === '1' } catch { return false }
+  })
+  const [threadQuery, setThreadQuery] = useState('')
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const renameCancelled = useRef(false)
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null)
+  const [expandedMsgs, setExpandedMsgs] = useState<Set<string>>(() => new Set())
   const [deleting, setDeleting] = useState<ChatThreadSummary | null>(null)
   const [deleteError, setDeleteError] = useState('')
   const [undoing, setUndoing] = useState(false)
   const [undoError, setUndoError] = useState('')
   const [makeOpen, setMakeOpen] = useState(false)
   const [editingGuide, setEditingGuide] = useState(false)
+  const [ephemeral, setEphemeral] = useState(false)
+  const [savingTemp, setSavingTemp] = useState(false)
+  const [saveTempError, setSaveTempError] = useState('')
+  const [viewerTarget, setViewerTarget] = useState<ChatViewerTarget | null>(null)
+  const [viewerWidth, setViewerWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('vrd:chat-viewer-width'))
+      return Number.isFinite(saved) && saved >= 320 && saved <= 860 ? saved : 440
+    } catch { return 440 }
+  })
+  const [activeMention, setActiveMention] = useState<ActiveMention | null>(null)
+  const [mentionIdx, setMentionIdx] = useState(0)
+  const mentionDocMap = useRef<Map<string, string[]>>(new Map())
   const instructions = settings?.chat_instructions ?? ''
   const lastQuestion = messages.filter(m => m.role === 'user').at(-1)
+  const draftKey = ephemeral ? 'temp' : (threadId ?? 'new')
 
   const activeProfile = availableModels.some(m => m.id === profile)
     ? profile
     : (availableModels.some(m => m.id === settings?.synthesis_profile)
       ? (settings?.synthesis_profile ?? '')
       : (availableModels[0]?.id ?? ''))
+
+  useEffect(() => {
+    chatDrafts.set(draftKey, input)
+  }, [draftKey, input])
+
+  useEffect(() => {
+    if (!pendingScope || streaming) return
+    attachEpoch.current += 1
+    attachThread.current = null
+    setThreadId(null)
+    setEphemeral(false)
+    setSaveTempError('')
+    setActiveFolderId(null)
+    setMessages([])
+    setAttachments([])
+    setPending([])
+    setEditingMsgId(null)
+    setAway(false)
+    setScope(pendingScope)
+    setInput(chatDrafts.get('new') ?? '')
+    onConsumePendingScope?.()
+  }, [pendingScope, streaming, onConsumePendingScope])
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    if (el.scrollHeight > 0) {
+      el.style.height = Math.min(Math.max(el.scrollHeight, 44), 180) + 'px'
+    } else {
+      el.style.height = ''
+    }
+  }, [input])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault()
+        setSidebarFolded(v => {
+          const next = !v
+          try { localStorage.setItem('vrd:chat-sidebar-folded', next ? '1' : '0') } catch { /* ignore */ }
+          return next
+        })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  function refreshLocalModels() {
+    setRefreshingLocal(true)
+    void api<LocalModelsResponse>('/local-models?refresh=1')
+      .then(data => queryClient.setQueryData(['local-models'], data))
+      .catch(() => { /* ignore local probe error */ })
+      .finally(() => setRefreshingLocal(false))
+  }
+
+  function toggleSidebar() {
+    setSidebarFolded(v => {
+      const next = !v
+      try { localStorage.setItem('vrd:chat-sidebar-folded', next ? '1' : '0') } catch { /* ignore */ }
+      return next
+    })
+  }
+
+  function resizeViewer(next: number) {
+    setViewerWidth(next)
+    try { localStorage.setItem('vrd:chat-viewer-width', String(Math.round(next))) } catch { /* ignore */ }
+  }
+
+  function openSourceInViewer(docId: string, sectionId?: string, hint?: { title?: string; docKind?: 'document' | 'visual' }) {
+    const found = documents.find(d => d.doc_id === docId)
+    setViewerTarget({
+      kind: 'source',
+      docId,
+      sectionId,
+      docKind: hint?.docKind ?? found?.doc_kind,
+      title: hint?.title ?? found?.title,
+    })
+  }
+
+  function updateMentionFromInput(nextText: string, cursor: number | null) {
+    if (cursor === null) {
+      setActiveMention(null)
+      return
+    }
+    const found = findActiveMention(nextText, cursor)
+    setActiveMention(found)
+    setMentionIdx(0)
+  }
+
+  function applyMention(candidate: MentionCandidate) {
+    if (!activeMention) return
+    const { text: next, cursor } = insertMentionToken(input, activeMention, candidate.insert)
+    if (candidate.docIds.length) {
+      mentionDocMap.current.set(candidate.insert, candidate.docIds)
+    }
+    setInput(next)
+    setActiveMention(null)
+    setMentionIdx(0)
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(cursor, cursor)
+    })
+  }
+
+  function toggleFolder(id: string) {
+    setOpenFolders(prev => {
+      const next = new Set(prev)
+      if (!next.delete(id)) next.add(id)
+      try { localStorage.setItem('vrd:chat-open-folders', JSON.stringify([...next])) } catch { /* ignore */ }
+      return next
+    })
+  }
+
+  async function moveThreadToFolder(tid: string, folderId: string | null) {
+    setMoveThreadId(null)
+    try {
+      await api('/library/chats/' + tid + '/move', { folder_id: folderId ?? '' })
+      if (tid === threadId) setActiveFolderId(folderId)
+      if (folderId) {
+        setOpenFolders(prev => {
+          const next = new Set(prev).add(folderId)
+          try { localStorage.setItem('vrd:chat-open-folders', JSON.stringify([...next])) } catch { /* ignore */ }
+          return next
+        })
+      }
+      void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
+    } catch { /* ignore */ }
+  }
+
+  function startNewChatInFolder(folder: ChatFolder) {
+    if (streaming) return
+    attachEpoch.current += 1
+    attachThread.current = null
+    tempAttachNum.current = 0
+    setThreadId(null)
+    setActiveFolderId(folder.id)
+    setEphemeral(false)
+    setSaveTempError('')
+    setMessages([])
+    setAttachments([])
+    setPending([])
+    setEditingMsgId(null)
+    setAway(false)
+    if (folder.default_scope) {
+      setScope(parseScope(folder.default_scope, documents))
+    }
+    setInput(chatDrafts.get('new') ?? '')
+  }
+
+  function toggleTempChat() {
+    if (streaming) return
+    if (ephemeral) {
+      if (messages.length > 0) return
+      attachEpoch.current += 1
+      tempAttachNum.current = 0
+      setEphemeral(false)
+      setSaveTempError('')
+      setAttachments([])
+      setPending([])
+      setInput(chatDrafts.get('new') ?? '')
+      return
+    }
+    attachEpoch.current += 1
+    attachThread.current = null
+    tempAttachNum.current = 0
+    setThreadId(null)
+    setEphemeral(true)
+    setSaveTempError('')
+    setMessages([])
+    setAttachments([])
+    setPending([])
+    setEditingMsgId(null)
+    setAway(false)
+    setInput(chatDrafts.get('temp') ?? '')
+  }
+
+  async function saveTempChat() {
+    if (!ephemeral || streaming || !messages.length || savingTemp) return
+    setSavingTemp(true)
+    setSaveTempError('')
+    try {
+      const payload = messages
+        .filter(m => !m.error && m.content.trim())
+        .map(m => ({
+          role: m.role,
+          content: m.content,
+          sources: m.sources ?? [],
+          web_sources: m.web_sources ?? [],
+          artifacts: m.artifacts ?? [],
+          route: m.route ?? '',
+          metrics: m.metrics ?? {},
+        }))
+      const attPayload = attachments
+        .filter(a => a.text)
+        .map(a => ({ num: a.num, kind: a.kind, name: a.name, url: a.url, text: a.text ?? '' }))
+      const saved = await api<ChatThreadDetail>('/library/chats/save-temp', {
+        title: '',
+        profile: activeProfile,
+        effort,
+        scope: scopeText(scope),
+        web_mode: 'auto',
+        messages: payload,
+        attachments: attPayload,
+        folder_id: activeFolderId ?? undefined,
+      })
+      chatDrafts.delete('temp')
+      tempAttachNum.current = 0
+      attachThread.current = saved.id
+      setEphemeral(false)
+      setThreadId(saved.id)
+      setMessages(saved.messages.map(m => ({ ...m, saved: true })))
+      setAttachments(saved.attachments ?? [])
+      void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
+    } catch (err) {
+      setSaveTempError(String((err as Error).message ?? err))
+    } finally {
+      setSavingTemp(false)
+    }
+  }
+
+  function scrollToLatest() {
+    const box = messagesRef.current
+    follow.current = true
+    setAway(false)
+    if (box) box.scrollTop = box.scrollHeight
+  }
 
   useEffect(() => {
     const box = messagesRef.current
@@ -768,18 +1474,25 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     if (box.scrollTop < lastTop.current) follow.current = gap < 4
     else if (gap < 40) follow.current = true
     lastTop.current = box.scrollTop
+    setAway(!follow.current && gap > 80)
   }
 
   async function selectThread(id: string) {
     if (streaming || id === threadId) return
     attachEpoch.current += 1
     setLoadingThread(true)
+    setEditingMsgId(null)
+    setEphemeral(false)
+    setSaveTempError('')
     try {
       const detail = await api<ChatThreadDetail>('/library/chats/' + id)
       follow.current = true
+      setAway(false)
       attachThread.current = detail.id
       setThreadId(detail.id)
+      setActiveFolderId(detail.folder_id || null)
       setMessages(detail.messages.map(m => ({ ...m, saved: true })))
+      setInput(chatDrafts.get(detail.id) ?? '')
       if (availableModels.some(m => m.id === detail.profile)) setProfile(detail.profile)
       if (detail.effort === 'low' || detail.effort === 'medium' || detail.effort === 'high') setEffort(detail.effort)
       setScope(parseScope(detail.scope, documents))
@@ -794,16 +1507,37 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     if (streaming) return
     attachEpoch.current += 1
     attachThread.current = null
+    tempAttachNum.current = 0
     setThreadId(null)
+    setActiveFolderId(null)
+    setEphemeral(false)
+    setSaveTempError('')
     setMessages([])
     setAttachments([])
     setPending([])
+    setEditingMsgId(null)
+    setAway(false)
+    setInput(chatDrafts.get('new') ?? '')
+  }
+
+  async function renameThread(id: string, title: string) {
+    const trimmed = title.trim()
+    if (!trimmed) return
+    try {
+      await api('/library/chats/' + id + '/rename', { title: trimmed })
+      void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
+    } catch { /* ignore */ }
   }
 
   useEffect(() => { attachThread.current = threadId }, [threadId])
 
   /** Keep an attachment; one made without a conversation opened it, named after the file until the first question. */
   function attached({ thread, ...added }: AttachResult) {
+    if (ephemeral) {
+      const nextNum = ++tempAttachNum.current
+      setAttachments(prev => [...prev, { ...added, num: nextNum }])
+      return
+    }
     if (thread) {
       attachThread.current = thread.id
       setThreadId(thread.id)
@@ -813,23 +1547,36 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
   }
 
   // The OCR model for pictures: Korean with English, or the many-language one.
-  const attachOptions = () => ({ profile: activeProfile, effort, scope: scopeText(scope), ocr: lang === 'ko' ? 'ko' : 'multi' })
+  const attachOptions = () => ({
+    profile: activeProfile,
+    effort,
+    scope: scopeText(scope),
+    ocr: lang === 'ko' ? 'ko' : 'multi',
+    ...(activeFolderId ? { folder_id: activeFolderId } : {}),
+  })
 
   async function attachFiles(files: File[]) {
     const epoch = attachEpoch.current
     const ids = files.map(() => crypto.randomUUID())
     setPending(prev => [...prev, ...files.map((file, i) => ({ id: ids[i], name: file.name }))])
+    let tempCount = attachments.length
     for (const [i, file] of files.entries()) {
       if (attachEpoch.current !== epoch) return
+      if (ephemeral && tempCount >= 20) {
+        setPending(prev => prev.map(p => p.id === ids[i] ? { ...p, error: '한 대화에는 20개까지 첨부할 수 있습니다' } : p))
+        continue
+      }
       if (file.size > ATTACH_MAX_MB * 1024 * 1024) {
         // Refused before sending: a server that stops reading mid-upload looks like a broken connection.
         setPending(prev => prev.map(p => p.id === ids[i] ? { ...p, error: t('attachTooBig', { max: ATTACH_MAX_MB }) } : p))
         continue
       }
       try {
-        const result = await uploadAttachment(attachThread.current ?? 'new', file, attachOptions())
+        const target = ephemeral ? 'temp' : (attachThread.current ?? 'new')
+        const result = await uploadAttachment(target, file, attachOptions())
         if (attachEpoch.current !== epoch) return
         attached(result)
+        tempCount += 1
         setPending(prev => prev.filter(p => p.id !== ids[i]))
       } catch (err) {
         if (attachEpoch.current !== epoch) return
@@ -840,12 +1587,20 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
 
   async function attachLink(url: string) {
     const epoch = attachEpoch.current
-    const result = await api<AttachResult>('/library/chats/' + (attachThread.current ?? 'new') + '/link', { url, ...attachOptions() })
+    if (ephemeral && attachments.length >= 20) {
+      throw new Error('한 대화에는 20개까지 첨부할 수 있습니다')
+    }
+    const target = ephemeral ? 'temp' : (attachThread.current ?? 'new')
+    const result = await api<AttachResult>('/library/chats/' + target + '/link', { url, ...attachOptions() })
     if (attachEpoch.current !== epoch) return
     attached(result)
   }
 
   async function removeAttachment(num: number) {
+    if (ephemeral) {
+      setAttachments(prev => prev.filter(a => a.num !== num))
+      return
+    }
     if (!threadId) return
     try {
       await api('/library/chats/' + threadId + '/attachments/' + num + '/delete', {})
@@ -865,6 +1620,7 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
       return
     }
     setDeleting(null)
+    chatDrafts.delete(id)
     if (threadId === id) {
       attachEpoch.current += 1
       attachThread.current = null
@@ -900,43 +1656,61 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
   }
 
-  /** Send the typed question, or a make-menu item under its own name. */
-  async function send(event?: FormEvent, task?: MakeTask) {
-    event?.preventDefault()
-    const made = task && MAKE_GROUPS.flatMap(([, items]) => items).find(([id]) => id === task)
-    const query = made ? t(made[1]) : input.trim()
+  /** Send a query (typed, make-menu, edited, or regenerated) onto `baseMessages`. */
+  async function runQuery(query: string, opts?: { task?: MakeTask; baseMessages?: ChatMessage[]; clearInput?: boolean }) {
     if (!settings || !query || streaming || scopeEmpty) return
     if (!activeProfile) {
       onConnectAi()
       return
     }
+    const base = opts?.baseMessages ?? messages
     const userMsg: ChatMessage = { id: crypto.randomUUID(), role: 'user', content: query }
     const assistantId = crypto.randomUUID()
-    const history = messages
+    const history = base
       .filter(m => !m.error && m.content.trim())
       .map(m => ({ role: m.role, content: m.content }))
     follow.current = true
-    setMessages(prev => [...prev, userMsg, { id: assistantId, role: 'assistant', content: '', statusStage: 'thinking', startedAt: Date.now(), streaming: true }])
-    if (!made) setInput('')
+    setAway(false)
+    setEditingMsgId(null)
+    setMessages([...base, userMsg, { id: assistantId, role: 'assistant', content: '', statusStage: 'thinking', startedAt: Date.now(), streaming: true }])
+    if (opts?.clearInput) {
+      setInput('')
+      chatDrafts.delete(draftKey)
+    }
     setStreaming(true)
     const controller = new AbortController()
     abortRef.current = controller
+    const mentionedDocIds: string[] = []
+    if (scope.kind !== 'none') {
+      for (const [token, ids] of mentionDocMap.current.entries()) {
+        if (query.includes(token)) mentionedDocIds.push(...ids)
+      }
+    }
+    const effectiveDocIds = scope.kind === 'none'
+      ? []
+      : (mentionedDocIds.length ? [...new Set([...(docIds ?? []), ...mentionedDocIds])] : docIds)
     try {
       await streamLibraryChat(
         {
           query,
-          thread_id: threadId ?? undefined,
+          thread_id: ephemeral ? undefined : (threadId ?? undefined),
           history,
           profile: activeProfile,
           effort,
           web_mode: 'auto',
-          doc_ids: docIds,
+          doc_ids: effectiveDocIds,
           scope: scopeText(scope),
           output_language: lang,
-          task,
+          task: opts?.task,
+          ephemeral: ephemeral || undefined,
+          folder_id: !threadId && activeFolderId ? activeFolderId : undefined,
+          attachments: ephemeral && attachments.length
+            ? attachments.filter(a => a.text).map(a => ({ num: a.num, kind: a.kind, name: a.name, url: a.url, text: a.text ?? '' }))
+            : undefined,
         },
         ev => {
           if (ev.type === 'thread') {
+            if (!threadId) chatDrafts.delete('new')
             setThreadId(ev.thread.id)
             setMessages(prev => prev.map(m => m.id === userMsg.id ? { ...m, id: ev.message_id ?? m.id, saved: true } : m))
             void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
@@ -960,6 +1734,8 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
             setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: m.content + ev.text } : m))
           } else if (ev.type === 'artifacts') {
             setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, artifacts: ev.files } : m))
+          } else if (ev.type === 'metrics') {
+            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, metrics: ev.metrics } : m))
           } else if (ev.type === 'error') {
             setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, error: ev.error, streaming: false } : m))
           } else if (ev.type === 'done') {
@@ -978,6 +1754,36 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
       setStreaming(false)
       setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, streaming: false } : m))
     }
+  }
+
+  /** Send the typed question, or a make-menu item under its own name. */
+  async function send(event?: FormEvent, task?: MakeTask) {
+    event?.preventDefault()
+    const made = task && MAKE_GROUPS.flatMap(([, items]) => items).find(([id]) => id === task)
+    const query = made ? t(made[1]) : input.trim()
+    await runQuery(query, { task, clearInput: !made })
+  }
+
+  /** Replace a user question (and everything after it) with a fresh answer, keeping a backup copy if later turns exist. */
+  async function resendFrom(userIndex: number, newText: string, keepCopy: boolean) {
+    if (streaming) return
+    const target = messages[userIndex]
+    if (!target || target.role !== 'user') return
+    if (target.saved && threadId) {
+      try {
+        await api('/library/chats/' + threadId + '/replace', {
+          message_id: target.id,
+          keep_copy: keepCopy,
+          copy_suffix: t('chatCopySuffix'),
+        })
+        void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
+      } catch (err) {
+        setMessages(prev => prev.map(m => m.id === target.id ? { ...m, error: String(err) } : m))
+        return
+      }
+    }
+    const prior = messages.slice(0, userIndex)
+    await runQuery(newText, { baseMessages: prior })
   }
 
   function stop() {
@@ -999,22 +1805,138 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     </>
   }
 
-  const groups = new Map<string, typeof availableModels>()
-  for (const model of availableModels) {
-    const key = model.provider_label ?? model.backend ?? ''
-    const arr = groups.get(key) ?? []
-    arr.push(model)
-    groups.set(key, arr)
+  const threads = threadsQuery.data ?? []
+  const folderIdSet = useMemo(() => new Set(folders.map(f => f.id)), [folders])
+  const activeFolder = useMemo(() => folders.find(f => f.id === activeFolderId) ?? null, [folders, activeFolderId])
+  const trimmedThreadQuery = threadQuery.trim().toLowerCase()
+  const folderSections = useMemo(() => folders.map(folder => {
+    const folderHit = !!trimmedThreadQuery && folder.name.toLowerCase().includes(trimmedThreadQuery)
+    const items = threads.filter(th => th.folder_id === folder.id && (!trimmedThreadQuery || folderHit || th.title.toLowerCase().includes(trimmedThreadQuery)))
+    return { folder, items, visible: !trimmedThreadQuery || folderHit || items.length > 0 }
+  }).filter(entry => entry.visible), [folders, threads, trimmedThreadQuery])
+  const looseThreads = useMemo(() => threads.filter(th =>
+    !folderIdSet.has(th.folder_id ?? '') && (!trimmedThreadQuery || th.title.toLowerCase().includes(trimmedThreadQuery))
+  ), [threads, folderIdSet, trimmedThreadQuery])
+  const groupedThreads = useMemo(() => groupThreadsByDate(looseThreads, t), [looseThreads, t])
+  const draggedThread = threads.find(th => th.id === dragThreadId) ?? null
+
+  function dropZoneProps(targetFolderId: string) {
+    return {
+      onDragOver: (e: DragEvent) => {
+        if (!draggedThread || streaming) return
+        e.preventDefault()
+        setDragOverFolder((draggedThread.folder_id ?? '') === targetFolderId ? null : targetFolderId)
+      },
+      onDragLeave: (e: DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOverFolder(null)
+      },
+      onDrop: (e: DragEvent) => {
+        if (!draggedThread || streaming) return
+        e.preventDefault()
+        setDragOverFolder(null)
+        setDragThreadId(null)
+        if ((draggedThread.folder_id ?? '') !== targetFolderId) {
+          void moveThreadToFolder(draggedThread.id, targetFolderId || null)
+        }
+      },
+    }
   }
 
-  const threads = threadsQuery.data ?? []
+  function renderThreadRow(th: ChatThreadSummary) {
+    return <div key={th.id}
+      className={'chat-thread-item' + (th.id === threadId ? ' active' : '') + (dragThreadId === th.id ? ' dragging' : '')}
+      draggable={!streaming && renamingId !== th.id}
+      onDragStart={e => {
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('text/plain', th.title)
+        setDragThreadId(th.id)
+        setDragOverFolder(null)
+      }}
+      onDragEnd={() => {
+        setDragThreadId(null)
+        setDragOverFolder(null)
+      }}>
+      {renamingId === th.id ? <input
+        autoFocus
+        className="chat-thread-rename"
+        defaultValue={th.title}
+        maxLength={60}
+        aria-label={t('chatRename')}
+        onFocus={e => e.target.select()}
+        onBlur={e => {
+          const next = e.target.value.trim()
+          if (!renameCancelled.current && next && next !== th.title) void renameThread(th.id, next)
+          setRenamingId(null)
+        }}
+        onKeyDown={e => {
+          if (isComposingKey(e)) return
+          if (e.key === 'Enter' || e.key === 'Escape') {
+            e.preventDefault()
+            renameCancelled.current = e.key === 'Escape'
+            e.currentTarget.blur()
+          }
+        }}
+      /> : <>
+        <button type="button" className="chat-thread-open" disabled={streaming} title={th.title}
+          onClick={() => void selectThread(th.id)}>
+          <span>{th.title}</span>
+        </button>
+        {folders.length > 0 && <div className="chat-thread-move-wrap">
+          <button type="button" className="icon-button chat-thread-act" aria-label={t('folderMoveTo')}
+            title={t('folderMoveTo')} disabled={streaming}
+            onClick={() => setMoveThreadId(prev => prev === th.id ? null : th.id)}>
+            <FolderInput size={13} />
+          </button>
+          {moveThreadId === th.id && <div className="chat-move-pop" role="menu">
+            {folders.map(f => <button key={f.id} type="button" role="menuitem"
+              className={th.folder_id === f.id ? 'active' : ''}
+              onClick={() => void moveThreadToFolder(th.id, f.id)}>
+              <FolderDot color={f.color} size={13} />
+              <span>{f.name}</span>
+              {th.folder_id === f.id && <Check size={12} />}
+            </button>)}
+            {th.folder_id && <button type="button" role="menuitem" className="remove"
+              onClick={() => void moveThreadToFolder(th.id, null)}>
+              <X size={13} /><span>{t('folderRemoveFrom')}</span>
+            </button>}
+          </div>}
+        </div>}
+        <button type="button" className="icon-button chat-thread-act" aria-label={t('chatRename')}
+          title={t('chatRename')} disabled={streaming}
+          onClick={() => { renameCancelled.current = false; setMoveThreadId(null); setRenamingId(th.id) }}>
+          <Pencil size={13} />
+        </button>
+        <button type="button" className="icon-button chat-thread-del" aria-label={t('chatDeleteThread')}
+          title={t('chatDeleteThread')} disabled={streaming}
+          onClick={() => { setMoveThreadId(null); setDeleteError(''); setDeleting(th) }}>
+          <Trash2 size={13} />
+        </button>
+      </>}
+    </div>
+  }
+  const modelLabelMap = useMemo(
+    () => new Map([...modelList, ...localModels].map(m => [m.id, m.label])),
+    [modelList, localModels],
+  )
   const docIds = scopeDocIds(scope, documents, bundles)
-  // A chosen set whose videos are all gone must not quietly become the whole library.
-  const scopeEmpty = !!docIds && !docIds.length && (scope.kind !== 'bundle' || bundlesQuery.isSuccess)
+  // A chosen set whose videos are all gone must not quietly become the whole library; explicit 'none' is valid.
+  const scopeEmpty = scope.kind !== 'none' && !!docIds && !docIds.length && (scope.kind !== 'bundle' || bundlesQuery.isSuccess)
   const currentScope = scopeLabel(scope, documents, bundles, t)
+  const mentionCandidates = useMemo(() => {
+    if (!activeMention) return []
+    const mentionDocs = scope.kind === 'none' ? [] : documents
+    const mentionBundles = scope.kind === 'none' ? [] : bundles
+    return buildMentionCandidates(mentionDocs, mentionBundles, attachments, activeMention.query, {
+      bundleCount: count => t('scopeCount', { count }),
+      docTag: t('chatScopeDoc'),
+      visualTag: t('chatScopeVisual'),
+      fileTag: t('attachPeekFile'),
+    })
+  }, [activeMention, scope.kind, documents, bundles, attachments, t])
 
-  return <div className="chat-layout">
-    <aside className="panel chat-sidebar" aria-label={t('chatHistory')}>
+  return <div className={'chat-layout' + (sidebarFolded ? ' folded' : '') + (viewerTarget ? ' has-viewer' : '')}
+    style={viewerTarget ? ({ '--viewer-w': `${viewerWidth}px` } as CSSProperties) : undefined}>
+    {!sidebarFolded && <aside className="panel chat-sidebar" aria-label={t('chatHistory')}>
       <div className="chat-sidebar-head">
         <strong>{t('chatHistory')}</strong>
         <div className="chat-sidebar-actions">
@@ -1025,24 +1947,67 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
           <button type="button" className={'icon-button chat-guide-btn' + (instructions || settings?.audio?.engine === 'api' ? ' set' : '')}
             aria-label={t('chatSettings')} title={t('chatSettings')}
             onClick={() => setEditingGuide(true)}>
-            <Settings2 size={16} aria-hidden="true" />
+            <SettingsIcon size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className="icon-button chat-fold-btn"
+            aria-label={t('chatToggleSidebar')} title={t('chatToggleSidebar')}
+            onClick={toggleSidebar}>
+            <PanelLeft size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
+      {threads.length > 0 && <label className="chat-thread-search">
+        <Search size={14} aria-hidden="true" />
+        <input type="search" value={threadQuery} placeholder={t('chatSearchThreads')}
+          aria-label={t('chatSearchThreads')} autoComplete="off"
+          onChange={e => setThreadQuery(e.target.value)} />
+      </label>}
       <div className="chat-thread-list">
-        {!threads.length ? <p className="chat-thread-empty">{t('chatNoHistory')}</p>
-          : threads.map(th => <div key={th.id} className={'chat-thread-item' + (th.id === threadId ? ' active' : '')}>
-            <button type="button" className="chat-thread-open" disabled={streaming} onClick={() => void selectThread(th.id)}>
-              <span>{th.title}</span>
-              <small>{new Date(th.updated * 1000).toLocaleDateString()}</small>
-            </button>
-            <button type="button" className="icon-button chat-thread-del" aria-label={t('chatDeleteThread')}
-              disabled={streaming} onClick={() => { setDeleteError(''); setDeleting(th) }}>
-              <Trash2 size={14} />
-            </button>
-          </div>)}
+        {(!trimmedThreadQuery || folderSections.length > 0) && <div className="chat-folder-head-row">
+          <span>{t('folderHeading')}</span>
+          <button type="button" className="icon-button chat-folder-add" aria-label={t('folderNew')} title={t('folderNew')}
+            disabled={streaming} onClick={() => setFolderDialog({ open: true, folder: null })}>
+            <FolderPlus size={14} aria-hidden="true" />
+          </button>
+        </div>}
+        {!trimmedThreadQuery && folders.length === 0 && <p className="chat-folder-tip">{t('folderHint')}</p>}
+        {folderSections.map(({ folder, items }) => {
+          const isOpen = !!trimmedThreadQuery || openFolders.has(folder.id)
+          return <section key={folder.id} className={'chat-folder' + (dragOverFolder === folder.id ? ' drop-into' : '')}
+            {...dropZoneProps(folder.id)}>
+            <div className="chat-folder-row">
+              <button type="button" className="chat-folder-toggle" aria-expanded={isOpen} title={folder.name}
+                onClick={() => toggleFolder(folder.id)}>
+                <ChevronRight size={13} className={'chat-folder-arrow' + (isOpen ? ' open' : '')} aria-hidden="true" />
+                <FolderDot color={folder.color} size={14} />
+                <span className="chat-folder-name">{folder.name}</span>
+                <small>{items.length}</small>
+              </button>
+              <button type="button" className="icon-button chat-folder-act" aria-label={t('folderNewChat')}
+                title={t('folderNewChat')} disabled={streaming} onClick={() => startNewChatInFolder(folder)}>
+                <Plus size={13} />
+              </button>
+              <button type="button" className="icon-button chat-folder-act" aria-label={t('folderEdit')}
+                title={t('folderEdit')} disabled={streaming} onClick={() => setFolderDialog({ open: true, folder })}>
+                <Pencil size={12} />
+              </button>
+            </div>
+            {isOpen && <div className="chat-folder-items">
+              {items.length ? items.map(renderThreadRow) : <p className="chat-folder-empty">{t('folderEmptyDrop')}</p>}
+            </div>}
+          </section>
+        })}
+        <section className={'chat-loose-zone' + (dragOverFolder === '' ? ' drop-into' : '')} {...dropZoneProps('')}>
+          {!threads.length ? <p className="chat-thread-empty">{t('chatNoHistory')}</p>
+            : !groupedThreads.length && !(trimmedThreadQuery && folderSections.length > 0)
+              ? <p className="chat-thread-empty">{trimmedThreadQuery ? t('chatNoSearchMatch') : ''}</p>
+              : groupedThreads.map(group => <div key={group.key} className="chat-date-group">
+                <div className="chat-date-label">{group.label}</div>
+                {group.items.map(renderThreadRow)}
+              </div>)}
+        </section>
       </div>
-    </aside>
+    </aside>}
 
     <div className={'panel chat-shell' + (dragging ? ' dropping' : '')}
       onDragOver={e => { if (!streaming && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
@@ -1054,136 +2019,294 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
         if (!streaming) void attachFiles([...e.dataTransfer.files])
       }}>
       <div className="chat-controls">
+        {sidebarFolded && <div className="chat-folded-tools">
+          <button type="button" className="icon-button chat-fold-btn" aria-label={t('chatToggleSidebar')}
+            title={t('chatToggleSidebar')} onClick={toggleSidebar}>
+            <PanelLeft size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className="icon-button primary chat-new-btn" disabled={streaming}
+            aria-label={t('chatClear')} title={t('chatClear')} onClick={startNewChat}>
+            <Plus size={16} aria-hidden="true" />
+          </button>
+          <button type="button" className={'icon-button chat-guide-btn' + (instructions || settings?.audio?.engine === 'api' ? ' set' : '')}
+            aria-label={t('chatSettings')} title={t('chatSettings')} onClick={() => setEditingGuide(true)}>
+            <SettingsIcon size={16} aria-hidden="true" />
+          </button>
+        </div>}
         <div className="chat-scope-field">
           <span>{t('chatScopeLabel')}</span>
           <ScopePicker scope={scope} onChange={setScope} docs={documents} bundles={bundles} disabled={streaming} />
+          <button type="button"
+            className={'chat-temp-toggle' + (ephemeral ? ' on' : '')}
+            disabled={streaming || (ephemeral && messages.length > 0)}
+            aria-pressed={ephemeral}
+            aria-label={t('chatTempChat')}
+            title={t('chatTempChat')}
+            onClick={toggleTempChat}>
+            <MessageSquareDashed size={15} aria-hidden="true" />
+            <span>{t('chatTempChat')}</span>
+          </button>
+          {activeFolder && !ephemeral && <span className="chat-active-folder-pill">
+            <FolderDot color={activeFolder.color} size={13} />
+            <span>{activeFolder.name}</span>
+            {!threadId && <button type="button" aria-label={t('folderRemoveFrom')} onClick={() => setActiveFolderId(null)}>
+              <X size={12} />
+            </button>}
+          </span>}
           {scopeEmpty && <small className="scope-warning" role="alert">{t('scopeNothingLeftHelp')}</small>}
         </div>
-        <label>
-          <span>{t('chatModelLabel')}</span>
-          <select value={activeProfile} disabled={streaming || !availableModels.length} onChange={e => setProfile(e.target.value)}>
-            {!availableModels.length && <option value="">{t('noConnectedModels')}</option>}
-            {[...groups.entries()].map(([group, models]) =>
-              group
-                ? <optgroup key={group} label={group}>{models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</optgroup>
-                : models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)
-            )}
-          </select>
-        </label>
-        <label>
-          <span>{t('chatEffortLabel')}</span>
-          <select value={effort} disabled={streaming} onChange={e => setEffort(e.target.value as 'low' | 'medium' | 'high')}>
-            <option value="low">{t('chatEffortLow')}</option>
-            <option value="medium">{t('chatEffortMedium')}</option>
-            <option value="high">{t('chatEffortHigh')}</option>
-          </select>
-        </label>
       </div>
+
+      {ephemeral && <div className="chat-temp-banner" role="status">
+        <div className="chat-temp-banner-text">
+          <MessageSquareDashed size={15} aria-hidden="true" />
+          <span>{t('chatTempNotice')}</span>
+          {saveTempError && <small className="error">{saveTempError}</small>}
+        </div>
+        {messages.length > 0 && !streaming && <button type="button" className="button primary chat-save-temp-btn"
+          disabled={savingTemp} onClick={() => void saveTempChat()}>
+          {savingTemp ? <Loader2 size={13} className="spin" /> : <Save size={13} aria-hidden="true" />} {t('chatSaveTemp')}
+        </button>}
+      </div>}
 
       <div className="chat-messages" ref={messagesRef} onScroll={trackScroll}>
         {loadingThread ? <div className="chat-empty"><Loader2 size={24} className="spin" /></div>
           : !messages.length ? <div className="chat-empty">
-            <Sparkles size={28} />
-            <h3>{t('chatEmptyTitle')}</h3>
-            <p>{t('chatEmptySubtitle')}</p>
-          </div> : messages.map(msg => <div key={msg.id} className={'chat-turn ' + msg.role}><div className={'chat-bubble ' + msg.role}>
-            {msg.role === 'user' ? <p>{msg.content}</p> : <CiteContext value={{ sources: msg.sources ?? [], web: msg.web_sources ?? [], files: attachments, open: onOpenSource }}>
-              {msg.route && <div className="chat-bubble-meta">{routeBadge(msg.route)}</div>}
-              {msg.content ? <>
-                <div className="markdown"><RichMarkdown text={msg.content} streaming={!!msg.streaming} /></div>
-                {msg.streaming && <ChatWriting startedAt={msg.startedAt} />}
-              </>
-                : msg.streaming && <ChatLoadingCard stage={msg.statusStage} steps={msg.steps} startedAt={msg.startedAt} reasoned={msg.reasoned} />}
-              {msg.webFailed && <p className="chat-notice" role="status"><Globe size={14} aria-hidden="true" /> {t('chatWebFailed')}</p>}
-              {msg.error && <p className="error" role="alert">{msg.error}</p>}
-              {!!msg.artifacts?.length && <div className="chat-sources">
-                <small>{t('chatArtifactsLabel')}</small>
-                <div className="chat-artifacts">
-                  {msg.artifacts.map(file => <div key={file.name} className="chat-artifact-card">
-                    <FileCode2 size={16} />
-                    <strong>{file.name}</strong>
-                    <div className="chat-artifact-actions">
-                      {file.previewable && <a className="button secondary" href={file.url} target="_blank" rel="noreferrer">
-                        <ExternalLink size={14} /> {t('chatPreview')}
-                      </a>}
-                      <a className="button secondary" href={file.url + '?download=1'}>
-                        <Download size={14} /> {t('save')}
-                      </a>
-                    </div>
-                  </div>)}
-                </div>
+            {ephemeral ? <MessageSquareDashed size={28} /> : <Sparkles size={28} />}
+            <h3>{ephemeral ? t('chatTempChat') : t('chatEmptyTitle')}</h3>
+            <p>{ephemeral ? t('chatTempNotice') : t('chatEmptySubtitle')}</p>
+            {documents.length > 0 && <small className="chat-empty-hint">{t('chatMentionHint')}</small>}
+          </div> : <div className="chat-messages-col">{messages.map((msg, msgIdx) => {
+            const isLastAssistant = msg.role === 'assistant' && msgIdx === messages.length - 1
+            const prevUserIdx = isLastAssistant && msgIdx > 0 && messages[msgIdx - 1]?.role === 'user' ? msgIdx - 1 : -1
+            const longUser = msg.role === 'user' && isLongQuestion(msg.content)
+            const userExpanded = expandedMsgs.has(msg.id)
+            const isLastTurn = msgIdx >= messages.length - 2
+            return <div key={msg.id} className={'chat-turn ' + msg.role + (isLastTurn ? ' is-last' : '')}>
+              {msg.role === 'user' && editingMsgId === msg.id ? <QuestionInlineEditor
+                initialText={msg.content}
+                hasFollowing={!ephemeral && messages.length > msgIdx + 2}
+                onCancel={() => setEditingMsgId(null)}
+                onSubmit={nextText => void resendFrom(msgIdx, nextText, !ephemeral && messages.length > msgIdx + 2)}
+              /> : msg.role === 'user' ? <div className={'chat-bubble user' + (longUser && !userExpanded ? ' clipped' : '')}>
+                <p>{msg.content}</p>
+              </div> : <div className={'chat-run' + (msg.streaming ? ' live' : '') + (msg.error ? ' bad' : '')}>
+                <div className="chat-rail" aria-hidden="true" />
+                <CiteContext value={{
+                  sources: msg.sources ?? [],
+                  web: msg.web_sources ?? [],
+                  files: attachments,
+                  open: (docId, sectionId) => {
+                    const hit = msg.sources?.find(s => s.doc_id === docId)
+                    openSourceInViewer(docId, sectionId, hit ? { title: hit.doc_title, docKind: hit.doc_kind } : undefined)
+                  },
+                }}>
+                  <AnswerMetaBar
+                    msg={msg}
+                    routeNode={routeBadge(msg.route)}
+                    modelLabel={msg.metrics?.profile ? (modelLabelMap.get(msg.metrics.profile) ?? msg.metrics.profile) : undefined}
+                  />
+                  <div className="chat-doc">
+                    {msg.content ? <>
+                      <div className="markdown"><RichMarkdown text={msg.content} streaming={!!msg.streaming} /></div>
+                      {msg.streaming && <ChatWriting startedAt={msg.startedAt} />}
+                    </>
+                      : msg.streaming && <ChatLoadingCard stage={msg.statusStage} steps={msg.steps} startedAt={msg.startedAt} reasoned={msg.reasoned} />}
+                    {msg.webFailed && <p className="chat-notice" role="status"><Globe size={14} aria-hidden="true" /> {t('chatWebFailed')}</p>}
+                    {msg.error && <p className="error" role="alert">{msg.error}</p>}
+                    {!!msg.artifacts?.length && <div className="chat-sources">
+                      <small>{t('chatArtifactsLabel')}</small>
+                      <div className="chat-artifacts">
+                        {msg.artifacts.map(file => <div key={file.name} className="chat-artifact-card">
+                          <FileCode2 size={16} />
+                          <strong>{file.name}</strong>
+                          <div className="chat-artifact-actions">
+                            <button type="button" className="button secondary"
+                              onClick={() => setViewerTarget({ kind: 'artifact', file })}>
+                              <ExternalLink size={14} /> {t('chatPreview')}
+                            </button>
+                            <a className="button secondary" href={file.url + '?download=1'}>
+                              <Download size={14} /> {t('save')}
+                            </a>
+                          </div>
+                        </div>)}
+                      </div>
+                    </div>}
+                    {!!msg.sources?.length && <div className="chat-sources">
+                      <small>{t('chatSourcesLabel')}</small>
+                      <div className="chat-source-chips">
+                        {msg.sources.slice(0, 6).map(src => <SourcePeek key={src.index + ':' + src.doc_id + ':' + src.section_id}
+                          target={{ web: false, source: src }} className="source-button">
+                          [{src.index}] {src.doc_title} · {src.time_label}
+                        </SourcePeek>)}
+                      </div>
+                    </div>}
+                    {!!msg.web_sources?.length && <div className="chat-sources">
+                      <small>{t('chatWebSourcesLabel')}</small>
+                      <div className="chat-source-chips">
+                        {msg.web_sources.map(ws => <SourcePeek key={ws.index + ':' + ws.url}
+                          target={{ web: true, source: ws }} className="source-button web-chip">
+                          <Globe size={13} /> [W{ws.index}] {ws.title} ({ws.domain})
+                        </SourcePeek>)}
+                      </div>
+                    </div>}
+                  </div>
+                </CiteContext>
               </div>}
-              {!!msg.sources?.length && <div className="chat-sources">
-                <small>{t('chatSourcesLabel')}</small>
-                <div className="chat-source-chips">
-                  {msg.sources.slice(0, 6).map(src => <SourcePeek key={src.index + ':' + src.doc_id + ':' + src.section_id}
-                    target={{ web: false, source: src }} className="source-button">
-                    [{src.index}] {src.doc_title} · {src.time_label}
-                  </SourcePeek>)}
-                </div>
+              {!msg.streaming && editingMsgId !== msg.id && <div className="chat-actions">
+                {longUser && <button type="button" onClick={() => setExpandedMsgs(prev => {
+                  const next = new Set(prev)
+                  if (next.has(msg.id)) next.delete(msg.id)
+                  else next.add(msg.id)
+                  return next
+                })}>{userExpanded ? t('chatShowLess') : t('chatShowMore')}</button>}
+                {msg.content && <CopyButton text={() => msg.role === 'user' ? msg.content : answerText(msg, t('chatSourcesLabel'), t, attachments)} />}
+                {msg.role === 'user' && !streaming && <button type="button" onClick={() => setEditingMsgId(msg.id)}>
+                  <Pencil size={13} aria-hidden="true" /> {t('chatEditQuestion')}
+                </button>}
+                {isLastAssistant && prevUserIdx >= 0 && !streaming && <button type="button"
+                  onClick={() => void resendFrom(prevUserIdx, messages[prevUserIdx].content, false)}>
+                  <RotateCcw size={13} aria-hidden="true" /> {t('chatRegenerate')}
+                </button>}
+                {msg.role === 'assistant' && msg.content && !msg.error && <button type="button" onClick={() => setSharing(msg)}>
+                  <Share2 size={14} aria-hidden="true" /> {t('shareButton')}
+                </button>}
+                {msg === lastQuestion && (msg.saved || !streaming) && <button type="button" onClick={() => {
+                  setUndoError('')
+                  // Ask first only when a finished answer would be lost.
+                  if (!streaming && messages.at(-1)?.content && messages.at(-1) !== msg) setUndoing(true)
+                  else void undoQuestion()
+                }}><Undo2 size={14} aria-hidden="true" /> {t('chatUndo')}</button>}
               </div>}
-              {!!msg.web_sources?.length && <div className="chat-sources">
-                <small>{t('chatWebSourcesLabel')}</small>
-                <div className="chat-source-chips">
-                  {msg.web_sources.map(ws => <SourcePeek key={ws.index + ':' + ws.url}
-                    target={{ web: true, source: ws }} className="source-button web-chip">
-                    <Globe size={13} /> [W{ws.index}] {ws.title} ({ws.domain})
-                  </SourcePeek>)}
-                </div>
-              </div>}
-            </CiteContext>}
-          </div>
-            {!msg.streaming && <div className="chat-actions">
-              {msg.content && <CopyButton text={() => msg.role === 'user' ? msg.content : answerText(msg, t('chatSourcesLabel'), t, attachments)} />}
-              {msg.role === 'assistant' && msg.content && !msg.error && <button type="button" onClick={() => setSharing(msg)}>
-                <Share2 size={14} aria-hidden="true" /> {t('shareButton')}
-              </button>}
-              {msg === lastQuestion && (msg.saved || !streaming) && <button type="button" onClick={() => {
-                setUndoError('')
-                // Ask first only when a finished answer would be lost.
-                if (!streaming && messages.at(-1)?.content && messages.at(-1) !== msg) setUndoing(true)
-                else void undoQuestion()
-              }}><Undo2 size={14} aria-hidden="true" /> {t('chatUndo')}</button>}
-            </div>}
-          </div>)}
+            </div>
+          })}</div>}
       </div>
 
-      {makeOpen && <div id="chat-make-strip" className="chat-make-strip" role="toolbar" aria-label={t('chatMake')}
-        onKeyDown={e => { if (e.key === 'Escape') setMakeOpen(false) }}>
-        {MAKE_GROUPS.map(([group, items]) => <div key={group} className="chat-make-group">
-          <span>{t(group)}</span>
-          {items.map(([task, label, Icon]) => <button key={task} type="button"
-            disabled={!settings || streaming || scopeEmpty || (task.startsWith('audio') && settings.audio_available === false)}
-            title={task.startsWith('audio') && settings?.audio_available === false ? t('audioUnavailable') : undefined}
-            onClick={() => { setMakeOpen(false); void send(undefined, task) }}>
-            <Icon size={15} aria-hidden="true" /> {t(label)}
-          </button>)}
-        </div>)}
-        <small className="chat-make-scope">{t('chatMakeScope', { target: currentScope })}
-          {attachments.length > 0 && <> · {t('chatMakeWithFiles', { count: attachments.length })}</>}</small>
-      </div>}
-      <AttachList items={attachments} pending={pending} disabled={streaming} onRemove={num => void removeAttachment(num)}
-        onDismiss={id => setPending(prev => prev.filter(p => p.id !== id))} />
-      <form className="chat-input-bar" onSubmit={e => void send(e)}>
-        <button type="button" className={'chat-make-btn' + (makeOpen ? ' on' : '')} aria-expanded={makeOpen}
-          aria-controls="chat-make-strip" disabled={!settings} onClick={() => setMakeOpen(!makeOpen)}>
-          <WandSparkles size={17} aria-hidden="true" /><span>{t('chatMake')}</span>
-        </button>
-        <AttachButton disabled={streaming} onFiles={files => void attachFiles(files)} onLink={attachLink} />
-        <textarea rows={2} value={input} disabled={streaming}
-          placeholder={t('chatInputPlaceholder')}
-          onChange={e => setInput(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+      <div className="chat-composer-dock">
+        {away && messages.length > 0 && <button type="button" className="chat-scroll-latest" onClick={scrollToLatest}>
+          <ArrowDown size={14} aria-hidden="true" /> {t('chatScrollLatest')}
+        </button>}
+        {makeOpen && <div id="chat-make-strip" className="chat-make-strip" role="toolbar" aria-label={t('chatMake')}
+          onKeyDown={e => { if (e.key === 'Escape') setMakeOpen(false) }}>
+          {MAKE_GROUPS.map(([group, items]) => <div key={group} className="chat-make-group">
+            <span>{t(group)}</span>
+            {items.map(([task, label, Icon]) => <button key={task} type="button"
+              disabled={!settings || streaming || scopeEmpty || (task.startsWith('audio') && settings.audio_available === false)}
+              title={task.startsWith('audio') && settings?.audio_available === false ? t('audioUnavailable') : undefined}
+              onClick={() => { setMakeOpen(false); void send(undefined, task) }}>
+              <Icon size={15} aria-hidden="true" /> {t(label)}
+            </button>)}
+          </div>)}
+          <small className="chat-make-scope">{t('chatMakeScope', { target: currentScope })}
+            {attachments.length > 0 && <> · {t('chatMakeWithFiles', { count: attachments.length })}</>}</small>
+        </div>}
+        {activeMention && !streaming && <div className="chat-mention-pop" role="listbox" aria-label={t('chatScopeLabel')}>
+          {mentionCandidates.length ? mentionCandidates.map((item, idx) => <button
+            key={item.id}
+            type="button"
+            role="option"
+            aria-selected={idx === mentionIdx}
+            className={'chat-mention-row' + (idx === mentionIdx ? ' active' : '')}
+            onMouseDown={e => { e.preventDefault(); applyMention(item) }}
+            onMouseEnter={() => setMentionIdx(idx)}>
+            {item.kind === 'bundle' ? <Layers size={14} aria-hidden="true" />
+              : item.kind === 'file' ? <Paperclip size={14} aria-hidden="true" />
+                : item.docKind === 'visual' ? <LayoutTemplate size={14} aria-hidden="true" />
+                  : <FileText size={14} aria-hidden="true" />}
+            <span className="chat-mention-label">{item.label}</span>
+            <small className="chat-mention-meta">{item.meta}</small>
+          </button>) : <div className="chat-mention-empty">{t('chatMentionEmpty')}</div>}
+        </div>}
+        <form className="chat-composer-card" onSubmit={e => void send(e)}>
+          <AttachList items={attachments} pending={pending} disabled={streaming} onRemove={num => void removeAttachment(num)}
+            onDismiss={id => setPending(prev => prev.filter(p => p.id !== id))} />
+          <textarea ref={textareaRef} rows={1} value={input} disabled={streaming}
+            placeholder={t('chatInputPlaceholder')}
+            onChange={e => {
+              const val = e.target.value
+              setInput(val)
+              updateMentionFromInput(val, e.target.selectionStart)
+            }}
+            onClick={e => updateMentionFromInput(e.currentTarget.value, e.currentTarget.selectionStart)}
+            onKeyUp={e => {
+              if (!['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+                updateMentionFromInput(e.currentTarget.value, e.currentTarget.selectionStart)
+              }
+            }}
+            onBlur={() => window.setTimeout(() => setActiveMention(null), 120)}
+            onPaste={e => {
+              const pasted = Array.from(e.clipboardData.files)
+              if (!pasted.length || streaming) return
               e.preventDefault()
-              void send()
-            }
-          }} />
-        {streaming
-          ? <button type="button" className="button secondary danger" onClick={stop}><Square size={15} /> {t('chatStop')}</button>
-          : <button type="submit" className="button primary" disabled={!settings || !input.trim() || scopeEmpty}><Send size={15} /> {t('chatSend')}</button>}
-      </form>
+              void attachFiles(pasted)
+            }}
+            onKeyDown={e => {
+              if (isComposingKey(e)) return
+              if (activeMention && mentionCandidates.length) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setMentionIdx(i => (i + 1) % mentionCandidates.length)
+                  return
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setMentionIdx(i => (i - 1 + mentionCandidates.length) % mentionCandidates.length)
+                  return
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault()
+                  applyMention(mentionCandidates[Math.min(mentionIdx, mentionCandidates.length - 1)])
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setActiveMention(null)
+                  return
+                }
+              }
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                void send()
+              }
+            }} />
+          <div className="chat-composer-bar">
+            <div className="chat-composer-left">
+              <button type="button" className={'chat-make-btn' + (makeOpen ? ' on' : '')} aria-expanded={makeOpen}
+                aria-controls="chat-make-strip" disabled={!settings} onClick={() => setMakeOpen(!makeOpen)}>
+                <WandSparkles size={16} aria-hidden="true" /><span>{t('chatMake')}</span>
+              </button>
+              <AttachButton disabled={streaming} onFiles={files => void attachFiles(files)} onLink={attachLink} />
+            </div>
+            <div className="chat-composer-right">
+              <ModelPicker
+                models={modelList}
+                localModels={localModels}
+                activeId={activeProfile}
+                effort={effort}
+                disabled={streaming}
+                refreshingLocal={refreshingLocal || localModelsQuery.isFetching}
+                onSelectModel={setProfile}
+                onSelectEffort={setEffort}
+                onRefreshLocal={refreshLocalModels}
+                onConnectAi={onConnectAi}
+                onDone={() => textareaRef.current?.focus()}
+              />
+              {streaming
+                ? <button type="button" className="button secondary danger chat-send-btn" onClick={stop}><Square size={14} /> {t('chatStop')}</button>
+                : <button type="submit" className="button primary chat-send-btn" disabled={!settings || !input.trim() || scopeEmpty}><Send size={14} /> {t('chatSend')}</button>}
+            </div>
+          </div>
+        </form>
+      </div>
     </div>
+    {viewerTarget && <ChatViewerPanel
+      target={viewerTarget}
+      width={viewerWidth}
+      onResize={resizeViewer}
+      onClose={() => setViewerTarget(null)}
+      onOpenFull={(docId, sectionId) => { setViewerTarget(null); onOpenSource(docId, sectionId) }}
+      onChangeSection={secId => setViewerTarget(prev => prev?.kind === 'source' ? { ...prev, sectionId: secId } : prev)}
+    />}
     {undoing && lastQuestion && <Modal title={t('chatUndo')} onClose={() => setUndoing(false)}>
       <p><strong className="chat-undo-question">{lastQuestion.content}</strong></p>
       <p>{t('chatUndoConfirm')}</p>
@@ -1196,6 +2319,25 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     {sharing && <ShareDialog title={messages[messages.indexOf(sharing) - 1]?.content ?? ''}
       markdown={answerText(sharing, t('chatSourcesLabel'), t, attachments)} raw={sharing.content} onClose={() => setSharing(null)} />}
     {editingGuide && <ChatSettingsDialog settings={settings} onClose={() => setEditingGuide(false)} />}
+    {folderDialog.open && <FolderDialog
+      folder={folderDialog.folder}
+      documents={documents}
+      bundles={bundles}
+      onSaved={saved => {
+        void queryClient.invalidateQueries({ queryKey: ['chat-folders'] })
+        setOpenFolders(prev => {
+          const next = new Set(prev).add(saved.id)
+          try { localStorage.setItem('vrd:chat-open-folders', JSON.stringify([...next])) } catch { /* ignore */ }
+          return next
+        })
+      }}
+      onDeleted={deletedId => {
+        if (activeFolderId === deletedId) setActiveFolderId(null)
+        void queryClient.invalidateQueries({ queryKey: ['chat-folders'] })
+        void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
+      }}
+      onClose={() => setFolderDialog({ open: false, folder: null })}
+    />}
     {deleting && <Modal title={t('chatDeleteThread')} onClose={() => setDeleting(null)}>
       <p><strong>{deleting.title}</strong></p>
       <p>{t('chatDeleteConfirm')}</p>

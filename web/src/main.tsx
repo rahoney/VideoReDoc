@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertCircle, ArrowUpCircle, BookOpen, CheckCircle2, ChevronDown, Globe, Info, Layers3, Loader2, Plug, Plus, Power, RefreshCw, Trash2, Volume2, VolumeX } from 'lucide-react'
+import { AlertCircle, ArrowUpCircle, BookOpen, CheckCircle2, ChevronDown, ExternalLink, Globe, Heart, Info, Layers3, Loader2, Plug, Plus, Power, RefreshCw, Sparkles, Trash2, Volume2, VolumeX } from 'lucide-react'
 import { Workspace } from './workspace'
 import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings, type UpdateApplyResponse, type UpdateStatus } from './api'
 import { type Lang, LangProvider, UI_LANGUAGES, translateCliError, useLang } from './i18n'
@@ -420,6 +420,76 @@ function UpdateModal({
   </Modal>
 }
 
+const REPO_URL = 'https://github.com/rahoney/VideoReDoc'
+const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`
+const SUPPORT_LINKS = {
+  github: 'https://github.com/sponsors/rahoney',
+  kofi: 'https://ko-fi.com/wikihoney',
+  ctee: 'https://ctee.kr/place/wikihoney',
+} as const
+
+function AboutModal({ version, onClose }: { version?: string; onClose: () => void }) {
+  const { lang, t } = useLang()
+  const supportItems = lang === 'ko'
+    ? [
+      { name: 'GitHub Sponsors', href: SUPPORT_LINKS.github, tag: 'GitHub' },
+      { name: 'Ctee', href: SUPPORT_LINKS.ctee, tag: t('supportKorea') },
+      { name: 'Ko-fi', href: SUPPORT_LINKS.kofi, tag: t('supportGlobal') },
+    ]
+    : [
+      { name: 'GitHub Sponsors', href: SUPPORT_LINKS.github, tag: 'GitHub' },
+      { name: 'Ko-fi', href: SUPPORT_LINKS.kofi, tag: t('supportGlobal') },
+      { name: 'Ctee', href: SUPPORT_LINKS.ctee, tag: t('supportKorea') },
+    ]
+
+  return <Modal title={t('aboutTitle')} onClose={onClose}>
+    <div className="about-head">
+      <strong dir="ltr">VideoReDoc</strong>
+      {version && <span className="yt-engine-badge is-ok" dir="ltr">v{version}</span>}
+    </div>
+    <p className="about-desc">{t('aboutDesc')}</p>
+
+    <div className="about-card">
+      <small>{t('aboutLicenseTitle')}</small>
+      <p className="about-copyright" dir="ltr">© 2026 rahoney · GNU AGPL-3.0</p>
+      <p className="about-note">{t('aboutNoWarranty')}</p>
+      <div className="about-links">
+        <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className="about-link-pill">
+          <span>{t('aboutSourceLink')}</span>
+          <ExternalLink size={13} aria-hidden="true" />
+        </a>
+        <a href={LICENSE_URL} target="_blank" rel="noopener noreferrer" className="about-link-pill">
+          <span>{t('aboutLicenseLink')}</span>
+          <ExternalLink size={13} aria-hidden="true" />
+        </a>
+      </div>
+    </div>
+
+    <div className="about-card">
+      <div className="about-support-head">
+        <Heart size={14} aria-hidden="true" />
+        <small>{t('aboutSupportTitle')}</small>
+      </div>
+      <p className="about-note">{t('aboutSupportDesc')}</p>
+      <div className="about-support-grid">
+        {supportItems.map(item => (
+          <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer" className="about-support-btn">
+            <span className="about-support-name" dir="ltr">{item.name}</span>
+            <span className="about-support-tag">{item.tag}</span>
+            <ExternalLink size={13} aria-hidden="true" />
+          </a>
+        ))}
+      </div>
+    </div>
+
+    <div className="dialog-actions">
+      <button type="button" className="button secondary ms-auto" onClick={onClose}>
+        {t('close')}
+      </button>
+    </div>
+  </Modal>
+}
+
 function App() {
   const { lang, setLang, t } = useLang()
   const [route, setRoute] = useState(() => location.hash)
@@ -433,6 +503,7 @@ function App() {
   const [stopped, setStopped] = useState(false)
   const [shutdownError, setShutdownError] = useState('')
   const [updateModalOpen, setUpdateModalOpen] = useState(false)
+  const [aboutModalOpen, setAboutModalOpen] = useState(false)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [applyingUpdate, setApplyingUpdate] = useState(false)
   const [updateApplyError, setUpdateApplyError] = useState('')
@@ -487,7 +558,13 @@ function App() {
     if (next) playCompletionChime()
   }
   const job = new URLSearchParams(route.slice(1)).get('document')
+  const chatting = route === '#chat'
   const reading = route === '#documents' || !!job
+  const showLibrary = reading || chatting
+  const [libraryMounted, setLibraryMounted] = useState(showLibrary)
+  useEffect(() => {
+    if (showLibrary) setLibraryMounted(true)
+  }, [showLibrary])
   useEffect(() => {
     const change = () => setRoute(location.hash)
     change()
@@ -737,9 +814,11 @@ function App() {
           <span>VideoReDoc{settings.data?.version && <small className="brand-version">v{settings.data.version}</small>}</span>
         </a>
         <nav aria-label={t('navMain')} className="nav-items">
-          <a href="#" className={!reading ? 'current' : ''}><Layers3 size={17} /> {t('navWorkspace')}</a>
+          <a href="#" className={!reading && !chatting ? 'current' : ''}><Layers3 size={17} /> {t('navWorkspace')}</a>
           <a href="#documents" className={reading ? 'current' : ''}
             onClick={() => window.scrollTo({ top: 0 })}><BookOpen size={17} /> {t('navDocuments')}</a>
+          <a href="#chat" className={chatting ? 'current' : ''}
+            onClick={() => window.scrollTo({ top: 0 })}><Sparkles size={17} /> {t('navAiChat')}</a>
         </nav>
         <div className="header-controls">
           <button type="button" className="button cli-check-btn" disabled={!settings.data}
@@ -799,7 +878,11 @@ function App() {
               ? <span className="update-pill">v{latestUpdateVersion}</span>
               : (hasYtUpdate && <span className="update-pill">{t('ytBadge')}</span>)}
           </button>
-          <button type="button" className="button" disabled={!settings.data || stopping}
+          <button type="button" className="button about-btn"
+            title={t('aboutBtn')} aria-label={t('aboutBtn')} onClick={() => setAboutModalOpen(true)}>
+            <Info size={15} aria-hidden="true" />
+          </button>
+          <button type="button" className="button shutdown-btn" disabled={!settings.data || stopping}
             title={t('shutdownServer')} aria-label={t('shutdownServer')} onClick={() => void stopServer()}>
             <Power size={15} aria-hidden="true" />
           </button>
@@ -809,10 +892,40 @@ function App() {
       {shutdownError && <p className="model-error" role="alert">{shutdownError}</p>}
     </header>
     {settings.data?.server_outdated && <p className="server-outdated" role="alert">{t('serverOutdated')}</p>}
-    {reading ? <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}>
-      <Documents id={job} settings={settings.data} onConnectAi={() => openCliSetup('required')} />
-    </Suspense> :
-      <Workspace settings={settings.data} changingModel={savingModel} onConnectAi={() => openCliSetup('required')} />}
+    {libraryMounted && <div hidden={!showLibrary}>
+      <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}>
+        <Documents id={job} mode={chatting ? 'chat' : 'browse'} settings={settings.data} onConnectAi={() => openCliSetup('required')} />
+      </Suspense>
+    </div>}
+    {!showLibrary && <Workspace settings={settings.data} changingModel={savingModel} onConnectAi={() => openCliSetup('required')} />}
+    {!chatting && <footer className="app-footer">
+      <div className="app-footer-group">
+        <span dir="ltr">© 2026 rahoney · AGPL-3.0</span>
+        <span className="app-footer-sep" aria-hidden="true">·</span>
+        <a href={REPO_URL} target="_blank" rel="noopener noreferrer" dir="ltr">GitHub</a>
+        <span className="app-footer-sep" aria-hidden="true">·</span>
+        <button type="button" className="app-footer-btn" onClick={() => setAboutModalOpen(true)}>
+          {t('aboutBtn')}
+        </button>
+      </div>
+      <div className="app-footer-group">
+        <span className="app-footer-label">
+          <Heart size={12} aria-hidden="true" />
+          <span>{t('footerSupport')}</span>
+        </span>
+        <a href={SUPPORT_LINKS.github} target="_blank" rel="noopener noreferrer" dir="ltr">GitHub Sponsors</a>
+        <span className="app-footer-sep" aria-hidden="true">·</span>
+        {lang === 'ko' ? <>
+          <a href={SUPPORT_LINKS.ctee} target="_blank" rel="noopener noreferrer">Ctee ({t('supportKorea')})</a>
+          <span className="app-footer-sep" aria-hidden="true">·</span>
+          <a href={SUPPORT_LINKS.kofi} target="_blank" rel="noopener noreferrer">Ko-fi ({t('supportGlobal')})</a>
+        </> : <>
+          <a href={SUPPORT_LINKS.kofi} target="_blank" rel="noopener noreferrer">Ko-fi</a>
+          <span className="app-footer-sep" aria-hidden="true">·</span>
+          <a href={SUPPORT_LINKS.ctee} target="_blank" rel="noopener noreferrer">Ctee ({t('supportKorea')})</a>
+        </>}
+      </div>
+    </footer>}
     {cliModal && settings.data && <CliSetupModal
       required={cliModal === 'required'}
       providers={providers}
@@ -836,6 +949,7 @@ function App() {
       onDismissRollback={() => void dismissRollbackNotice()}
       onClose={() => setUpdateModalOpen(false)}
     />}
+    {aboutModalOpen && <AboutModal version={settings.data?.version} onClose={() => setAboutModalOpen(false)} />}
   </>
 }
 

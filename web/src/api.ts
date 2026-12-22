@@ -73,9 +73,19 @@ export type ChatThreadSummary = {
   effort: string
   scope: string
   web_mode: string
+  folder_id?: string
   created: number
   updated: number
   message_count?: number
+}
+export type ChatFolder = {
+  id: string
+  name: string
+  color: number
+  instructions: string
+  default_scope: string
+  created: number
+  updated: number
 }
 export type ChatAttachment = {
   num: number
@@ -84,15 +94,33 @@ export type ChatAttachment = {
   url: string
   chars: number
   preview: string
+  /** Present only for in-memory ephemeral chat attachments before saving. */
+  text?: string
 }
 export type ChatBundle = {
   id: string
   name: string
+  color?: number
+  members: string[]
+  updated: number
+}
+export type DocFolder = {
+  id: string
+  name: string
+  color: number
   members: string[]
   updated: number
 }
 export type ShareTarget = 'slack' | 'discord' | 'telegram' | 'notion'
 export type ShareSummary = Record<ShareTarget, { ready: boolean; webhook?: string; token?: string; chat_id?: string; page?: string }>
+export type ChatMetrics = {
+  ttft_ms?: number | null
+  total_ms?: number
+  chars?: number
+  steps?: string[]
+  profile?: string
+  effort?: string
+}
 export type ChatThreadDetail = ChatThreadSummary & {
   attachments?: ChatAttachment[]
   messages: {
@@ -103,6 +131,7 @@ export type ChatThreadDetail = ChatThreadSummary & {
     web_sources?: ChatWebSource[]
     artifacts?: ChatArtifact[]
     route?: string
+    metrics?: ChatMetrics
     created: number
   }[]
 }
@@ -117,6 +146,7 @@ export type ChatStreamEvent =
   | { type: 'delta'; text: string }
   | { type: 'replace'; text: string }
   | { type: 'artifacts'; files: ChatArtifact[] }
+  | { type: 'metrics'; metrics: ChatMetrics }
   | { type: 'done' }
   | { type: 'error'; error: string }
 export type CustomProviderConfig = {
@@ -238,6 +268,19 @@ export type Settings = {
   /** The app's code changed after this server started: new screens may call what it does not have. */
   server_outdated?: boolean
 }
+export type LocalModelItem = {
+  id: string
+  label: string
+  provider_label: string
+  backend: string
+  base_url: string
+  model: string
+  available: boolean
+}
+export type LocalModelsResponse = {
+  models: LocalModelItem[]
+  sources: Record<string, { ok: boolean; count: number; error: string | null }>
+}
 export type CliTestResponse = {
   result: CliProvider
   settings: Settings
@@ -317,6 +360,9 @@ export async function streamLibraryChat(
     scope?: string
     output_language: string
     task?: string
+    ephemeral?: boolean
+    folder_id?: string
+    attachments?: { num: number; kind: 'file' | 'link'; name: string; url: string; text: string }[]
   },
   onEvent: (event: ChatStreamEvent) => void,
   signal?: AbortSignal,
