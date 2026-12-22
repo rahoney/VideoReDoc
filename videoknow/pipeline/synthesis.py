@@ -161,7 +161,7 @@ _AUTH_ERROR_RE = re.compile(
 )
 CLI_HEALTH_PROBES: dict[str, tuple[str, str, str]] = {
     "codex": ("Codex", "gpt-6-luna", "low"),
-    "agy": ("Antigravity", "gemini-4-hydrogen-low", "low"),
+    "agy": ("Antigravity", "gemini-helium-low", "low"),
     "claude": ("Claude", "claude-haiku-5-5", "low"),
 }
 _PING_PROMPT = 'Reply with only {"ok":true}. Do not use any tools or commands.'

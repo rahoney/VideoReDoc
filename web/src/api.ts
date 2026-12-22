@@ -73,9 +73,19 @@ export type ChatThreadSummary = {
   effort: string
   scope: string
   web_mode: string
+  folder_id?: string
   created: number
   updated: number
   message_count?: number
+}
+export type ChatFolder = {
+  id: string
+  name: string
+  color: number
+  instructions: string
+  default_scope: string
+  created: number
+  updated: number
 }
 export type ChatAttachment = {
   num: number
@@ -343,6 +353,7 @@ export async function streamLibraryChat(
     output_language: string
     task?: string
     ephemeral?: boolean
+    folder_id?: string
     attachments?: { num: number; kind: 'file' | 'link'; name: string; url: string; text: string }[]
   },
   onEvent: (event: ChatStreamEvent) => void,

@@ -195,7 +195,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
     </tr>
     <tr>
       <td>🔌 <b>기본 CLI + UI 커스텀 API / 로컬 LLM 관리</b></td>
-      <td>로그인된 <b>Codex</b>(<code>Sol / Terra / Luna</code>), <b>Antigravity</b>(<code>Carbon / Neon / Hydrogen / Helium</code>), <b>Claude</b>(<code>Opus / Sonnet / Haiku</code>)를 바로 쓰고, 상단 <b>모델 설정</b>에서 <b>OpenAI 호환 API · Anthropic · Gemini · 로컬 LLM(Ollama / LM Studio)</b> 최대 3개를 <code>.env</code>에 자동 저장·연결 테스트할 수 있습니다. 문서 정리 품질을 보장하기 위해 기본 문서 작성에서는 권장(<code>Sol · Neon · Opus</code>) 및 최소 기준(<code>Terra · Hydrogen · Sonnet</code>) 모델만 선택할 수 있도록 제한해 두었습니다.</td>
+      <td>로그인된 <b>Codex</b>(<code>Sol / Terra / Luna</code>), <b>Antigravity</b>(<code>Carbon / Neon / Helium</code>), <b>Claude</b>(<code>Opus / Sonnet / Haiku</code>)를 바로 쓰고, 상단 <b>모델 설정</b>에서 <b>OpenAI 호환 API · Anthropic · Gemini · 로컬 LLM(Ollama / LM Studio)</b> 최대 3개를 <code>.env</code>에 자동 저장·연결 테스트할 수 있습니다. 문서 정리 품질을 보장하기 위해 기본 문서 작성에서는 권장(<code>Sol · Neon · Opus</code>) 및 최소 기준(<code>Terra · Helium · Sonnet</code>) 모델만 선택할 수 있도록 제한해 두었습니다.</td>
     </tr>
     <tr>
       <td>🌐 <b>네이티브 웹 검색 &amp; 리치 시각화 대화</b></td>
@@ -266,7 +266,7 @@ VideoReDoc은 영상의 음성과 화면 정보를 함께 해석해, 영상을 �
 | **문서 검색** | **SQLite FTS5**, **EmbeddingGemma 2** (`q4` ONNX), `onnxruntime` | 완성된 문서를 단락으로 나눠 낱말과 의미를 함께 비교해 순위를 매김. 새 문서는 백그라운드에서 한 번만 색인(CUDA 지원 시 유휴 GPU, 그 외 CPU)하고 다음 실행에도 유지 |
 | **로컬 음성 합성** | **Qwen3-TTS** (`Qwen3-TTS-12Hz-0.6B-Base`), 본체와 공유하는 Python 3.14 환경, WSL2·Linux의 PyTorch 또는 Apple Silicon의 MLX, FFmpeg `libmp3lame` | 함께 배포하는 기준 목소리(`videoknow/voices/`)를 복제해 오디오 대본을 한 번에 하나씩 읽고, 영상 처리 중에는 기다림 |
 | **대화 첨부 & 공유** | `pypdf`, 자체 DOCX/PPTX/XLSX/HWPX/EPUB 판독기, RapidOCR(CPU), Slack/Discord 웹훅, Telegram Bot API, Notion API | 첨부 파일·페이지에서 글자 추출(그림과 스캔 PDF 페이지는 GPU를 쓰지 않는 OCR), 서비스별 형식으로 답변을 바꾸고 긴 답변은 여러 메시지로 분할 |
-| **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Hydrogen / Helium`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
+| **원격 & 커스텀 LLM** | **Codex CLI** (`Sol / Terra / Luna`), **Antigravity CLI** (`Carbon / Neon / Helium`), **Claude Code** (`Opus / Sonnet / Haiku`), **커스텀 API / Ollama** (`.env`, 최대 3슬롯) | 무손실 OCR 압축, 자동 분할, 3-Pass 합성, Claude 1h·Anthropic·Codex `seed + fork` 프롬프트 캐싱, CLI 네이티브 웹 검색 + 범용 웹 검색 폴백 |
 | **자동 검증 & 내보내기** | `verify.py`, Node.js 20+ (`micromark` GFM 링크 변환기) | 본문·표·그래프 수치와 원본 발화·OCR 교차 대조, SHA-256 무결성 매니페스트 및 자동 내보내기 |
 
 ### 모드별 처리 파이프라인
@@ -443,7 +443,7 @@ vrd search library/seminar "타임아웃"
 | `--language` | `auto` | 영상 음성 인식 언어 지정 (`auto`, `en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
 | `--output-language` | `ko` (`vrd subtitle`은 `original`; 웹 GUI는 UI 언어 연동) | 최종 문서 또는 자막 언어 (자막 모드 `original` 및 `en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `pt`, `id`, `tr`, `ar`) |
 | `--ocr-language` | `auto` | OCR 모델 선택 (`auto`, `ko`, `multi`) |
-| `--synthesis-profile` | `codex` | 원격 정리 모델 선택 (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-hydrogen-medium`, `gemini-neon-low`) |
+| `--synthesis-profile` | `codex` | 원격 정리 모델 선택 (`codex`, `codex-terra-medium`, `claude-sonnet`, `claude-opus-low`, `gemini-helium-medium`, `gemini-neon-low`) |
 | `--sample-seconds {60,120}` | 없음 | 장시간 영상에서 전편 대사는 유지하고 화면만 지정 간격·분할 경계로 표본 추출 |
 | `--prepare-only` | `false` | 로컬 추출(STT·OCR·VLM)과 문서 구성 계획까지만 실행 (이후 옵션 제거 시 이어서 재개) |
 | `--use-local-stt` | `false` | 내장 텍스트 자막이 있어도 로컬 `faster-whisper` 전사를 강제 실행 |

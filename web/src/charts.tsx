@@ -1,5 +1,7 @@
+import { ChartColumn, ImageDown, Table2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { CitedText } from './cite'
+import { fileName, savePng } from './export'
 import { useLang } from './i18n'
 
 export type ChartValue = number | number[] | null
@@ -108,7 +110,13 @@ export function parseChartSpec(raw: string): ChartSpec | null {
     if (!labels.length) return null
     const text = (value: unknown) => typeof value === 'string' ? value : ''
     const names = { x: text(obj.x), y: text(obj.y), size: text(obj.size), total: text(obj.total) }
-    return { type, title: text(obj.title), subtitle: text(obj.subtitle), unit: text(obj.unit), labels, series, names }
+    // Auto-switch crowded bar charts with long labels to horizontal bars so labels never collide.
+    let finalType = type
+    if (finalType === 'bar' && labels.length > 3) {
+      const longest = Math.max(...labels.map(l => [...l].length))
+      if (labels.length > 8 || longest * labels.length > 56) finalType = 'horizontal-bar'
+    }
+    return { type: finalType, title: text(obj.title), subtitle: text(obj.subtitle), unit: text(obj.unit), labels, series, names }
   } catch {
     return null
   }
@@ -119,7 +127,25 @@ function VisualPending() {
   return <div className="visual-pending">{t('chatVisualPending')}</div>
 }
 
+function ChartDataTable({ spec }: { spec: ChartSpec }) {
+  const formatVal = (v: ChartValue) =>
+    v === null ? '—' : Array.isArray(v) ? v.join(' / ') : formatNum(v, spec.unit)
+  return <div className="table-scroll">
+    <table className="data-table">
+      <thead><tr><th></th>{spec.series.map((s, i) => <th key={i} className="num-cell">{s.name}</th>)}</tr></thead>
+      <tbody>{spec.labels.map((label, r) => <tr key={r}>
+        <td>{label}</td>
+        {spec.series.map((s, c) => <td key={c} className="num-cell">{formatVal(s.values[r] ?? null)}</td>)}
+      </tr>)}</tbody>
+    </table>
+  </div>
+}
+
 export function ChatChart({ code, streaming = false }: { code: string; streaming?: boolean }) {
+  const { t } = useLang()
+  const [showTable, setShowTable] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const cardRef = useRef<HTMLElement>(null)
   const spec = parseChartSpec(code.trim())
   if (!spec) return streaming ? <VisualPending /> : <pre><code>{code}</code></pre>
 
@@ -130,20 +156,48 @@ export function ChatChart({ code, streaming = false }: { code: string; streaming
   const legend = round ? labels.map((label, i) => ({ label, color: PALETTE[i % PALETTE.length] }))
     : series.length > 1 && !named ? series.map(s => ({ label: s.name, color: s.color })) : []
 
-  return <figure className="chat-chart-card">
-    {(spec.title || spec.subtitle || legend.length > 0) && <figcaption className="chat-chart-head">
+  let donutLabels = labels
+  let donutValues = series[0].values.map(v => typeof v === 'number' ? v : 0)
+  if (round && labels.length > 6) {
+    const pairs = labels.map((label, i) => ({ label, value: Math.max(0, donutValues[i] ?? 0) }))
+      .sort((a, b) => b.value - a.value)
+    const kept = pairs.slice(0, 5)
+    const rest = pairs.slice(5)
+    const restSum = rest.reduce((acc, item) => acc + item.value, 0)
+    donutLabels = [...kept.map(p => p.label), t('chartOther', { count: rest.length })]
+    donutValues = [...kept.map(p => p.value), restSum]
+  }
+
+  return <figure className="chat-chart-card" ref={cardRef}>
+    <figcaption className="chat-chart-head">
       <div>
         {spec.title && <strong className="chat-chart-title">{spec.title}</strong>}
         {spec.subtitle && <span className="chat-chart-sub"><CitedText text={spec.subtitle} /></span>}
       </div>
-      {legend.length > 0 && <div className="chat-chart-legend">
-        {legend.map((item, i) => <span key={item.label + i} className="chat-legend-item">
-          <i style={{ backgroundColor: item.color }} />{item.label}
-        </span>)}
-      </div>}
-    </figcaption>}
-    {round ? <DonutChart labels={labels} values={series[0].values.map(v => typeof v === 'number' ? v : 0)} unit={spec.unit} />
-      : <ChartCanvas code={code} spec={spec} />}
+      <div className="chat-chart-head-right">
+        {!showTable && legend.length > 0 && <div className="chat-chart-legend">
+          {legend.map((item, i) => <span key={item.label + i} className="chat-legend-item">
+            <i style={{ backgroundColor: item.color }} />{item.label}
+          </span>)}
+        </div>}
+        {!streaming && <div className="chat-chart-tools export-skip">
+          <button type="button" className="study-tool" onClick={() => setShowTable(v => !v)}>
+            {showTable ? <ChartColumn size={14} aria-hidden="true" /> : <Table2 size={14} aria-hidden="true" />}
+            {showTable ? t('chartShowChart') : t('chartShowTable')}
+          </button>
+          {!showTable && <button type="button" className="study-tool" disabled={busy} onClick={() => {
+            if (!cardRef.current) return
+            setBusy(true)
+            void savePng(cardRef.current, fileName(spec.title, 'chart')).catch(() => { /* ignore */ }).finally(() => setBusy(false))
+          }}>
+            <ImageDown size={14} aria-hidden="true" /> {t('savePng')}
+          </button>}
+        </div>}
+      </div>
+    </figcaption>
+    {showTable ? <ChartDataTable spec={spec} />
+      : round ? <DonutChart labels={donutLabels} values={donutValues} unit={spec.unit} />
+        : <ChartCanvas code={code} spec={spec} />}
   </figure>
 }
 

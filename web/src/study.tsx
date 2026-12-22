@@ -1,8 +1,10 @@
-import { ChevronLeft, ChevronRight, Download, Maximize2, RotateCcw, Shuffle } from 'lucide-react'
-import { type ReactNode, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, Download, Maximize2, Printer, RotateCcw, Shuffle } from 'lucide-react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { CitedText } from './cite'
 import { downloadBlob, fileName } from './export'
 import { infographicAsText } from './infographic'
+import { mindmapAsText } from './mindmap'
 import { podcastAsText } from './audio'
 import { useLang, type MessageKey } from './i18n'
 
@@ -176,14 +178,64 @@ document.addEventListener('click',function(e){show(e.clientX<innerWidth/3?i-1:i+
 </script></body></html>`
 }
 
+function PrintSlideDeck({ deck, onDone }: { deck: Deck; onDone: () => void }) {
+  useEffect(() => {
+    let alive = true
+    const afterPrint = () => { if (alive) onDone() }
+    window.addEventListener('afterprint', afterPrint)
+    const id = window.setTimeout(() => {
+      if (!alive) return
+      window.print()
+      window.setTimeout(() => { if (alive) onDone() }, 250)
+    }, 180)
+    return () => {
+      alive = false
+      window.clearTimeout(id)
+      window.removeEventListener('afterprint', afterPrint)
+    }
+  }, [onDone])
+
+  return createPortal(
+    <div className="print-slide-deck" aria-hidden="true">
+      {deck.slides.map((s, i) => <section key={i} className={'print-slide' + (i === 0 ? ' cover' : '')}>
+        <h3>{s.title}</h3>
+        {!!s.kpi.length && <div className="deck-kpi">{s.kpi.map((k, n) => <div key={n}><b>{k.value}</b><span>{k.label}</span></div>)}</div>}
+        {!!s.bullets.length && <ul>{s.bullets.map((b, n) => <li key={n}>{b}</li>)}</ul>}
+        {s.note && <p className="print-slide-note">{s.note}</p>}
+        <span className="deck-page">{i + 1} / {deck.slides.length}</span>
+      </section>)}
+    </div>,
+    document.body,
+  )
+}
+
 export function SlideDeck({ code, streaming }: { code: string; streaming: boolean }) {
   const { lang, t } = useLang()
   const deck = streaming ? { title: '', slides: [] } : parseDeck(code)
   const [at, setAt] = useState(0)
+  const [printing, setPrinting] = useState(false)
   const frame = useRef<HTMLDivElement>(null)
-  if (!deck.slides.length) return <Pending code={code} streaming={streaming} empty />
-  const index = Math.min(at, deck.slides.length - 1)
+  const index = Math.min(at, Math.max(0, deck.slides.length - 1))
   const slide = deck.slides[index]
+
+  useLayoutEffect(() => {
+    const box = frame.current
+    if (!box || !slide) return
+    const fit = () => {
+      let scale = 1
+      box.style.setProperty('--slide-fit', '1')
+      while (scale > 0.64 && box.scrollHeight > box.clientHeight + 2) {
+        scale -= 0.05
+        box.style.setProperty('--slide-fit', scale.toFixed(2))
+      }
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(box)
+    return () => ro.disconnect()
+  }, [slide])
+
+  if (!deck.slides.length || !slide) return <Pending code={code} streaming={streaming} empty />
   const go = (next: number) => setAt(Math.max(0, Math.min(deck.slides.length - 1, next)))
   function download() {
     downloadBlob(new Blob([deckHtml(deck, lang)], { type: 'text/html' }), fileName(deck.title, 'slides') + '.html')
@@ -192,6 +244,9 @@ export function SlideDeck({ code, streaming }: { code: string; streaming: boolea
     <div className="study-head">
       <strong>{deck.title || t('taskSlides')}</strong>
       <span className="study-count">{index + 1} / {deck.slides.length}</span>
+      <button type="button" className="study-tool" disabled={printing} onClick={() => setPrinting(true)}>
+        <Printer size={14} aria-hidden="true" /> {t('slidesPrint')}
+      </button>
       <button type="button" className="study-tool" onClick={() => void frame.current?.requestFullscreen?.()}><Maximize2 size={14} aria-hidden="true" /> {t('slidesFullscreen')}</button>
       <button type="button" className="study-tool" onClick={download}><Download size={14} aria-hidden="true" /> {t('slidesDownload')}</button>
     </div>
@@ -213,13 +268,15 @@ export function SlideDeck({ code, streaming }: { code: string; streaming: boolea
       <div className="deck-dots">{deck.slides.map((s, i) => <button key={i} type="button" aria-label={`${i + 1}. ${s.title}`} aria-current={i === index} onClick={() => go(i)} />)}</div>
       <button type="button" className="button secondary" disabled={index === deck.slides.length - 1} onClick={() => go(index + 1)}>{t('next')} <ChevronRight size={15} aria-hidden="true" /></button>
     </div>
+    {printing && <PrintSlideDeck deck={deck} onDone={() => setPrinting(false)} />}
   </div>
 }
 
-/** Flashcards, quizzes and decks as Markdown lists, for a copied answer. */
+/** Flashcards, quizzes, mindmaps and decks as Markdown lists, for a copied answer. */
 export function studyAsText(markdown: string, name?: (key: MessageKey) => string): string {
-  return markdown.replace(/^```(flashcards|quiz|slides|infographic|podcast)[^\n]*\n([\s\S]*?)^```[ \t]*$/gm, (block, kind: string, code: string) => {
+  return markdown.replace(/^```(flashcards|quiz|slides|infographic|podcast|mindmap)[^\n]*\n([\s\S]*?)^```[ \t]*$/gm, (block, kind: string, code: string) => {
     if (kind === 'infographic') return infographicAsText(code) ?? block
+    if (kind === 'mindmap') return mindmapAsText(code) ?? block
     if (kind === 'podcast') return podcastAsText(code, name) ?? block
     const cite = (c: number[]) => c.length ? ` [${c.join(', ')}]` : ''
     if (kind === 'flashcards') {

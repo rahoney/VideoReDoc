@@ -1,13 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowDown, ArrowLeft, BookOpen, ChartPie, Check, ChevronDown, ChevronRight, ClipboardList, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderOpen, Globe, GraduationCap, Headphones, Image as ImageIcon, ImageDown, Info, Layers, LayoutTemplate, Lightbulb, List, ListChecks, Loader2, Maximize2, MessageCircleQuestion, MessageSquare, MessageSquareDashed, Mic, Network, NotebookPen, PanelLeft, Paperclip, Pencil, Plus, Presentation, Quote, Radio, RotateCcw, Save, Search, Send, Settings as SettingsIcon, Share2, Sparkles, Square, Trash2, Undo2, Users, WandSparkles, X, type LucideIcon } from 'lucide-react'
-import { Children, cloneElement, createContext, isValidElement, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, ArrowDown, ArrowLeft, BookOpen, ChartPie, Check, ChevronDown, ChevronRight, ClipboardList, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderInput, FolderOpen, FolderPlus, Globe, GraduationCap, Headphones, Image as ImageIcon, ImageDown, Info, Layers, LayoutTemplate, Lightbulb, List, ListChecks, Loader2, Maximize2, MessageCircleQuestion, MessageSquare, MessageSquareDashed, Mic, Network, NotebookPen, PanelLeft, Paperclip, Pencil, Plus, Presentation, Quote, Radio, RotateCcw, Save, Search, Send, Settings as SettingsIcon, Share2, Sparkles, Square, Trash2, Undo2, Users, WandSparkles, X, type LucideIcon } from 'lucide-react'
+import { Children, cloneElement, createContext, isValidElement, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
-import { api, clock, streamLibraryChat, uploadAttachment, type AttachResult, type ChatArtifact, type ChatAttachment, type ChatBundle, type ChatMetrics, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type LibrarySearchResponse, type LocalModelsResponse, type Settings } from './api'
+import { api, clock, streamLibraryChat, uploadAttachment, type AttachResult, type ChatArtifact, type ChatAttachment, type ChatBundle, type ChatFolder, type ChatMetrics, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type LibrarySearchResponse, type LocalModelsResponse, type Settings } from './api'
 import { AttachButton, AttachList, type PendingAttachment } from './attach'
+import { FolderDialog, FolderDot } from './chatFolder'
 import { buildMentionCandidates, findActiveMention, insertMentionToken, type ActiveMention, type MentionCandidate } from './chatMentions'
 import { ChatViewerPanel, type ChatViewerTarget } from './chatViewer'
+import { FigureGuard } from './guard'
+import { HtmlPreview, isStaticHtml } from './htmlPreview'
+import { MindMapBlock } from './mindmap'
 import { ModelPicker } from './modelPicker'
 import { ScopePicker, parseScope, scopeDocIds, scopeLabel, scopeText, type Scope, type ScopeDoc } from './scope'
 import { ShareDialog } from './share'
@@ -336,22 +340,64 @@ function SvgBlock({ code, streaming }: { code: string; streaming: boolean }) {
 
 const Streaming = createContext(false)
 
+function CodeBlockPre({ children }: { children?: ReactNode }) {
+  const { t } = useLang()
+  const streaming = useContext(Streaming)
+  const preRef = useRef<HTMLPreElement>(null)
+  const [copied, setCopied] = useState(false)
+  const cls = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children.props.className || '' : ''
+  const lang = /language-([^\s]+)/.exec(cls)?.[1] ?? ''
+  const raw = isValidElement<{ children?: ReactNode }>(children) ? extractPlainText(children.props.children).replace(/\n$/, '') : ''
+
+  useEffect(() => {
+    if (!copied) return
+    const id = window.setTimeout(() => setCopied(false), 1800)
+    return () => window.clearTimeout(id)
+  }, [copied])
+
+  if (/^(mermaid|chart|kpi|steps|svg|mindmap|flashcards|quiz|slides|infographic|podcast)$/.test(lang) || lang.startsWith('artifact:')) {
+    return <>{children}</>
+  }
+  if (lang === 'html' && !streaming && isStaticHtml(raw)) {
+    return <>{children}</>
+  }
+  return <div className="md-code-box">
+    <div className="md-code-head">
+      <span>{lang || t('codeLabel')}</span>
+      <button type="button" onClick={() => void navigator.clipboard.writeText(preRef.current?.textContent ?? raw).then(() => setCopied(true))}>
+        {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+        <span>{copied ? t('chatCopied') : t('chatCopy')}</span>
+      </button>
+    </div>
+    <pre ref={preRef}>{children}</pre>
+  </div>
+}
+
 function RichCode({ className, children }: { className?: string; children?: ReactNode }) {
   const streaming = useContext(Streaming)
   const kind = /language-([^\s]+)/.exec(className || '')?.[1] ?? ''
   const raw = extractPlainText(children).replace(/\n$/, '')
-  if (kind === 'kpi') return <KpiCards code={raw} streaming={streaming} />
-  if (kind === 'steps') return <StepsFlow code={raw} streaming={streaming} />
-  if (kind === 'chart') return <ChatChart code={raw} streaming={streaming} />
-  if (kind === 'mermaid') return <MermaidBlock code={raw} streaming={streaming} />
-  if (kind === 'svg') return <SvgBlock code={raw} streaming={streaming} />
-  if (kind === 'flashcards') return <FlashcardDeck code={raw} streaming={streaming} />
-  if (kind === 'quiz') return <QuizBlock code={raw} streaming={streaming} />
-  if (kind === 'slides') return <SlideDeck code={raw} streaming={streaming} />
-  if (kind === 'infographic') return <InfographicBlock code={raw} streaming={streaming} />
-  if (kind === 'podcast') return <AudioOverview code={raw} streaming={streaming} />
+  const fallback = <pre><code>{raw}</code></pre>
+  if (kind === 'kpi') return <FigureGuard source={raw} fallback={fallback}><KpiCards code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'steps') return <FigureGuard source={raw} fallback={fallback}><StepsFlow code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'chart') return <FigureGuard source={raw} fallback={fallback}><ChatChart code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'mermaid') return <FigureGuard source={raw} fallback={fallback}><MermaidBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'mindmap') return <FigureGuard source={raw} fallback={fallback}><MindMapBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'svg') return <FigureGuard source={raw} fallback={fallback}><SvgBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'flashcards') return <FigureGuard source={raw} fallback={fallback}><FlashcardDeck code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'quiz') return <FigureGuard source={raw} fallback={fallback}><QuizBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'slides') return <FigureGuard source={raw} fallback={fallback}><SlideDeck code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'infographic') return <FigureGuard source={raw} fallback={fallback}><InfographicBlock code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'podcast') return <FigureGuard source={raw} fallback={fallback}><AudioOverview code={raw} streaming={streaming} /></FigureGuard>
+  if (kind === 'html' && !streaming && isStaticHtml(raw)) {
+    return <FigureGuard source={raw} fallback={fallback}><HtmlPreview html={raw} title="infographic.html" /></FigureGuard>
+  }
   if (kind.startsWith('artifact:')) {
-    return <div className="artifact-code-note"><FileCode2 size={14} /> <code>{kind.slice('artifact:'.length)}</code></div>
+    const fname = kind.slice('artifact:'.length)
+    if (!streaming && /\.html?$/i.test(fname) && isStaticHtml(raw)) {
+      return <FigureGuard source={raw} fallback={fallback}><HtmlPreview html={raw} title={fname} /></FigureGuard>
+    }
+    return <div className="artifact-code-note"><FileCode2 size={14} /> <code>{fname}</code></div>
   }
   return <code className={className}>{children}</code>
 }
@@ -383,10 +429,7 @@ const richComponents: Components = {
     </div>
   },
   td: ({ children, className, style }) => <td className={className} style={style}>{renderHighlightedText(children)}</td>,
-  pre: ({ children }) => {
-    const cls = isValidElement<{ className?: string }>(children) ? children.props.className || '' : ''
-    return /language-(mermaid|chart|kpi|steps|svg|flashcards|quiz|slides|infographic|podcast|artifact:)/.test(cls) ? <>{children}</> : <pre>{children}</pre>
-  },
+  pre: ({ children }) => <CodeBlockPre>{children}</CodeBlockPre>,
   code: RichCode,
   cite: CiteMark,
 }
@@ -428,7 +471,7 @@ async function loadMath() {
 
 async function loadCode() {
   const highlight = await import('rehype-highlight')
-  return codeExtras ??= { remark: [], rehype: [[highlight.default, { plainText: ['svg', 'chart', 'kpi', 'steps', 'mermaid', 'flashcards', 'quiz', 'slides', 'infographic', 'podcast'] }]] }
+  return codeExtras ??= { remark: [], rehype: [[highlight.default, { plainText: ['svg', 'chart', 'kpi', 'steps', 'mermaid', 'mindmap', 'flashcards', 'quiz', 'slides', 'infographic', 'podcast'] }]] }
 }
 
 // Only ~~text~~ is struck out: a single ~ is a range here, as in "5~7 or 8~9 months".
@@ -714,7 +757,10 @@ function AnswerMetaBar({ msg, routeNode, modelLabel }: {
         : s === 'reasoning' ? 'chatStepReasoning'
           : 'chatStepWriting'
 
-  return <div className="chat-bubble-meta">
+  return <div className="chat-run-meta">
+    <span className={'chat-rail-node' + (msg.streaming ? ' now' : msg.error ? ' bad' : ' ok')} aria-hidden="true">
+      {msg.streaming ? <Loader2 size={12} className="spin" /> : msg.error ? <AlertTriangle size={11} /> : <Check size={11} />}
+    </span>
     <div className="chat-meta-row">
       {routeNode}
       {hasDetails && !msg.streaming && <button type="button" className={'chat-meta-toggle' + (open ? ' open' : '')}
@@ -861,6 +907,19 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
   const [scope, setScope] = useState<Scope>({ kind: 'all' })
   const bundlesQuery = useQuery({ queryKey: ['chat-bundles'], queryFn: () => api<ChatBundle[]>('/library/bundles'), staleTime: 30_000 })
   const bundles = bundlesQuery.data ?? []
+  const foldersQuery = useQuery({ queryKey: ['chat-folders'], queryFn: () => api<ChatFolder[]>('/library/folders'), staleTime: 30_000 })
+  const folders = foldersQuery.data ?? []
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null)
+  const [openFolders, setOpenFolders] = useState<Set<string>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('vrd:chat-open-folders') || '[]')
+      return new Set(Array.isArray(saved) ? saved.filter((x): x is string => typeof x === 'string') : [])
+    } catch { return new Set() }
+  })
+  const [folderDialog, setFolderDialog] = useState<{ open: boolean; folder: ChatFolder | null }>({ open: false, folder: null })
+  const [dragThreadId, setDragThreadId] = useState<string | null>(null)
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null)
+  const [moveThreadId, setMoveThreadId] = useState<string | null>(null)
   const [attachments, setAttachments] = useState<ChatAttachment[]>([])
   const [pending, setPending] = useState<PendingAttachment[]>([])
   const [dragging, setDragging] = useState(false)
@@ -1001,6 +1060,51 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     })
   }
 
+  function toggleFolder(id: string) {
+    setOpenFolders(prev => {
+      const next = new Set(prev)
+      if (!next.delete(id)) next.add(id)
+      try { localStorage.setItem('vrd:chat-open-folders', JSON.stringify([...next])) } catch { /* ignore */ }
+      return next
+    })
+  }
+
+  async function moveThreadToFolder(tid: string, folderId: string | null) {
+    setMoveThreadId(null)
+    try {
+      await api('/library/chats/' + tid + '/move', { folder_id: folderId ?? '' })
+      if (tid === threadId) setActiveFolderId(folderId)
+      if (folderId) {
+        setOpenFolders(prev => {
+          const next = new Set(prev).add(folderId)
+          try { localStorage.setItem('vrd:chat-open-folders', JSON.stringify([...next])) } catch { /* ignore */ }
+          return next
+        })
+      }
+      void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
+    } catch { /* ignore */ }
+  }
+
+  function startNewChatInFolder(folder: ChatFolder) {
+    if (streaming) return
+    attachEpoch.current += 1
+    attachThread.current = null
+    tempAttachNum.current = 0
+    setThreadId(null)
+    setActiveFolderId(folder.id)
+    setEphemeral(false)
+    setSaveTempError('')
+    setMessages([])
+    setAttachments([])
+    setPending([])
+    setEditingMsgId(null)
+    setAway(false)
+    if (folder.default_scope) {
+      setScope(parseScope(folder.default_scope, documents))
+    }
+    setInput(chatDrafts.get('new') ?? '')
+  }
+
   function toggleTempChat() {
     if (streaming) return
     if (ephemeral) {
@@ -1055,6 +1159,7 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
         web_mode: 'auto',
         messages: payload,
         attachments: attPayload,
+        folder_id: activeFolderId ?? undefined,
       })
       chatDrafts.delete('temp')
       tempAttachNum.current = 0
@@ -1107,6 +1212,7 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
       setAway(false)
       attachThread.current = detail.id
       setThreadId(detail.id)
+      setActiveFolderId(detail.folder_id || null)
       setMessages(detail.messages.map(m => ({ ...m, saved: true })))
       setInput(chatDrafts.get(detail.id) ?? '')
       if (availableModels.some(m => m.id === detail.profile)) setProfile(detail.profile)
@@ -1123,7 +1229,9 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     if (streaming) return
     attachEpoch.current += 1
     attachThread.current = null
+    tempAttachNum.current = 0
     setThreadId(null)
+    setActiveFolderId(null)
     setEphemeral(false)
     setSaveTempError('')
     setMessages([])
@@ -1161,7 +1269,13 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
   }
 
   // The OCR model for pictures: Korean with English, or the many-language one.
-  const attachOptions = () => ({ profile: activeProfile, effort, scope: scopeText(scope), ocr: lang === 'ko' ? 'ko' : 'multi' })
+  const attachOptions = () => ({
+    profile: activeProfile,
+    effort,
+    scope: scopeText(scope),
+    ocr: lang === 'ko' ? 'ko' : 'multi',
+    ...(activeFolderId ? { folder_id: activeFolderId } : {}),
+  })
 
   async function attachFiles(files: File[]) {
     const epoch = attachEpoch.current
@@ -1309,6 +1423,7 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
           output_language: lang,
           task: opts?.task,
           ephemeral: ephemeral || undefined,
+          folder_id: !threadId && activeFolderId ? activeFolderId : undefined,
           attachments: ephemeral && attachments.length
             ? attachments.filter(a => a.text).map(a => ({ num: a.num, kind: a.kind, name: a.name, url: a.url, text: a.text ?? '' }))
             : undefined,
@@ -1411,11 +1526,114 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
   }
 
   const threads = threadsQuery.data ?? []
-  const filteredThreads = useMemo(() => {
-    const q = threadQuery.trim().toLowerCase()
-    return q ? threads.filter(th => th.title.toLowerCase().includes(q)) : threads
-  }, [threads, threadQuery])
-  const groupedThreads = useMemo(() => groupThreadsByDate(filteredThreads, t), [filteredThreads, t])
+  const folderIdSet = useMemo(() => new Set(folders.map(f => f.id)), [folders])
+  const activeFolder = useMemo(() => folders.find(f => f.id === activeFolderId) ?? null, [folders, activeFolderId])
+  const trimmedThreadQuery = threadQuery.trim().toLowerCase()
+  const folderSections = useMemo(() => folders.map(folder => {
+    const folderHit = !!trimmedThreadQuery && folder.name.toLowerCase().includes(trimmedThreadQuery)
+    const items = threads.filter(th => th.folder_id === folder.id && (!trimmedThreadQuery || folderHit || th.title.toLowerCase().includes(trimmedThreadQuery)))
+    return { folder, items, visible: !trimmedThreadQuery || folderHit || items.length > 0 }
+  }).filter(entry => entry.visible), [folders, threads, trimmedThreadQuery])
+  const looseThreads = useMemo(() => threads.filter(th =>
+    !folderIdSet.has(th.folder_id ?? '') && (!trimmedThreadQuery || th.title.toLowerCase().includes(trimmedThreadQuery))
+  ), [threads, folderIdSet, trimmedThreadQuery])
+  const groupedThreads = useMemo(() => groupThreadsByDate(looseThreads, t), [looseThreads, t])
+  const draggedThread = threads.find(th => th.id === dragThreadId) ?? null
+
+  function dropZoneProps(targetFolderId: string) {
+    return {
+      onDragOver: (e: DragEvent) => {
+        if (!draggedThread || streaming) return
+        e.preventDefault()
+        setDragOverFolder((draggedThread.folder_id ?? '') === targetFolderId ? null : targetFolderId)
+      },
+      onDragLeave: (e: DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOverFolder(null)
+      },
+      onDrop: (e: DragEvent) => {
+        if (!draggedThread || streaming) return
+        e.preventDefault()
+        setDragOverFolder(null)
+        setDragThreadId(null)
+        if ((draggedThread.folder_id ?? '') !== targetFolderId) {
+          void moveThreadToFolder(draggedThread.id, targetFolderId || null)
+        }
+      },
+    }
+  }
+
+  function renderThreadRow(th: ChatThreadSummary) {
+    return <div key={th.id}
+      className={'chat-thread-item' + (th.id === threadId ? ' active' : '') + (dragThreadId === th.id ? ' dragging' : '')}
+      draggable={!streaming && renamingId !== th.id}
+      onDragStart={e => {
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('text/plain', th.title)
+        setDragThreadId(th.id)
+        setDragOverFolder(null)
+      }}
+      onDragEnd={() => {
+        setDragThreadId(null)
+        setDragOverFolder(null)
+      }}>
+      {renamingId === th.id ? <input
+        autoFocus
+        className="chat-thread-rename"
+        defaultValue={th.title}
+        maxLength={60}
+        aria-label={t('chatRename')}
+        onFocus={e => e.target.select()}
+        onBlur={e => {
+          const next = e.target.value.trim()
+          if (!renameCancelled.current && next && next !== th.title) void renameThread(th.id, next)
+          setRenamingId(null)
+        }}
+        onKeyDown={e => {
+          if (isComposingKey(e)) return
+          if (e.key === 'Enter' || e.key === 'Escape') {
+            e.preventDefault()
+            renameCancelled.current = e.key === 'Escape'
+            e.currentTarget.blur()
+          }
+        }}
+      /> : <>
+        <button type="button" className="chat-thread-open" disabled={streaming} title={th.title}
+          onClick={() => void selectThread(th.id)}>
+          <span>{th.title}</span>
+        </button>
+        {folders.length > 0 && <div className="chat-thread-move-wrap">
+          <button type="button" className="icon-button chat-thread-act" aria-label={t('folderMoveTo')}
+            title={t('folderMoveTo')} disabled={streaming}
+            onClick={() => setMoveThreadId(prev => prev === th.id ? null : th.id)}>
+            <FolderInput size={13} />
+          </button>
+          {moveThreadId === th.id && <div className="chat-move-pop" role="menu">
+            {folders.map(f => <button key={f.id} type="button" role="menuitem"
+              className={th.folder_id === f.id ? 'active' : ''}
+              onClick={() => void moveThreadToFolder(th.id, f.id)}>
+              <FolderDot color={f.color} size={13} />
+              <span>{f.name}</span>
+              {th.folder_id === f.id && <Check size={12} />}
+            </button>)}
+            {th.folder_id && <button type="button" role="menuitem" className="remove"
+              onClick={() => void moveThreadToFolder(th.id, null)}>
+              <X size={13} /><span>{t('folderRemoveFrom')}</span>
+            </button>}
+          </div>}
+        </div>}
+        <button type="button" className="icon-button chat-thread-act" aria-label={t('chatRename')}
+          title={t('chatRename')} disabled={streaming}
+          onClick={() => { renameCancelled.current = false; setMoveThreadId(null); setRenamingId(th.id) }}>
+          <Pencil size={13} />
+        </button>
+        <button type="button" className="icon-button chat-thread-del" aria-label={t('chatDeleteThread')}
+          title={t('chatDeleteThread')} disabled={streaming}
+          onClick={() => { setMoveThreadId(null); setDeleteError(''); setDeleting(th) }}>
+          <Trash2 size={13} />
+        </button>
+      </>}
+    </div>
+  }
   const modelLabelMap = useMemo(
     () => new Map([...modelList, ...localModels].map(m => [m.id, m.label])),
     [modelList, localModels],
@@ -1463,49 +1681,49 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
           onChange={e => setThreadQuery(e.target.value)} />
       </label>}
       <div className="chat-thread-list">
-        {!threads.length ? <p className="chat-thread-empty">{t('chatNoHistory')}</p>
-          : !groupedThreads.length ? <p className="chat-thread-empty">{t('chatNoSearchMatch')}</p>
-            : groupedThreads.map(group => <div key={group.key} className="chat-date-group">
-              <div className="chat-date-label">{group.label}</div>
-              {group.items.map(th => <div key={th.id} className={'chat-thread-item' + (th.id === threadId ? ' active' : '')}>
-                {renamingId === th.id ? <input
-                  autoFocus
-                  className="chat-thread-rename"
-                  defaultValue={th.title}
-                  maxLength={60}
-                  aria-label={t('chatRename')}
-                  onFocus={e => e.target.select()}
-                  onBlur={e => {
-                    const next = e.target.value.trim()
-                    if (!renameCancelled.current && next && next !== th.title) void renameThread(th.id, next)
-                    setRenamingId(null)
-                  }}
-                  onKeyDown={e => {
-                    if (isComposingKey(e)) return
-                    if (e.key === 'Enter' || e.key === 'Escape') {
-                      e.preventDefault()
-                      renameCancelled.current = e.key === 'Escape'
-                      e.currentTarget.blur()
-                    }
-                  }}
-                /> : <>
-                  <button type="button" className="chat-thread-open" disabled={streaming} title={th.title}
-                    onClick={() => void selectThread(th.id)}>
-                    <span>{th.title}</span>
-                  </button>
-                  <button type="button" className="icon-button chat-thread-act" aria-label={t('chatRename')}
-                    title={t('chatRename')} disabled={streaming}
-                    onClick={() => { renameCancelled.current = false; setRenamingId(th.id) }}>
-                    <Pencil size={13} />
-                  </button>
-                  <button type="button" className="icon-button chat-thread-del" aria-label={t('chatDeleteThread')}
-                    title={t('chatDeleteThread')} disabled={streaming}
-                    onClick={() => { setDeleteError(''); setDeleting(th) }}>
-                    <Trash2 size={13} />
-                  </button>
-                </>}
+        {(!trimmedThreadQuery || folderSections.length > 0) && <div className="chat-folder-head-row">
+          <span>{t('folderHeading')}</span>
+          <button type="button" className="icon-button chat-folder-add" aria-label={t('folderNew')} title={t('folderNew')}
+            disabled={streaming} onClick={() => setFolderDialog({ open: true, folder: null })}>
+            <FolderPlus size={14} aria-hidden="true" />
+          </button>
+        </div>}
+        {!trimmedThreadQuery && folders.length === 0 && <p className="chat-folder-tip">{t('folderHint')}</p>}
+        {folderSections.map(({ folder, items }) => {
+          const isOpen = !!trimmedThreadQuery || openFolders.has(folder.id)
+          return <section key={folder.id} className={'chat-folder' + (dragOverFolder === folder.id ? ' drop-into' : '')}
+            {...dropZoneProps(folder.id)}>
+            <div className="chat-folder-row">
+              <button type="button" className="chat-folder-toggle" aria-expanded={isOpen} title={folder.name}
+                onClick={() => toggleFolder(folder.id)}>
+                <ChevronRight size={13} className={'chat-folder-arrow' + (isOpen ? ' open' : '')} aria-hidden="true" />
+                <FolderDot color={folder.color} size={14} />
+                <span className="chat-folder-name">{folder.name}</span>
+                <small>{items.length}</small>
+              </button>
+              <button type="button" className="icon-button chat-folder-act" aria-label={t('folderNewChat')}
+                title={t('folderNewChat')} disabled={streaming} onClick={() => startNewChatInFolder(folder)}>
+                <Plus size={13} />
+              </button>
+              <button type="button" className="icon-button chat-folder-act" aria-label={t('folderEdit')}
+                title={t('folderEdit')} disabled={streaming} onClick={() => setFolderDialog({ open: true, folder })}>
+                <Pencil size={12} />
+              </button>
+            </div>
+            {isOpen && <div className="chat-folder-items">
+              {items.length ? items.map(renderThreadRow) : <p className="chat-folder-empty">{t('folderEmptyDrop')}</p>}
+            </div>}
+          </section>
+        })}
+        <section className={'chat-loose-zone' + (dragOverFolder === '' ? ' drop-into' : '')} {...dropZoneProps('')}>
+          {!threads.length ? <p className="chat-thread-empty">{t('chatNoHistory')}</p>
+            : !groupedThreads.length && !(trimmedThreadQuery && folderSections.length > 0)
+              ? <p className="chat-thread-empty">{trimmedThreadQuery ? t('chatNoSearchMatch') : ''}</p>
+              : groupedThreads.map(group => <div key={group.key} className="chat-date-group">
+                <div className="chat-date-label">{group.label}</div>
+                {group.items.map(renderThreadRow)}
               </div>)}
-            </div>)}
+        </section>
       </div>
     </aside>}
 
@@ -1546,6 +1764,13 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
             <MessageSquareDashed size={15} aria-hidden="true" />
             <span>{t('chatTempChat')}</span>
           </button>
+          {activeFolder && !ephemeral && <span className="chat-active-folder-pill">
+            <FolderDot color={activeFolder.color} size={13} />
+            <span>{activeFolder.name}</span>
+            {!threadId && <button type="button" aria-label={t('folderRemoveFrom')} onClick={() => setActiveFolderId(null)}>
+              <X size={12} />
+            </button>}
+          </span>}
           {scopeEmpty && <small className="scope-warning" role="alert">{t('scopeNothingLeftHelp')}</small>}
         </div>
       </div>
@@ -1569,19 +1794,23 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
             <h3>{ephemeral ? t('chatTempChat') : t('chatEmptyTitle')}</h3>
             <p>{ephemeral ? t('chatTempNotice') : t('chatEmptySubtitle')}</p>
             {documents.length > 0 && <small className="chat-empty-hint">{t('chatMentionHint')}</small>}
-          </div> : messages.map((msg, msgIdx) => {
+          </div> : <div className="chat-messages-col">{messages.map((msg, msgIdx) => {
             const isLastAssistant = msg.role === 'assistant' && msgIdx === messages.length - 1
             const prevUserIdx = isLastAssistant && msgIdx > 0 && messages[msgIdx - 1]?.role === 'user' ? msgIdx - 1 : -1
             const longUser = msg.role === 'user' && isLongQuestion(msg.content)
             const userExpanded = expandedMsgs.has(msg.id)
-            return <div key={msg.id} className={'chat-turn ' + msg.role}>
+            const isLastTurn = msgIdx >= messages.length - 2
+            return <div key={msg.id} className={'chat-turn ' + msg.role + (isLastTurn ? ' is-last' : '')}>
               {msg.role === 'user' && editingMsgId === msg.id ? <QuestionInlineEditor
                 initialText={msg.content}
                 hasFollowing={!ephemeral && messages.length > msgIdx + 2}
                 onCancel={() => setEditingMsgId(null)}
                 onSubmit={nextText => void resendFrom(msgIdx, nextText, !ephemeral && messages.length > msgIdx + 2)}
-              /> : <div className={'chat-bubble ' + msg.role + (longUser && !userExpanded ? ' clipped' : '')}>
-                {msg.role === 'user' ? <p>{msg.content}</p> : <CiteContext value={{
+              /> : msg.role === 'user' ? <div className={'chat-bubble user' + (longUser && !userExpanded ? ' clipped' : '')}>
+                <p>{msg.content}</p>
+              </div> : <div className={'chat-run' + (msg.streaming ? ' live' : '') + (msg.error ? ' bad' : '')}>
+                <div className="chat-rail" aria-hidden="true" />
+                <CiteContext value={{
                   sources: msg.sources ?? [],
                   web: msg.web_sources ?? [],
                   files: attachments,
@@ -1595,50 +1824,52 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
                     routeNode={routeBadge(msg.route)}
                     modelLabel={msg.metrics?.profile ? (modelLabelMap.get(msg.metrics.profile) ?? msg.metrics.profile) : undefined}
                   />
-                  {msg.content ? <>
-                    <div className="markdown"><RichMarkdown text={msg.content} streaming={!!msg.streaming} /></div>
-                    {msg.streaming && <ChatWriting startedAt={msg.startedAt} />}
-                  </>
-                    : msg.streaming && <ChatLoadingCard stage={msg.statusStage} steps={msg.steps} startedAt={msg.startedAt} reasoned={msg.reasoned} />}
-                  {msg.webFailed && <p className="chat-notice" role="status"><Globe size={14} aria-hidden="true" /> {t('chatWebFailed')}</p>}
-                  {msg.error && <p className="error" role="alert">{msg.error}</p>}
-                  {!!msg.artifacts?.length && <div className="chat-sources">
-                    <small>{t('chatArtifactsLabel')}</small>
-                    <div className="chat-artifacts">
-                      {msg.artifacts.map(file => <div key={file.name} className="chat-artifact-card">
-                        <FileCode2 size={16} />
-                        <strong>{file.name}</strong>
-                        <div className="chat-artifact-actions">
-                          <button type="button" className="button secondary"
-                            onClick={() => setViewerTarget({ kind: 'artifact', file })}>
-                            <ExternalLink size={14} /> {t('chatPreview')}
-                          </button>
-                          <a className="button secondary" href={file.url + '?download=1'}>
-                            <Download size={14} /> {t('save')}
-                          </a>
-                        </div>
-                      </div>)}
-                    </div>
-                  </div>}
-                  {!!msg.sources?.length && <div className="chat-sources">
-                    <small>{t('chatSourcesLabel')}</small>
-                    <div className="chat-source-chips">
-                      {msg.sources.slice(0, 6).map(src => <SourcePeek key={src.index + ':' + src.doc_id + ':' + src.section_id}
-                        target={{ web: false, source: src }} className="source-button">
-                        [{src.index}] {src.doc_title} · {src.time_label}
-                      </SourcePeek>)}
-                    </div>
-                  </div>}
-                  {!!msg.web_sources?.length && <div className="chat-sources">
-                    <small>{t('chatWebSourcesLabel')}</small>
-                    <div className="chat-source-chips">
-                      {msg.web_sources.map(ws => <SourcePeek key={ws.index + ':' + ws.url}
-                        target={{ web: true, source: ws }} className="source-button web-chip">
-                        <Globe size={13} /> [W{ws.index}] {ws.title} ({ws.domain})
-                      </SourcePeek>)}
-                    </div>
-                  </div>}
-                </CiteContext>}
+                  <div className="chat-doc">
+                    {msg.content ? <>
+                      <div className="markdown"><RichMarkdown text={msg.content} streaming={!!msg.streaming} /></div>
+                      {msg.streaming && <ChatWriting startedAt={msg.startedAt} />}
+                    </>
+                      : msg.streaming && <ChatLoadingCard stage={msg.statusStage} steps={msg.steps} startedAt={msg.startedAt} reasoned={msg.reasoned} />}
+                    {msg.webFailed && <p className="chat-notice" role="status"><Globe size={14} aria-hidden="true" /> {t('chatWebFailed')}</p>}
+                    {msg.error && <p className="error" role="alert">{msg.error}</p>}
+                    {!!msg.artifacts?.length && <div className="chat-sources">
+                      <small>{t('chatArtifactsLabel')}</small>
+                      <div className="chat-artifacts">
+                        {msg.artifacts.map(file => <div key={file.name} className="chat-artifact-card">
+                          <FileCode2 size={16} />
+                          <strong>{file.name}</strong>
+                          <div className="chat-artifact-actions">
+                            <button type="button" className="button secondary"
+                              onClick={() => setViewerTarget({ kind: 'artifact', file })}>
+                              <ExternalLink size={14} /> {t('chatPreview')}
+                            </button>
+                            <a className="button secondary" href={file.url + '?download=1'}>
+                              <Download size={14} /> {t('save')}
+                            </a>
+                          </div>
+                        </div>)}
+                      </div>
+                    </div>}
+                    {!!msg.sources?.length && <div className="chat-sources">
+                      <small>{t('chatSourcesLabel')}</small>
+                      <div className="chat-source-chips">
+                        {msg.sources.slice(0, 6).map(src => <SourcePeek key={src.index + ':' + src.doc_id + ':' + src.section_id}
+                          target={{ web: false, source: src }} className="source-button">
+                          [{src.index}] {src.doc_title} · {src.time_label}
+                        </SourcePeek>)}
+                      </div>
+                    </div>}
+                    {!!msg.web_sources?.length && <div className="chat-sources">
+                      <small>{t('chatWebSourcesLabel')}</small>
+                      <div className="chat-source-chips">
+                        {msg.web_sources.map(ws => <SourcePeek key={ws.index + ':' + ws.url}
+                          target={{ web: true, source: ws }} className="source-button web-chip">
+                          <Globe size={13} /> [W{ws.index}] {ws.title} ({ws.domain})
+                        </SourcePeek>)}
+                      </div>
+                    </div>}
+                  </div>
+                </CiteContext>
               </div>}
               {!msg.streaming && editingMsgId !== msg.id && <div className="chat-actions">
                 {longUser && <button type="button" onClick={() => setExpandedMsgs(prev => {
@@ -1666,7 +1897,7 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
                 }}><Undo2 size={14} aria-hidden="true" /> {t('chatUndo')}</button>}
               </div>}
             </div>
-          })}
+          })}</div>}
       </div>
 
       <div className="chat-composer-dock">
@@ -1806,6 +2037,25 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     {sharing && <ShareDialog title={messages[messages.indexOf(sharing) - 1]?.content ?? ''}
       markdown={answerText(sharing, t('chatSourcesLabel'), t, attachments)} raw={sharing.content} onClose={() => setSharing(null)} />}
     {editingGuide && <ChatSettingsDialog settings={settings} onClose={() => setEditingGuide(false)} />}
+    {folderDialog.open && <FolderDialog
+      folder={folderDialog.folder}
+      documents={documents}
+      bundles={bundles}
+      onSaved={saved => {
+        void queryClient.invalidateQueries({ queryKey: ['chat-folders'] })
+        setOpenFolders(prev => {
+          const next = new Set(prev).add(saved.id)
+          try { localStorage.setItem('vrd:chat-open-folders', JSON.stringify([...next])) } catch { /* ignore */ }
+          return next
+        })
+      }}
+      onDeleted={deletedId => {
+        if (activeFolderId === deletedId) setActiveFolderId(null)
+        void queryClient.invalidateQueries({ queryKey: ['chat-folders'] })
+        void queryClient.invalidateQueries({ queryKey: ['chat-threads'] })
+      }}
+      onClose={() => setFolderDialog({ open: false, folder: null })}
+    />}
     {deleting && <Modal title={t('chatDeleteThread')} onClose={() => setDeleting(null)}>
       <p><strong>{deleting.title}</strong></p>
       <p>{t('chatDeleteConfirm')}</p>

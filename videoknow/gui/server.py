@@ -318,6 +318,7 @@ class Workspace:
             thread = self.chat_store.create_thread(
                 title=attachment["name"], profile=str(options.get("profile") or ""),
                 effort=str(options.get("effort") or "medium"), scope=str(options.get("scope") or "all")[:4000],
+                folder_id=str(options.get("folder_id") or "") or None,
             )
             thread_id = thread["id"]
         return {**self.chat_store.add_attachment(thread_id, **attachment), "thread": thread}
@@ -1264,6 +1265,25 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "GET" and parts == ["local-models"]:
             refresh = query.get("refresh", ["0"])[0] == "1"
             self.send_json(discover_local_models(force=refresh))
+        elif method == "GET" and parts == ["library", "folders"]:
+            self.send_json(ws.chat_store.list_folders())
+        elif method == "POST" and parts == ["library", "folders"]:
+            body = self.read_json()
+            self.send_json(
+                ws.chat_store.save_folder(
+                    str(body.get("id") or "") or None,
+                    name=str(body.get("name") or ""),
+                    color=int(body.get("color") or 0),
+                    instructions=str(body.get("instructions") or ""),
+                    default_scope=str(body.get("default_scope") or ""),
+                )
+            )
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "folders"] and parts[3] == "delete":
+            ws.chat_store.delete_folder(parts[2])
+            self.send_json({"ok": True})
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "move":
+            body = self.read_json()
+            self.send_json(ws.chat_store.move_thread(parts[2], str(body.get("folder_id") or "") or None))
         elif method == "GET" and parts == ["library", "bundles"]:
             self.send_json(ws.chat_store.list_bundles())
         elif method == "POST" and parts == ["library", "bundles"]:
@@ -1323,6 +1343,7 @@ class Handler(BaseHTTPRequestHandler):
                 web_mode=str(body.get("web_mode") or "auto").lower(),
                 messages=body.get("messages") if isinstance(body.get("messages"), list) else [],
                 attachments=body.get("attachments") if isinstance(body.get("attachments"), list) else None,
+                folder_id=str(body.get("folder_id") or "") or None,
             )
             self.send_json(saved)
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "chats"] and parts[3] == "undo":
@@ -1427,6 +1448,7 @@ class Handler(BaseHTTPRequestHandler):
                 instructions=queue.chat_instructions(),
                 scope=str(body.get("scope") or "") or None,
                 extra_attachments=extra_attachments or None,
+                folder_id=str(body.get("folder_id") or "") or None,
             )
             # A chat about chosen documents must not send the others to the AI.
             self.send_sse(events if doc_ids else ws.describe_videos_after(events, profile))

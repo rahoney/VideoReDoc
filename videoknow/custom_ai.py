@@ -718,6 +718,7 @@ def stream_custom_api_text(
     resp = _open_stream(provider, messages, system=system, effort=effort, tools=tools, timeout=timeout)
     splitter = _ThinkTagSplitter()
     calls: dict[int, dict] = {}
+    truncated = False
     with resp:
         for raw_line in resp:
             line = raw_line.decode("utf-8", errors="replace").strip()
@@ -735,8 +736,14 @@ def stream_custom_api_text(
                 if event.get("type") == "content_block_delta":
                     delta = event.get("delta") or {}
                     thought, answer = str(delta.get("thinking") or ""), str(delta.get("text") or "")
+                elif event.get("type") == "message_delta":
+                    stop_reason = (event.get("delta") or {}).get("stop_reason")
+                    if stop_reason == "max_tokens":
+                        truncated = True
             elif provider.api_format == "gemini":
                 cands = event.get("candidates") or []
+                if cands and str(cands[0].get("finishReason") or "") == "MAX_TOKENS":
+                    truncated = True
                 for part in (cands[0].get("content", {}).get("parts", []) if cands else []):
                     if isinstance(part, dict) and part.get("text"):
                         if part.get("thought"):
@@ -747,6 +754,8 @@ def stream_custom_api_text(
                 if event.get("error"):
                     raise _extract_error(200, json.dumps(event["error"], ensure_ascii=False))
                 choices = event.get("choices") or []
+                if choices and str(choices[0].get("finish_reason") or "") in ("length", "max_tokens"):
+                    truncated = True
                 delta = (choices[0].get("delta") or {}) if choices else {}
                 thought = str(delta.get("reasoning_content") or delta.get("reasoning") or "")
                 inline_thought, answer = splitter.feed(str(delta.get("content") or ""))
@@ -772,6 +781,8 @@ def stream_custom_api_text(
         yield rest
     if events and calls:
         yield {"type": "tool_calls", "calls": list(calls.values())}
+    elif events and truncated:
+        yield {"type": "truncated", "reason": "length"}
 
 
 def ping_custom_provider(provider: CustomProvider, *, timeout: int = 25) -> dict:
