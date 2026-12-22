@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clapperboard, Download, FilePlus2, FileText, FolderOpen, HardDrive, Layers3, LayoutTemplate, Link2, Loader2, Play, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
+import { Download, FilePlus2, FileText, FolderOpen, HardDrive, Image as ImageIcon, Layers3, LayoutTemplate, Link2, Loader2, Play, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { api, clock, sizeLabel, upload, type DocumentTagCatalog, type DocumentTags, type PreflightResult, type Settings, type YouTubeDownloadStatus, type YouTubeProbeResult, type YtDlpStatus } from './api'
 import {
@@ -463,8 +463,16 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
   const normalizedDrafts = drafts.map(draft => normalizeOptions(draft.options, lang, intakeMode))
   const incompleteDrafts = drafts.filter((_, idx) => !isOptionsComplete(normalizedDrafts[idx]))
   const anyNeedsCli = normalizedDrafts.some(optionsMayNeedCli)
-  const modeTagLabel = (mode: OutputMode | undefined) =>
-    mode === 'subtitle' ? t('tagModeSubtitle') : mode === 'visual' ? t('tagModeVisual') : t('tagModeDocument')
+  const renderModePill = (mode: OutputMode | undefined) => {
+    const kind: OutputMode = mode === 'subtitle' ? 'subtitle' : mode === 'visual' ? 'visual' : 'document'
+    const fullLabel = kind === 'subtitle' ? t('tagModeSubtitle') : kind === 'visual' ? t('tagModeVisual') : t('tagModeDocument')
+    const shortLabel = kind === 'subtitle' ? t('tagModeSubtitle') : kind === 'visual' ? t('chatScopeVisual') : t('chatScopeDoc')
+    const Icon = kind === 'subtitle' ? Subtitles : kind === 'visual' ? ImageIcon : FileText
+    return <span className={'mode-pill mode-' + kind} title={fullLabel}>
+      <Icon size={12} aria-hidden="true" />
+      <span>{shortLabel}</span>
+    </span>
+  }
   const heroTitle = intakeMode === 'subtitle' ? t('heroSubtitleTitle') : intakeMode === 'visual' ? t('heroVisualTitle') : t('heroTitle')
   const heroSubtitle = intakeMode === 'subtitle' ? t('heroSubtitleSubtitle') : intakeMode === 'visual' ? t('heroVisualSubtitle') : t('heroSubtitle')
   return <main className="page space-y-8">
@@ -538,13 +546,10 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
       {drafts.length > 0 && <ul className="draft-list">{drafts.map((row, idx) => {
         const rowOptions = normalizedDrafts[idx]
         const complete = isOptionsComplete(rowOptions)
-        const isSubtitle = rowOptions.output_mode === 'subtitle'
-        const isVisual = rowOptions.output_mode === 'visual'
         return <li key={row.id}>
-        {isSubtitle ? <Subtitles size={20} className="muted-icon" /> : isVisual ? <LayoutTemplate size={20} className="muted-icon" /> : <Clapperboard size={20} className="muted-icon" />}
         <div className="min-w-0 flex-1">
           <strong className="file-name">
-            <span className={'mode-pill mode-' + rowOptions.output_mode}>{modeTagLabel(rowOptions.output_mode)}</span>
+            {renderModePill(rowOptions.output_mode)}
             {row.youtubeUrl && <span className="srt-pill yt-pill">{t('ytBadge')}</span>} {row.name}
           </strong>
           <p>
@@ -622,7 +627,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
             .filter(label => label in job.progress)
             .map(label => [label, job.progress[label]] as const)
           return <tr key={job.id}>
-          <td><div className="job-name">{jMode === 'subtitle' ? <Subtitles size={19} /> : jMode === 'visual' ? <LayoutTemplate size={19} /> : <FileText size={19} />}<div><strong><span className={'mode-pill mode-' + jMode}>{modeTagLabel(jMode)}</span> {job.name}</strong>{meta.length > 0 && <small className="job-meta">{meta.map((part, idx) => <span key={idx}>{idx > 0 && <span className="job-meta-sep" aria-hidden="true">|</span>}{part}</span>)}</small>}{job.destination && <small title={windowsPath(job.destination)}>{windowsPath(job.destination)}</small>}</div></div></td>
+          <td><div className="job-name"><div><strong>{renderModePill(jMode)} {job.name}</strong>{meta.length > 0 && <small className="job-meta">{meta.map((part, idx) => <span key={idx}>{idx > 0 && <span className="job-meta-sep" aria-hidden="true">|</span>}{part}</span>)}</small>}{job.destination && <small title={windowsPath(job.destination)}>{windowsPath(job.destination)}</small>}</div></div></td>
           <td><span className={'badge ' + job.state}>{translateJobState(job.state, lang)}</span>
             {job.bars && <div className="stages">
               <label><small>{t('overallStages', { complete: job.bars.complete, total: job.bars.total })}</small>
@@ -672,7 +677,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
           return <tr key={job.id}>
           <td><input aria-label={t('selectTempFor', { name: job.name })} type="checkbox" disabled={busy} checked={selected.includes(job.id)}
             onChange={e => setSelected(e.target.checked ? [...selected, job.id] : selected.filter(id => id !== job.id))} /></td>
-          <td><strong><span className={'mode-pill mode-' + jMode}>{modeTagLabel(jMode)}</span> {job.name}</strong><small>{windowsPath(job.work_directory)}</small>
+          <td><strong>{renderModePill(jMode)} {job.name}</strong><small>{windowsPath(job.work_directory)}</small>
             {job.state === 'cleanup_failed' && <small className="error">{job.error}</small>}</td>
           <td>{job.bytes == null ? t('unknown') : sizeLabel(job.bytes)}</td>
         </tr>})}</tbody>

@@ -100,6 +100,14 @@ export type ChatAttachment = {
 export type ChatBundle = {
   id: string
   name: string
+  color?: number
+  members: string[]
+  updated: number
+}
+export type DocFolder = {
+  id: string
+  name: string
+  color: number
   members: string[]
   updated: number
 }

@@ -1,19 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowDown, ArrowLeft, BookOpen, ChartPie, Check, ChevronDown, ChevronRight, ClipboardList, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderInput, FolderOpen, FolderPlus, Globe, GraduationCap, Headphones, Image as ImageIcon, ImageDown, Info, Layers, LayoutTemplate, Lightbulb, List, ListChecks, Loader2, Maximize2, MessageCircleQuestion, MessageSquare, MessageSquareDashed, Mic, Network, NotebookPen, PanelLeft, Paperclip, Pencil, Plus, Presentation, Quote, Radio, RotateCcw, Save, Search, Send, Settings as SettingsIcon, Share2, Sparkles, Square, Trash2, Undo2, Users, WandSparkles, X, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowDown, ArrowLeft, BookOpen, ChartPie, Check, ChevronDown, ChevronRight, ClipboardList, Clock3, Copy, Download, ExternalLink, FileCode2, FileText, FolderInput, FolderOpen, FolderPlus, Globe, GraduationCap, Headphones, Image as ImageIcon, ImageDown, Inbox, Info, Layers, LayoutTemplate, Lightbulb, List, ListChecks, Loader2, Maximize2, MessageCircleQuestion, MessageSquare, MessageSquareDashed, Mic, Network, NotebookPen, PanelLeft, Paperclip, Pencil, Plus, Presentation, Quote, Radio, RotateCcw, Save, Search, Send, Settings as SettingsIcon, Settings2, Share2, Sparkles, Square, Trash2, Undo2, Users, WandSparkles, X, type LucideIcon } from 'lucide-react'
 import { Children, cloneElement, createContext, isValidElement, type CSSProperties, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
-import { api, clock, streamLibraryChat, uploadAttachment, type AttachResult, type ChatArtifact, type ChatAttachment, type ChatBundle, type ChatFolder, type ChatMetrics, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type LibrarySearchResponse, type LocalModelsResponse, type Settings } from './api'
+import { api, clock, streamLibraryChat, uploadAttachment, type AttachResult, type ChatArtifact, type ChatAttachment, type ChatBundle, type ChatFolder, type ChatMetrics, type ChatSource, type ChatThreadDetail, type ChatThreadSummary, type ChatWebSource, type DocFolder, type LibrarySearchResponse, type LocalModelsResponse, type Settings } from './api'
 import { AttachButton, AttachList, type PendingAttachment } from './attach'
 import { FolderDialog, FolderDot } from './chatFolder'
 import { buildMentionCandidates, findActiveMention, insertMentionToken, type ActiveMention, type MentionCandidate } from './chatMentions'
 import { ChatViewerPanel, type ChatViewerTarget } from './chatViewer'
+import { DocFolderDialog } from './docFolder'
 import { FigureGuard } from './guard'
 import { HtmlPreview, isStaticHtml } from './htmlPreview'
 import { MindMapBlock } from './mindmap'
 import { ModelPicker } from './modelPicker'
-import { ScopePicker, parseScope, scopeDocIds, scopeLabel, scopeText, type Scope, type ScopeDoc } from './scope'
+import { ScopePicker, docKey, parseScope, scopeDocIds, scopeLabel, scopeText, type Scope, type ScopeDoc } from './scope'
 import { ShareDialog } from './share'
 import { ChatChart, KpiCards, StepsFlow, visualsAsText } from './charts'
 import { CiteContext, CiteMark, SourcePeek, rehypeCitations } from './cite'
@@ -499,19 +500,32 @@ function revealIfOpen(href: string) {
   if (location.hash === href) document.querySelector('.reader-page')?.scrollIntoView()
 }
 
-export default function Documents({ id, settings, onConnectAi }: {
-  id: string | null; settings?: Settings; onConnectAi: () => void
+export default function Documents({ id, mode, settings, onConnectAi }: {
+  id: string | null; mode: 'browse' | 'chat'; settings?: Settings; onConnectAi: () => void
 }) {
   const { t } = useLang()
+  const queryClient = useQueryClient()
   const list = useQuery({ queryKey: ['jobs'], queryFn: () => api<{ id: string; name: string; state: string; output_mode?: string }[]>('/jobs'), refetchInterval: 3000 })
-  const [subTab, setSubTab] = useState<'browse' | 'chat'>('browse')
-  const [chatOpened, setChatOpened] = useState(false)
+  const docFoldersQuery = useQuery({ queryKey: ['doc-folders'], queryFn: () => api<DocFolder[]>('/library/doc-folders'), staleTime: 30_000 })
+  const docFolders = docFoldersQuery.data ?? []
+  const [chatOpened, setChatOpened] = useState(mode === 'chat')
+  const [pendingChatScope, setPendingChatScope] = useState<Scope | null>(null)
+  useEffect(() => { if (mode === 'chat') setChatOpened(true) }, [mode])
   // The document already scrolled to: switching tabs must not scroll to it again.
   const revealed = useRef<string | null>(null)
   useEffect(() => { if (!id) revealed.current = null }, [id])
   const [expanded, setExpanded] = useState(true)
   const [openingDir, setOpeningDir] = useState(false)
   const [filter, setFilter] = useState<'all' | 'document' | 'visual'>('all')
+  const [folderFilter, setFolderFilter] = useState<string>('all')
+  const [folderQuery, setFolderQuery] = useState('')
+  const [docSidebarFolded, setDocSidebarFolded] = useState(() => {
+    try { return localStorage.getItem('vrd:doc-sidebar-folded') === '1' } catch { return false }
+  })
+  const [folderModal, setFolderModal] = useState<{ open: boolean; folderId?: string | null; createNew?: boolean; members?: string[] }>({ open: false })
+  const [assignDocId, setAssignDocId] = useState<string | null>(null)
+  const [dragDocKey, setDragDocKey] = useState<string | null>(null)
+  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null)
   const [page, setPage] = useState(0)
   const [searchText, setSearchText] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
@@ -521,48 +535,126 @@ export default function Documents({ id, settings, onConnectAi }: {
     return () => window.clearTimeout(handle)
   }, [searchText])
 
+  useEffect(() => {
+    if (!assignDocId) return
+    const close = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target?.closest('.doc-card-move-wrap')) setAssignDocId(null)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAssignDocId(null) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [assignDocId])
+
   const searchRes = useQuery({
     queryKey: ['library-search', debouncedQuery],
     queryFn: () => api<LibrarySearchResponse>('/library/search?q=' + encodeURIComponent(debouncedQuery)),
     staleTime: 10000,
   })
+  const searchDocs = searchRes.data?.documents ?? []
+  const docById = useMemo(() => new Map(searchDocs.map(d => [d.doc_id, d])), [searchDocs])
+  const jobKey = (jobId: string) => {
+    const meta = docById.get(jobId)
+    return meta ? docKey(meta) : jobId
+  }
 
   const allComplete = (list.data ?? []).filter(job => job.output_mode !== 'subtitle' && ['saved', 'existing', 'cleaning', 'cleanup_failed'].includes(job.state))
   const complete = filter === 'all'
     ? allComplete
     : allComplete.filter(job => (job.output_mode === 'visual' ? 'visual' : 'document') === filter)
+
+  const docFolderByMember = useMemo(() => {
+    const map = new Map<string, DocFolder>()
+    for (const f of docFolders) {
+      for (const m of f.members) map.set(m, f)
+    }
+    return map
+  }, [docFolders])
+
+  const activeDocFolder = docFolders.find(f => f.id === folderFilter) ?? null
+  const effectiveFolder = folderFilter === 'all' || folderFilter === 'unfiled' || activeDocFolder ? folderFilter : 'all'
+  const unfiledCount = complete.filter(j => !docFolderByMember.has(jobKey(j.id))).length
+  const folderMemberSets = useMemo(() => new Map(docFolders.map(f => [f.id, new Set(f.members)])), [docFolders])
+  const visibleComplete = effectiveFolder === 'all'
+    ? complete
+    : effectiveFolder === 'unfiled'
+      ? complete.filter(j => !docFolderByMember.has(jobKey(j.id)))
+      : complete.filter(j => folderMemberSets.get(effectiveFolder)?.has(jobKey(j.id)))
+
   const selectedJob = allComplete.find(job => job.id === id)
-  const pageCount = Math.max(1, Math.ceil(complete.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(visibleComplete.length / PAGE_SIZE))
   const visiblePage = Math.min(page, pageCount - 1)
+
+  async function moveDocToFolder(key: string, targetFolderId: string | null) {
+    try {
+      const updated = await api<DocFolder[]>('/library/doc-folders/move', { member: key, folder_id: targetFolderId ?? '' })
+      queryClient.setQueryData<DocFolder[]>(['doc-folders'], updated)
+    } catch { /* ignore */ }
+  }
+
+  async function handleDropOnTarget(target: string, e: DragEvent) {
+    e.preventDefault()
+    const key = dragDocKey || e.dataTransfer.getData('text/plain')
+    setDragOverTarget(null)
+    setDragDocKey(null)
+    if (!key) return
+    await moveDocToFolder(key, target === 'unfiled' ? null : target)
+  }
+
+  function toggleDocSidebar() {
+    setDocSidebarFolded(v => {
+      const next = !v
+      try { localStorage.setItem('vrd:doc-sidebar-folded', next ? '1' : '0') } catch { /* ignore */ }
+      return next
+    })
+  }
+
+  const trimmedFolderQuery = folderQuery.trim().toLocaleLowerCase()
+  const shownDocFolders = trimmedFolderQuery
+    ? docFolders.filter(f => f.name.toLocaleLowerCase().includes(trimmedFolderQuery))
+    : docFolders
+
+  function openChatWithFolder(folder: DocFolder) {
+    const present = new Set(searchDocs.map(docKey))
+    const keys = folder.members.filter(m => present.has(m))
+    if (!keys.length) return
+    setPendingChatScope({ kind: 'docs', keys })
+    setChatOpened(true)
+    location.hash = '#chat'
+  }
 
   function openSource(docId: string, sectionId?: string) {
     revealed.current = null
-    setSubTab('browse')
     location.hash = '#document=' + docId + (sectionId ? '&section=' + sectionId : '')
   }
 
   return <>
-    <section className={'page document-library' + (subTab === 'chat' ? ' chat-mode' : '')} aria-labelledby="library-title">
-      <div className="workspace-mode-bar mb-5" role="group" aria-label={t('navDocuments')}>
-        <button type="button" aria-pressed={subTab === 'browse'} onClick={() => setSubTab('browse')}>
-          <BookOpen size={16} /><span>{t('docTabBrowse')}</span>
-        </button>
-        <button type="button" aria-pressed={subTab === 'chat'} onClick={() => { setSubTab('chat'); setChatOpened(true) }}>
-          <Sparkles size={16} /><span>{t('docTabAiChat')}</span>
-        </button>
-      </div>
-
-      {chatOpened && <div hidden={subTab !== 'chat'}><LibraryChat
+    <section
+      className={'page document-library' + (mode === 'chat' ? ' chat-mode' : '')}
+      aria-labelledby={mode === 'browse' ? 'library-title' : undefined}
+      aria-label={mode === 'chat' ? t('navAiChat') : undefined}
+    >
+      {chatOpened && <div hidden={mode !== 'chat'}><LibraryChat
         settings={settings}
-        documents={searchRes.data?.documents ?? []}
+        documents={searchDocs}
+        pendingScope={pendingChatScope}
+        onConsumePendingScope={() => setPendingChatScope(null)}
         onOpenSource={openSource}
         onConnectAi={onConnectAi}
       /></div>}
-      {subTab === 'browse' && <div className="panel">
+      {mode === 'browse' && <div className="panel">
         <div className="panel-title jobs-title">
+          {docSidebarFolded && expanded && <button type="button" className="icon-button doc-sidebar-unfold"
+            aria-label={t('chatToggleSidebar')} title={t('chatToggleSidebar')} onClick={toggleDocSidebar}>
+            <PanelLeft size={16} aria-hidden="true" />
+          </button>}
           <div className="section-icon"><BookOpen size={20} /></div>
           <h2 id="library-title">{t('completedDocs')}</h2>
-          <span className="count">{t('docsCount', { count: complete.length })}</span>
+          <span className="count">{t('docsCount', { count: visibleComplete.length })}</span>
           <div className="doc-filter" role="group" aria-label={t('outputModeLabel')}>
             <button type="button" aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setPage(0) }}>{t('filterAll')}</button>
             <button type="button" aria-pressed={filter === 'document'} onClick={() => { setFilter('document'); setPage(0) }}>{t('tagModeDocument')}</button>
@@ -580,60 +672,222 @@ export default function Documents({ id, settings, onConnectAi }: {
           <button className="button secondary" aria-expanded={expanded} aria-controls="document-list"
             onClick={() => setExpanded(!expanded)}><ChevronDown size={16} />{expanded ? t('collapse') : t('expand')}</button>
         </div>
-        <div id="document-list" hidden={!expanded}>
-          <div className="library-search-box">
-            <div className="library-search-input">
-              <Search size={16} aria-hidden="true" />
-              <input type="search" value={searchText} placeholder={t('searchPlaceholder')}
-                onChange={e => setSearchText(e.target.value)} />
-              {searchText && <button type="button" className="button ghost" onClick={() => setSearchText('')}>{t('searchClear')}</button>}
+        <div id="document-list" hidden={!expanded} className={'doc-browser-grid' + (docSidebarFolded ? ' folded' : '')}>
+          {!docSidebarFolded && <aside className="doc-folder-sidebar" aria-label={t('docFolderTitle')}>
+            <div className="doc-folder-sidebar-head">
+              <strong>{t('folderHeading')}</strong>
+              <div className="doc-folder-sidebar-actions">
+                <button type="button" className="icon-button doc-sb-act" aria-label={t('docFolderNew')} title={t('docFolderNew')}
+                  onClick={() => setFolderModal({ open: true, createNew: true })}>
+                  <FolderPlus size={14} aria-hidden="true" />
+                </button>
+                {docFolders.length > 0 && <button type="button" className="icon-button doc-sb-act" aria-label={t('docFolderManage')} title={t('docFolderManage')}
+                  onClick={() => setFolderModal({ open: true, folderId: activeDocFolder?.id ?? docFolders[0]?.id })}>
+                  <Settings2 size={14} aria-hidden="true" />
+                </button>}
+                <button type="button" className="icon-button doc-sb-act" aria-label={t('chatToggleSidebar')} title={t('chatToggleSidebar')}
+                  onClick={toggleDocSidebar}>
+                  <PanelLeft size={14} aria-hidden="true" />
+                </button>
+              </div>
             </div>
-            <small>{t('searchLatestNote')}</small>
-          </div>
-          {debouncedQuery ? <div className="search-hits">
-            {searchRes.isFetching && <p className="empty">{t('searchingDocs')}</p>}
-            {!searchRes.isFetching && (searchRes.data?.hits.length ? <>
-              <div className="search-hits-head"><small>{t('searchHitsCount', { count: searchRes.data.hits.length })}</small></div>
-              <ul>{searchRes.data.hits.map(hit => <li key={hit.doc_id + ':' + hit.section_id}>
-                <a href={'#document=' + hit.doc_id + '&section=' + hit.section_id}
-                  onClick={event => revealIfOpen(event.currentTarget.hash)}>
-                  <div className="hit-head">
-                    <span className={'mode-pill ' + (hit.doc_kind === 'visual' ? 'mode-visual' : 'mode-document')}>
-                      {hit.doc_kind === 'visual' ? t('tagModeVisual') : t('tagModeDocument')}
-                    </span>
-                    <strong>{hit.doc_title}</strong>
-                    <time>{hit.time_label}</time>
-                  </div>
-                  <div className="hit-sub">{hit.heading}</div>
-                  <p>{hit.snippet}</p>
-                </a>
-              </li>)}</ul>
-            </> : <p className="empty">{t('searchNoHits')}</p>)}
-          </div> : <>
-            {list.isError && <p className="alert error" role="alert">{String(list.error)}</p>}
-            {complete.length ? <ul className="document-choices">
-              {complete.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE).map(job => {
-                const isVisual = job.output_mode === 'visual'
-                return <li key={job.id}>
-                  <a href={'#document=' + job.id} aria-current={job.id === id ? 'page' : undefined}
+            {docFolders.length >= 6 && <label className="doc-folder-search">
+              <Search size={13} aria-hidden="true" />
+              <input type="search" value={folderQuery} placeholder={t('docFolderSearch')}
+                aria-label={t('docFolderSearch')} autoComplete="off"
+                onChange={e => setFolderQuery(e.target.value)} />
+            </label>}
+            <div className="doc-folder-nav">
+              <button type="button" className={'doc-folder-row-btn' + (effectiveFolder === 'all' ? ' on' : '')}
+                aria-pressed={effectiveFolder === 'all'}
+                onClick={() => { setFolderFilter('all'); setPage(0); setSearchText('') }}>
+                <BookOpen size={14} aria-hidden="true" />
+                <span className="doc-folder-name">{t('docFolderAll')}</span>
+                <small>{complete.length}</small>
+              </button>
+              <button type="button"
+                className={'doc-folder-row-btn' + (effectiveFolder === 'unfiled' ? ' on' : '') + (dragOverTarget === 'unfiled' ? ' drop-into' : '')}
+                aria-pressed={effectiveFolder === 'unfiled'}
+                onClick={() => { setFolderFilter('unfiled'); setPage(0); setSearchText('') }}
+                onDragOver={e => { if (dragDocKey) { e.preventDefault(); setDragOverTarget('unfiled') } }}
+                onDragLeave={() => setDragOverTarget(prev => prev === 'unfiled' ? null : prev)}
+                onDrop={e => void handleDropOnTarget('unfiled', e)}>
+                <Inbox size={14} aria-hidden="true" />
+                <span className="doc-folder-name">{t('docFolderUnfiled')}</span>
+                <small>{unfiledCount}</small>
+              </button>
+              <div className="doc-folder-divider" role="separator" />
+              <div className="doc-folder-scroll">
+                {!docFolders.length ? <p className="doc-folder-hint">{t('docFolderHint')}</p>
+                  : !shownDocFolders.length ? <p className="doc-folder-hint">{t('scopeNoMatch')}</p>
+                    : shownDocFolders.map(folder => {
+                      const memberSet = folderMemberSets.get(folder.id)
+                      const count = memberSet ? complete.filter(j => memberSet.has(jobKey(j.id))).length : 0
+                      const isOn = effectiveFolder === folder.id
+                      return <div key={folder.id}
+                        className={'doc-folder-item' + (isOn ? ' on' : '') + (dragOverTarget === folder.id ? ' drop-into' : '')}
+                        onDragOver={e => { if (dragDocKey) { e.preventDefault(); setDragOverTarget(folder.id) } }}
+                        onDragLeave={() => setDragOverTarget(prev => prev === folder.id ? null : prev)}
+                        onDrop={e => void handleDropOnTarget(folder.id, e)}>
+                        <button type="button" className="doc-folder-item-open" aria-pressed={isOn} title={folder.name}
+                          onClick={() => { setFolderFilter(folder.id); setPage(0); setSearchText('') }}>
+                          <FolderDot color={folder.color ?? 0} size={14} />
+                          <span className="doc-folder-name">{folder.name}</span>
+                          <small>{count}</small>
+                        </button>
+                        <button type="button" className="icon-button doc-folder-item-edit" aria-label={t('docFolderEdit')} title={t('docFolderEdit')}
+                          onClick={() => setFolderModal({ open: true, folderId: folder.id })}>
+                          <Pencil size={12} aria-hidden="true" />
+                        </button>
+                      </div>
+                    })}
+              </div>
+            </div>
+          </aside>}
+          <div className="doc-browser-main">
+            <div className="library-search-box">
+              <div className="library-search-input">
+                <Search size={16} aria-hidden="true" />
+                <input type="search" value={searchText} placeholder={t('searchPlaceholder')}
+                  onChange={e => setSearchText(e.target.value)} />
+                {searchText && <button type="button" className="button ghost" onClick={() => setSearchText('')}>{t('searchClear')}</button>}
+              </div>
+              <small>{t('searchLatestNote')}</small>
+            </div>
+            {debouncedQuery ? <div className="search-hits">
+              {searchRes.isFetching && <p className="empty">{t('searchingDocs')}</p>}
+              {!searchRes.isFetching && (searchRes.data?.hits.length ? <>
+                <div className="search-hits-head"><small>{t('searchHitsCount', { count: searchRes.data.hits.length })}</small></div>
+                <ul>{searchRes.data.hits.map(hit => <li key={hit.doc_id + ':' + hit.section_id}>
+                  <a href={'#document=' + hit.doc_id + '&section=' + hit.section_id}
                     onClick={event => revealIfOpen(event.currentTarget.hash)}>
-                    {isVisual ? <LayoutTemplate size={16} /> : <FileText size={16} />}
-                    <span className={'mode-pill ' + (isVisual ? 'mode-visual' : 'mode-document')}>{isVisual ? t('tagModeVisual') : t('tagModeDocument')}</span>
-                    <span>{job.name}</span>
+                    <div className="hit-head">
+                      <span
+                        className={'mode-pill ' + (hit.doc_kind === 'visual' ? 'mode-visual' : 'mode-document')}
+                        title={hit.doc_kind === 'visual' ? t('tagModeVisual') : t('tagModeDocument')}
+                      >
+                        {hit.doc_kind === 'visual' ? <ImageIcon size={12} aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
+                        <span>{hit.doc_kind === 'visual' ? t('chatScopeVisual') : t('chatScopeDoc')}</span>
+                      </span>
+                      <strong>{hit.doc_title}</strong>
+                      <time>{hit.time_label}</time>
+                    </div>
+                    <div className="hit-sub">{hit.heading}</div>
+                    <p>{hit.snippet}</p>
                   </a>
-                </li>
-              })}
-            </ul> : <p className="empty">{list.isPending ? t('searchingDocs') : t('noCompletedDocs')}</p>}
-            {pageCount > 1 && <nav className="document-pagination" aria-label={t('docListPages')}>
-              <button type="button" className="button secondary" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>{t('prev')}</button>
-              <span>{visiblePage + 1} / {pageCount}</span>
-              <button type="button" className="button secondary" disabled={visiblePage + 1 === pageCount} onClick={() => setPage(visiblePage + 1)}>{t('next')}</button>
-            </nav>}
-          </>}
+                </li>)}</ul>
+              </> : <p className="empty">{t('searchNoHits')}</p>)}
+            </div> : <>
+              {activeDocFolder && <div className="doc-active-folder-bar">
+                <div className="doc-active-folder-title">
+                  <FolderDot color={activeDocFolder.color ?? 0} size={15} />
+                  <strong>{activeDocFolder.name}</strong>
+                  <small>{t('docsCount', { count: visibleComplete.length })}</small>
+                </div>
+                <div className="doc-folder-actions">
+                  {activeDocFolder.members.length > 0 && <button type="button" className="doc-folder-act-btn accent"
+                    onClick={() => openChatWithFolder(activeDocFolder)}>
+                    <Sparkles size={13} aria-hidden="true" /><span>{t('docFolderChatWith')}</span>
+                  </button>}
+                  <button type="button" className="doc-folder-act-btn"
+                    onClick={() => setFolderModal({ open: true, folderId: activeDocFolder.id })}>
+                    <Pencil size={13} aria-hidden="true" /><span>{t('docFolderEdit')}</span>
+                  </button>
+                </div>
+              </div>}
+              {list.isError && <p className="alert error" role="alert">{String(list.error)}</p>}
+              {visibleComplete.length ? <ul className="document-choices">
+                {visibleComplete.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE).map(job => {
+                  const isVisual = job.output_mode === 'visual'
+                  const key = jobKey(job.id)
+                  const assignedFolder = docFolderByMember.get(key)
+                  const menuOpen = assignDocId === job.id
+                  return <li key={job.id}
+                    className={'doc-card-item' + (dragDocKey === key ? ' dragging' : '') + (menuOpen ? ' menu-open' : '')}
+                    draggable
+                    onDragStart={e => {
+                      setDragDocKey(key)
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', key)
+                    }}
+                    onDragEnd={() => { setDragDocKey(null); setDragOverTarget(null) }}>
+                    <a href={'#document=' + job.id} aria-current={job.id === id ? 'page' : undefined}
+                      onClick={event => revealIfOpen(event.currentTarget.hash)}>
+                      <span
+                        className={'mode-pill ' + (isVisual ? 'mode-visual' : 'mode-document')}
+                        title={isVisual ? t('tagModeVisual') : t('tagModeDocument')}
+                      >
+                        {isVisual ? <ImageIcon size={12} aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
+                        <span>{isVisual ? t('chatScopeVisual') : t('chatScopeDoc')}</span>
+                      </span>
+                      <span className="doc-card-title">{job.name}</span>
+                      {effectiveFolder === 'all' && assignedFolder && <span className="doc-card-badges">
+                        <span className="doc-card-badge" title={assignedFolder.name}>
+                          <FolderDot color={assignedFolder.color ?? 0} size={11} />
+                          <span>{assignedFolder.name}</span>
+                        </span>
+                      </span>}
+                    </a>
+                    <div className="doc-card-move-wrap">
+                      <button type="button" className={'icon-button doc-card-move-btn' + (menuOpen ? ' on' : '')}
+                        aria-label={t('docFolderAssign')} title={t('docFolderAssign')} aria-expanded={menuOpen}
+                        onClick={e => { e.stopPropagation(); setAssignDocId(prev => prev === job.id ? null : job.id) }}>
+                        <FolderInput size={14} aria-hidden="true" />
+                      </button>
+                      {menuOpen && <div className="doc-move-pop" role="menu">
+                        {docFolders.map(f => {
+                          const inIt = assignedFolder?.id === f.id
+                          return <button key={f.id} type="button" role="menuitemradio" aria-checked={inIt}
+                            className={inIt ? 'active' : ''}
+                            onClick={() => { setAssignDocId(null); void moveDocToFolder(key, inIt ? null : f.id) }}>
+                            <FolderDot color={f.color ?? 0} size={13} />
+                            <span>{f.name}</span>
+                            {inIt && <Check size={12} aria-hidden="true" />}
+                          </button>
+                        })}
+                        {assignedFolder && <button type="button" role="menuitem" className="remove"
+                          onClick={() => { setAssignDocId(null); void moveDocToFolder(key, null) }}>
+                          <X size={13} aria-hidden="true" /><span>{t('docFolderRemoveAll')}</span>
+                        </button>}
+                        <button type="button" role="menuitem" className="create"
+                          onClick={() => { setAssignDocId(null); setFolderModal({ open: true, createNew: true, members: [key] }) }}>
+                          <FolderPlus size={13} aria-hidden="true" /><span>{t('docFolderNew')}</span>
+                        </button>
+                      </div>}
+                    </div>
+                  </li>
+                })}
+              </ul> : <p className="empty">
+                {list.isPending ? t('searchingDocs') : effectiveFolder !== 'all' ? t('docFolderEmpty') : t('noCompletedDocs')}
+              </p>}
+              {pageCount > 1 && <nav className="document-pagination" aria-label={t('docListPages')}>
+                <button type="button" className="button secondary" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)}>{t('prev')}</button>
+                <span>{visiblePage + 1} / {pageCount}</span>
+                <button type="button" className="button secondary" disabled={visiblePage + 1 === pageCount} onClick={() => setPage(visiblePage + 1)}>{t('next')}</button>
+              </nav>}
+            </>}
+          </div>
         </div>
       </div>}
     </section>
-    {subTab === 'browse' && id && (list.isPending
+    {folderModal.open && <DocFolderDialog
+      docs={searchDocs}
+      folders={docFolders}
+      initialFolderId={folderModal.folderId}
+      createNew={folderModal.createNew}
+      members={folderModal.members}
+      onClose={() => setFolderModal({ open: false })}
+      onSaved={saved => {
+        if (folderModal.createNew) {
+          setFolderFilter(saved.id)
+          setPage(0)
+        }
+      }}
+      onDeleted={deletedId => {
+        if (folderFilter === deletedId) setFolderFilter('all')
+      }}
+    />}
+    {mode === 'browse' && id && (list.isPending
       ? <main className="page">{t('loadingDocument')}</main>
       : selectedJob?.output_mode === 'visual'
         ? <VisualViewer key={id} id={id} name={selectedJob.name} revealed={revealed} />
@@ -868,9 +1122,11 @@ const MAKE_GROUPS: [MessageKey, [MakeTask, MessageKey, LucideIcon][]][] = [
 /** The largest file the server reads (attachments.MAX_FILE_BYTES). */
 const ATTACH_MAX_MB = 30
 
-function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
+function LibraryChat({ settings, documents, pendingScope, onConsumePendingScope, onOpenSource, onConnectAi }: {
   settings?: Settings
   documents: ScopeDoc[]
+  pendingScope?: Scope | null
+  onConsumePendingScope?: () => void
   onOpenSource: (docId: string, sectionId?: string) => void
   onConnectAi: () => void
 }) {
@@ -980,10 +1236,32 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
   }, [draftKey, input])
 
   useEffect(() => {
+    if (!pendingScope || streaming) return
+    attachEpoch.current += 1
+    attachThread.current = null
+    setThreadId(null)
+    setEphemeral(false)
+    setSaveTempError('')
+    setActiveFolderId(null)
+    setMessages([])
+    setAttachments([])
+    setPending([])
+    setEditingMsgId(null)
+    setAway(false)
+    setScope(pendingScope)
+    setInput(chatDrafts.get('new') ?? '')
+    onConsumePendingScope?.()
+  }, [pendingScope, streaming, onConsumePendingScope])
+
+  useEffect(() => {
     const el = textareaRef.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = Math.min(el.scrollHeight, 180) + 'px'
+    if (el.scrollHeight > 0) {
+      el.style.height = Math.min(Math.max(el.scrollHeight, 44), 180) + 'px'
+    } else {
+      el.style.height = ''
+    }
   }, [input])
 
   useEffect(() => {
@@ -1403,12 +1681,14 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     const controller = new AbortController()
     abortRef.current = controller
     const mentionedDocIds: string[] = []
-    for (const [token, ids] of mentionDocMap.current.entries()) {
-      if (query.includes(token)) mentionedDocIds.push(...ids)
+    if (scope.kind !== 'none') {
+      for (const [token, ids] of mentionDocMap.current.entries()) {
+        if (query.includes(token)) mentionedDocIds.push(...ids)
+      }
     }
-    const effectiveDocIds = mentionedDocIds.length
-      ? [...new Set([...(docIds ?? []), ...mentionedDocIds])]
-      : docIds
+    const effectiveDocIds = scope.kind === 'none'
+      ? []
+      : (mentionedDocIds.length ? [...new Set([...(docIds ?? []), ...mentionedDocIds])] : docIds)
     try {
       await streamLibraryChat(
         {
@@ -1639,18 +1919,20 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
     [modelList, localModels],
   )
   const docIds = scopeDocIds(scope, documents, bundles)
-  // A chosen set whose videos are all gone must not quietly become the whole library.
-  const scopeEmpty = !!docIds && !docIds.length && (scope.kind !== 'bundle' || bundlesQuery.isSuccess)
+  // A chosen set whose videos are all gone must not quietly become the whole library; explicit 'none' is valid.
+  const scopeEmpty = scope.kind !== 'none' && !!docIds && !docIds.length && (scope.kind !== 'bundle' || bundlesQuery.isSuccess)
   const currentScope = scopeLabel(scope, documents, bundles, t)
   const mentionCandidates = useMemo(() => {
     if (!activeMention) return []
-    return buildMentionCandidates(documents, bundles, attachments, activeMention.query, {
+    const mentionDocs = scope.kind === 'none' ? [] : documents
+    const mentionBundles = scope.kind === 'none' ? [] : bundles
+    return buildMentionCandidates(mentionDocs, mentionBundles, attachments, activeMention.query, {
       bundleCount: count => t('scopeCount', { count }),
       docTag: t('chatScopeDoc'),
       visualTag: t('chatScopeVisual'),
       fileTag: t('attachPeekFile'),
     })
-  }, [activeMention, documents, bundles, attachments, t])
+  }, [activeMention, scope.kind, documents, bundles, attachments, t])
 
   return <div className={'chat-layout' + (sidebarFolded ? ' folded' : '') + (viewerTarget ? ' has-viewer' : '')}
     style={viewerTarget ? ({ '--viewer-w': `${viewerWidth}px` } as CSSProperties) : undefined}>
@@ -1938,7 +2220,7 @@ function LibraryChat({ settings, documents, onOpenSource, onConnectAi }: {
         <form className="chat-composer-card" onSubmit={e => void send(e)}>
           <AttachList items={attachments} pending={pending} disabled={streaming} onRemove={num => void removeAttachment(num)}
             onDismiss={id => setPending(prev => prev.filter(p => p.id !== id))} />
-          <textarea ref={textareaRef} rows={2} value={input} disabled={streaming}
+          <textarea ref={textareaRef} rows={1} value={input} disabled={streaming}
             placeholder={t('chatInputPlaceholder')}
             onChange={e => {
               const val = e.target.value

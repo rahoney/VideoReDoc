@@ -754,9 +754,27 @@ class ChatStore:
             conn.execute("""CREATE TABLE IF NOT EXISTS chat_bundles (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
+                color INTEGER NOT NULL DEFAULT 0,
                 members TEXT NOT NULL DEFAULT '[]',
                 seen_missing TEXT NOT NULL DEFAULT '[]',
                 created REAL NOT NULL,
+                updated REAL NOT NULL
+            )""")
+            bundle_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(chat_bundles)").fetchall()
+            }
+            if "color" not in bundle_cols:
+                conn.execute("ALTER TABLE chat_bundles ADD COLUMN color INTEGER NOT NULL DEFAULT 0")
+            conn.execute("""CREATE TABLE IF NOT EXISTS doc_folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color INTEGER NOT NULL DEFAULT 0,
+                created REAL NOT NULL,
+                updated REAL NOT NULL
+            )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS doc_folder_items (
+                member TEXT PRIMARY KEY,
+                folder_id TEXT NOT NULL,
                 updated REAL NOT NULL
             )""")
             conn.execute("""CREATE TABLE IF NOT EXISTS chat_folders (
@@ -1255,13 +1273,21 @@ class ChatStore:
             rows = conn.execute("SELECT * FROM chat_bundles ORDER BY name COLLATE NOCASE").fetchall()
         return [_bundle_info(r) for r in rows]
 
-    def save_bundle(self, bundle_id: str | None, *, name: str, members: list[str]) -> dict:
+    def save_bundle(
+        self,
+        bundle_id: str | None,
+        *,
+        name: str,
+        members: list[str],
+        color: int | None = None,
+    ) -> dict:
         clean = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
         if not clean:
             raise ValueError("묶음 이름을 입력하세요")
         keys = list(dict.fromkeys(str(m) for m in members if isinstance(m, str) and m))[:500]
         if not keys:
             raise ValueError("묶음에 넣을 영상을 하나 이상 고르세요")
+        safe_color = max(0, min(7, int(color))) if color is not None else None
         now = time.time()
         with self._conn() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -1271,20 +1297,129 @@ class ChatStore:
             if clash is not None:
                 raise ValueError("같은 이름의 묶음이 있습니다")
             if bundle_id:
-                cur = conn.execute(
-                    "UPDATE chat_bundles SET name=?, members=?, updated=? WHERE id=?",
-                    (clean, json.dumps(keys), now, bundle_id),
-                )
+                if safe_color is None:
+                    cur = conn.execute(
+                        "UPDATE chat_bundles SET name=?, members=?, updated=? WHERE id=?",
+                        (clean, json.dumps(keys), now, bundle_id),
+                    )
+                else:
+                    cur = conn.execute(
+                        "UPDATE chat_bundles SET name=?, color=?, members=?, updated=? WHERE id=?",
+                        (clean, safe_color, json.dumps(keys), now, bundle_id),
+                    )
                 if not cur.rowcount:
                     raise FileNotFoundError("묶음을 찾을 수 없습니다")
             else:
                 bundle_id = uuid.uuid4().hex
                 conn.execute(
-                    "INSERT INTO chat_bundles(id, name, members, seen_missing, created, updated) VALUES(?,?,?,'[]',?,?)",
-                    (bundle_id, clean, json.dumps(keys), now, now),
+                    "INSERT INTO chat_bundles(id, name, color, members, seen_missing, created, updated) VALUES(?,?,?,?,'[]',?,?)",
+                    (bundle_id, clean, safe_color or 0, json.dumps(keys), now, now),
                 )
             row = conn.execute("SELECT * FROM chat_bundles WHERE id = ?", (bundle_id,)).fetchone()
         return _bundle_info(row)
+
+    def list_doc_folders(self) -> list[dict]:
+        """Return independent document-library folders (1 document belongs to at most 1 folder)."""
+        with self._conn() as conn:
+            folders = conn.execute("SELECT * FROM doc_folders ORDER BY name COLLATE NOCASE").fetchall()
+            items = conn.execute("SELECT folder_id, member FROM doc_folder_items ORDER BY updated ASC").fetchall()
+        by_folder: dict[str, list[str]] = {}
+        for item in items:
+            by_folder.setdefault(item["folder_id"], []).append(item["member"])
+        return [
+            {
+                "id": f["id"],
+                "name": f["name"],
+                "color": int(f["color"] or 0),
+                "members": by_folder.get(f["id"], []),
+                "updated": f["updated"],
+            }
+            for f in folders
+        ]
+
+    def save_doc_folder(
+        self,
+        folder_id: str | None,
+        *,
+        name: str,
+        color: int = 0,
+        members: list[str] | None = None,
+    ) -> dict:
+        clean = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
+        if not clean:
+            raise ValueError("폴더 이름을 입력하세요")
+        safe_color = max(0, min(7, int(color)))
+        now = time.time()
+        with self._conn() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            clash = conn.execute(
+                "SELECT id FROM doc_folders WHERE name = ? COLLATE NOCASE AND id != ?",
+                (clean, folder_id or ""),
+            ).fetchone()
+            if clash is not None:
+                raise ValueError("같은 이름의 폴더가 있습니다")
+            if folder_id:
+                cur = conn.execute(
+                    "UPDATE doc_folders SET name=?, color=?, updated=? WHERE id=?",
+                    (clean, safe_color, now, folder_id),
+                )
+                if not cur.rowcount:
+                    raise FileNotFoundError("폴더를 찾을 수 없습니다")
+            else:
+                folder_id = uuid.uuid4().hex
+                conn.execute(
+                    "INSERT INTO doc_folders(id, name, color, created, updated) VALUES(?,?,?,?,?)",
+                    (folder_id, clean, safe_color, now, now),
+                )
+            if members is not None:
+                keys = list(dict.fromkeys(str(m).strip() for m in members if isinstance(m, str) and m.strip()))[:500]
+                conn.execute("DELETE FROM doc_folder_items WHERE folder_id = ?", (folder_id,))
+                for key in keys:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO doc_folder_items(member, folder_id, updated) VALUES(?,?,?)",
+                        (key, folder_id, now),
+                    )
+            row = conn.execute("SELECT * FROM doc_folders WHERE id = ?", (folder_id,)).fetchone()
+            mem_rows = conn.execute(
+                "SELECT member FROM doc_folder_items WHERE folder_id = ? ORDER BY updated ASC",
+                (folder_id,),
+            ).fetchall()
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "color": int(row["color"] or 0),
+            "members": [r["member"] for r in mem_rows],
+            "updated": row["updated"],
+        }
+
+    def move_doc_to_folder(self, member: str, folder_id: str | None) -> list[dict]:
+        """Assign a document to one folder (moving it from any previous folder), or unfile when folder_id is empty."""
+        key = str(member or "").strip()
+        if not key:
+            raise ValueError("문서 키가 비어 있습니다")
+        fid = str(folder_id or "").strip()
+        now = time.time()
+        with self._conn() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if fid:
+                if conn.execute("SELECT 1 FROM doc_folders WHERE id = ?", (fid,)).fetchone() is None:
+                    raise FileNotFoundError("폴더를 찾을 수 없습니다")
+                conn.execute(
+                    "INSERT OR REPLACE INTO doc_folder_items(member, folder_id, updated) VALUES(?,?,?)",
+                    (key, fid, now),
+                )
+                conn.execute("UPDATE doc_folders SET updated=? WHERE id=?", (now, fid))
+            else:
+                conn.execute("DELETE FROM doc_folder_items WHERE member = ?", (key,))
+        return self.list_doc_folders()
+
+    def delete_doc_folder(self, folder_id: str) -> None:
+        """Delete a document folder; documents inside safely become unfiled."""
+        with self._conn() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM doc_folder_items WHERE folder_id = ?", (folder_id,))
+            if not conn.execute("DELETE FROM doc_folders WHERE id = ?", (folder_id,)).rowcount:
+                raise FileNotFoundError("폴더를 찾을 수 없습니다")
 
     def delete_bundle(self, bundle_id: str) -> None:
         with self._conn() as conn, conn:
@@ -1315,7 +1450,7 @@ def _attachment_info(row: dict) -> dict:
 
 def _bundle_info(row) -> dict:
     return {
-        "id": row["id"], "name": row["name"],
+        "id": row["id"], "name": row["name"], "color": int(row["color"] or 0),
         "members": json.loads(row["members"] or "[]"), "updated": row["updated"],
     }
 
@@ -2842,18 +2977,26 @@ def stream_library_chat(
             f_inst = str(folder["instructions"]).strip()
             instructions = f"{instructions.strip()}\n\n{f_inst}" if instructions.strip() else f_inst
 
-    intent = classify_chat_intent(
-        query,
-        doc_ids=doc_ids,
-        has_history=bool(stored_history),
-        web_mode=wmode,
-    )
-    if task_prompt:
-        # A make-menu item reads the documents themselves; the web is only asked when the user turned it on.
-        intent = {"check_docs": True, "require_docs": True, "use_web": wmode == "on"}
-    elif attached_files and attach.asks_about_attachment(query):
-        # "Summarize the attached file" is about the file: the videos come in only when they match the question.
-        intent = {**intent, "require_docs": False}
+    no_docs = (scope or "").strip() == "none"
+    if no_docs:
+        intent = {
+            "check_docs": False,
+            "require_docs": False,
+            "use_web": wmode == "on" or (wmode == "auto" and bool(_WEB_HINT_RE.search(query))),
+        }
+    else:
+        intent = classify_chat_intent(
+            query,
+            doc_ids=doc_ids,
+            has_history=bool(stored_history),
+            web_mode=wmode,
+        )
+        if task_prompt:
+            # A make-menu item reads the documents themselves; the web is only asked when the user turned it on.
+            intent = {"check_docs": True, "require_docs": True, "use_web": wmode == "on"}
+        elif attached_files and attach.asks_about_attachment(query):
+            # "Summarize the attached file" is about the file: the videos come in only when they match the question.
+            intent = {**intent, "require_docs": False}
     provider = None
     if backend.startswith("custom:"):
         provider = custom_provider_by_backend(backend)
@@ -2926,6 +3069,12 @@ def stream_library_chat(
                 "A web search was tried but no service answered. Say that live information could not be checked, "
                 "and do not present remembered facts as current."
             )
+        if no_docs and task_prompt:
+            notes.append(
+                "The user explicitly chose no video documents for this chat. Ignore any mention of video documents "
+                "in the task instructions and build the output from the user's prompt, conversation history, attached "
+                "files/links, and general knowledge (omit video citations)."
+            )
         if docs_empty and not hits:
             notes.append("The user's video documents were searched and contain nothing about this.")
         if hits and docs_level in ("maybe", "weak"):
@@ -2966,10 +3115,10 @@ def stream_library_chat(
             if provider is None:
                 raise RuntimeError("설정된 커스텀 API 또는 로컬 모델을 찾을 수 없습니다.")
             tools: list[dict] = []
-            if tools_ok and intent["check_docs"]:
-                if docs_level != "yes" and documents:
+            if tools_ok:
+                if intent["check_docs"] and docs_level != "yes" and documents:
                     tools.append(_DOCUMENT_TOOL)
-                if wmode != "off" and (docs_level != "yes" or web_hint or web_hits):
+                if (intent["check_docs"] or no_docs) and wmode != "off" and (docs_level != "yes" or web_hint or web_hits):
                     tools.append(_WEB_TOOL)
             tick = _reasoning_ticker()
             may_wait = True

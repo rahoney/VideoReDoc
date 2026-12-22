@@ -1,12 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, FolderPlus, Layers, Loader2, Search, Settings2, Trash2 } from 'lucide-react'
+import { ChevronDown, FolderPlus, Loader2, MessageSquare, Search, Settings2, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type ChatBundle } from './api'
+import { FOLDER_COLORS, FolderDot } from './chatFolder'
 import { useLang } from './i18n'
 import { Modal } from './ui'
 
-/** What the chat talks about: every document, some videos, or a saved set of them. */
-export type Scope = { kind: 'all' } | { kind: 'docs'; keys: string[] } | { kind: 'bundle'; id: string }
+/** What the chat talks about: no documents, every document, some videos, or a saved set of them. */
+export type Scope = { kind: 'none' } | { kind: 'all' } | { kind: 'docs'; keys: string[] } | { kind: 'bundle'; id: string }
 export type ScopeDoc = { doc_id: string; doc_kind?: 'document' | 'visual'; title: string; video_key?: string }
 
 /** Choosing several videos only helps once there are three: with two, "all" or one of them covers every case. */
@@ -15,11 +16,13 @@ export const MULTI_FROM = 3
 export const docKey = (doc: ScopeDoc) => doc.video_key ?? doc.doc_id
 
 export function scopeText(scope: Scope): string {
+  if (scope.kind === 'none') return 'none'
   return scope.kind === 'all' ? 'all' : scope.kind === 'bundle' ? 'bundle:' + scope.id : 'docs:' + JSON.stringify(scope.keys)
 }
 
 /** The scope a conversation was saved with. Older conversations saved one document id. */
 export function parseScope(raw: string | undefined, docs: ScopeDoc[]): Scope {
+  if (raw === 'none') return { kind: 'none' }
   if (!raw || raw === 'all') return { kind: 'all' }
   if (raw.startsWith('bundle:')) return { kind: 'bundle', id: raw.slice(7) }
   if (raw.startsWith('docs:')) {
@@ -46,8 +49,9 @@ export function missingOf(bundle: ChatBundle, docs: ScopeDoc[]) {
   return bundle.members.filter(m => !present.has(m))
 }
 
-/** The document ids to send: undefined for all, an empty list when nothing chosen is left. */
+/** The document ids to send: undefined for all, [] for explicit no-docs or when nothing chosen is left. */
 export function scopeDocIds(scope: Scope, docs: ScopeDoc[], bundles: ChatBundle[]): string[] | undefined {
+  if (scope.kind === 'none') return []
   if (scope.kind === 'all') return undefined
   if (scope.kind === 'bundle') {
     const bundle = bundles.find(b => b.id === scope.id)
@@ -125,12 +129,14 @@ export function ScopePicker({ scope, onChange, docs, bundles, disabled }: {
   }
 
   const label = scopeLabel(scope, docs, bundles, t)
+  const activeBundle = scope.kind === 'bundle' ? bundles.find(b => b.id === scope.id) : undefined
   const shownBundles = bundles.filter(b => matches(b.name, query))
   const shownDocs = docs.filter(d => matches(d.title, query))
   return <div className="scope-picker" ref={box} onKeyDown={e => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false) } }}>
-    <button type="button" className="scope-button" disabled={disabled} aria-haspopup="dialog" aria-expanded={open}
+    <button type="button" className={'scope-button' + (scope.kind === 'none' ? ' is-none' : '')} disabled={disabled} aria-haspopup="dialog" aria-expanded={open}
       title={label} onClick={() => setOpen(!open)}>
-      {scope.kind === 'bundle' && <Layers size={14} aria-hidden="true" />}
+      {scope.kind === 'none' && <MessageSquare size={14} aria-hidden="true" />}
+      {scope.kind === 'bundle' && <FolderDot color={activeBundle?.color ?? 0} size={14} />}
       <span>{label}</span>
       <ChevronDown size={15} aria-hidden="true" />
     </button>
@@ -140,15 +146,26 @@ export function ScopePicker({ scope, onChange, docs, bundles, disabled }: {
         <input ref={search} value={query} placeholder={t('scopeSearch')} aria-label={t('scopeSearch')} onChange={e => setQuery(e.target.value)} />
       </label>}
       <div className="scope-list">
-        {!query && <button type="button" className={'scope-row' + (scope.kind === 'all' ? ' on' : '')} onClick={() => choose({ kind: 'all' })}>
-          <span className="scope-name">{t('chatScopeAll', { count: docs.length })}</span>
-        </button>}
+        {!query && <>
+          <button type="button" className={'scope-row scope-none-row' + (scope.kind === 'none' ? ' on' : '')} onClick={() => choose({ kind: 'none' })}>
+            <MessageSquare size={14} aria-hidden="true" />
+            <span className="scope-name">{t('chatScopeNone')}</span>
+          </button>
+          <button type="button" className={'scope-row' + (scope.kind === 'all' ? ' on' : '')} onClick={() => choose({ kind: 'all' })}>
+            <span className="scope-name">{t('chatScopeAll', { count: docs.length })}</span>
+          </button>
+        </>}
         {shownBundles.length > 0 && <>
-          <div className="scope-head">{t('scopeBundles')}</div>
+          <div className="scope-head">
+            {t('scopeBundles')}
+            <button type="button" className="scope-manage" onClick={() => { setOpen(false); setManaging({}) }}>
+              <Settings2 size={13} aria-hidden="true" /> {t('scopeManage')}
+            </button>
+          </div>
           {shownBundles.map(bundle => {
             return <button key={bundle.id} type="button" className={'scope-row' + (scope.kind === 'bundle' && scope.id === bundle.id ? ' on' : '')}
               onClick={() => pickBundle(bundle)}>
-              <Layers size={14} aria-hidden="true" />
+              <FolderDot color={bundle.color ?? 0} size={14} />
               <span className="scope-name">{bundle.name}</span>
               <small>{t('scopeCount', { count: bundleDocs(bundle, docs).length })}</small>
               <MissingBadge count={missingOf(bundle, docs).length} />
@@ -157,7 +174,7 @@ export function ScopePicker({ scope, onChange, docs, bundles, disabled }: {
         </>}
         <div className="scope-head">
           {t('scopeVideos')}
-          {multi && <button type="button" className="scope-manage" onClick={() => { setOpen(false); setManaging({}) }}>
+          {!shownBundles.length && docs.length > 0 && <button type="button" className="scope-manage" onClick={() => { setOpen(false); setManaging({}) }}>
             <Settings2 size={13} aria-hidden="true" /> {t('scopeManage')}
           </button>}
         </div>
@@ -196,6 +213,7 @@ export function ScopePicker({ scope, onChange, docs, bundles, disabled }: {
 }
 
 export function scopeLabel(scope: Scope, docs: ScopeDoc[], bundles: ChatBundle[], t: ReturnType<typeof useLang>['t']) {
+  if (scope.kind === 'none') return t('chatScopeNone')
   if (scope.kind === 'all') return t('chatScopeAll', { count: docs.length })
   if (scope.kind === 'bundle') {
     const bundle = bundles.find(b => b.id === scope.id)
@@ -207,22 +225,31 @@ export function scopeLabel(scope: Scope, docs: ScopeDoc[], bundles: ChatBundle[]
   return chosen.length ? t('scopeSomeDocs', { count: chosen.length }) : t('scopeNothingLeft')
 }
 
-/** Make, rename, refill and delete the saved sets of videos. */
-function BundleDialog({ docs, bundles, members, onClose, onSaved, onDeleted }: {
+/** Make, rename, refill and delete the saved sets (folders) of videos, shared by Documents and AI Chat. */
+export function BundleDialog({ docs, bundles, members, initialBundleId, createNew, onClose, onSaved, onDeleted }: {
   docs: ScopeDoc[]
   bundles: ChatBundle[]
   /** Videos to start a new set with, when it is made from the current choice. */
   members?: string[]
+  /** Specific bundle to open for editing. */
+  initialBundleId?: string | null
+  /** Open directly in "new bundle" creation mode. */
+  createNew?: boolean
   onClose: () => void
-  onSaved: (bundle: ChatBundle) => void
-  onDeleted: (id: string) => void
+  onSaved?: (bundle: ChatBundle) => void
+  onDeleted?: (id: string) => void
 }) {
   const { t } = useLang()
   const queryClient = useQueryClient()
   const prune = usePrune()
-  const [editing, setEditing] = useState<string | null>(members ? null : bundles[0]?.id ?? null)
+  const [editing, setEditing] = useState<string | null>(() => {
+    if (createNew || members) return null
+    if (initialBundleId && bundles.some(b => b.id === initialBundleId)) return initialBundleId
+    return bundles[0]?.id ?? null
+  })
   const current = bundles.find(b => b.id === editing)
   const [name, setName] = useState(current?.name ?? '')
+  const [color, setColor] = useState(current?.color ?? 0)
   const [picked, setPicked] = useState<Set<string>>(() => new Set(members ?? (current ? bundleDocs(current, docs).map(docKey) : [])))
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
@@ -234,6 +261,7 @@ function BundleDialog({ docs, bundles, members, onClose, onSaved, onDeleted }: {
     if (bundle) prune(bundle, docs)
     setEditing(bundle?.id ?? null)
     setName(bundle?.name ?? '')
+    setColor(bundle?.color ?? 0)
     setPicked(new Set(bundle ? bundleDocs(bundle, docs).map(docKey) : []))
     setError('')
     setConfirming(false)
@@ -243,11 +271,16 @@ function BundleDialog({ docs, bundles, members, onClose, onSaved, onDeleted }: {
     setBusy(true)
     setError('')
     try {
-      const saved = await api<ChatBundle>('/library/bundles', { id: editing ?? undefined, name, members: [...new Set(docs.map(docKey).filter(k => picked.has(k)))] })
+      const saved = await api<ChatBundle>('/library/bundles', {
+        id: editing ?? undefined,
+        name,
+        color,
+        members: [...new Set(docs.map(docKey).filter(k => picked.has(k)))],
+      })
       queryClient.setQueryData<ChatBundle[]>(['chat-bundles'], list => [...(list ?? []).filter(b => b.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)))
       setEditing(saved.id)
-      onSaved(saved)
-      if (members) onClose()
+      onSaved?.(saved)
+      if (members || createNew) onClose()
     } catch (err) {
       setError(String((err as Error).message ?? err))
     } finally {
@@ -261,7 +294,7 @@ function BundleDialog({ docs, bundles, members, onClose, onSaved, onDeleted }: {
     try {
       await api('/library/bundles/' + editing + '/delete', {})
       queryClient.setQueryData<ChatBundle[]>(['chat-bundles'], list => list?.filter(b => b.id !== editing))
-      onDeleted(editing)
+      onDeleted?.(editing)
       edit(null)
     } catch (err) {
       setError(String((err as Error).message ?? err))
@@ -270,7 +303,9 @@ function BundleDialog({ docs, bundles, members, onClose, onSaved, onDeleted }: {
     }
   }
 
-  const unchanged = !!current && name.trim() === current.name
+  const unchanged = !!current
+    && name.trim() === current.name
+    && color === (current.color ?? 0)
     && [...new Set(bundleDocs(current, docs).map(docKey))].sort().join() === [...picked].sort().join()
   return <Modal title={t('bundleTitle')} onClose={onClose} wide>
     <div className="bundle-layout">
@@ -280,6 +315,7 @@ function BundleDialog({ docs, bundles, members, onClose, onSaved, onDeleted }: {
         </button>
         {bundles.map(bundle => {
           return <button key={bundle.id} type="button" className={'bundle-item' + (bundle.id === editing ? ' on' : '')} onClick={() => edit(bundle)}>
+            <FolderDot color={bundle.color ?? 0} size={14} />
             <span className="scope-name">{bundle.name}</span>
             <small>{t('scopeCount', { count: bundleDocs(bundle, docs).length })}</small>
             <MissingBadge count={missingOf(bundle, docs).length} />
@@ -291,6 +327,18 @@ function BundleDialog({ docs, bundles, members, onClose, onSaved, onDeleted }: {
           <span>{t('bundleName')}</span>
           <input value={name} maxLength={60} placeholder={t('bundleNamePlaceholder')} onChange={e => setName(e.target.value)} />
         </label>
+        <div className="bundle-color-row" role="radiogroup" aria-label={t('folderColor')}>
+          {FOLDER_COLORS.map((hex, i) => <button
+            key={hex}
+            type="button"
+            role="radio"
+            aria-checked={color === i}
+            aria-label={`${t('folderColor')} ${i + 1}`}
+            className={'folder-color-dot' + (color === i ? ' on' : '')}
+            style={{ '--dot': hex } as React.CSSProperties}
+            onClick={() => setColor(i)}
+          />)}
+        </div>
         <label className="scope-search">
           <Search size={14} aria-hidden="true" />
           <input value={query} placeholder={t('scopeSearch')} aria-label={t('scopeSearch')} onChange={e => setQuery(e.target.value)} />

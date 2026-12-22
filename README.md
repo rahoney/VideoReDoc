@@ -34,13 +34,14 @@
 
 ## About VideoReDoc
 
+> [!TIP]
+> **Latest version: `v1.5.1`** — Upgraded AI Chat & Documents, YouTube URL download & one-click safe updates, and improved document generation performance ([Releases](https://github.com/rahoney/VideoReDoc/releases)).
+
 VideoReDoc turns speech and on-screen content into **knowledge documents** you can read without rewatching the video. It works with lectures, interviews, stories, talks, and screen-heavy technical sessions.
 
 It also captures what appears only on screen: charts, tables, graphs, code, software UI, formulas, and diagrams.
 
 Study a range of topics systematically and ask AI questions about your documents. Connect ideas across videos, compare where they agree and disagree, check the evidence, and develop new insights.
-
-> **What's New**: Paste a YouTube link to download and process videos directly, and update VideoReDoc and the YouTube download engine in one click from the web UI with automatic rollback ([Releases](https://github.com/rahoney/VideoReDoc/releases)).
 
 > **Want to start right away?** See [Installation](#requirements--installation) and [Usage](#usage) at the bottom of this page. Use `bash scripts/install.sh` on Windows WSL2, Linux and Apple Silicon Macs.
 

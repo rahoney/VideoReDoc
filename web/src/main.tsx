@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertCircle, ArrowUpCircle, BookOpen, CheckCircle2, ChevronDown, ExternalLink, Globe, Heart, Info, Layers3, Loader2, Plug, Plus, Power, RefreshCw, Trash2, Volume2, VolumeX } from 'lucide-react'
+import { AlertCircle, ArrowUpCircle, BookOpen, CheckCircle2, ChevronDown, ExternalLink, Globe, Heart, Info, Layers3, Loader2, Plug, Plus, Power, RefreshCw, Sparkles, Trash2, Volume2, VolumeX } from 'lucide-react'
 import { Workspace } from './workspace'
 import { api, type CliProvider, type CliTestResponse, type CustomProviderConfig, type Settings, type UpdateApplyResponse, type UpdateStatus } from './api'
 import { type Lang, LangProvider, UI_LANGUAGES, translateCliError, useLang } from './i18n'
@@ -558,7 +558,13 @@ function App() {
     if (next) playCompletionChime()
   }
   const job = new URLSearchParams(route.slice(1)).get('document')
+  const chatting = route === '#chat'
   const reading = route === '#documents' || !!job
+  const showLibrary = reading || chatting
+  const [libraryMounted, setLibraryMounted] = useState(showLibrary)
+  useEffect(() => {
+    if (showLibrary) setLibraryMounted(true)
+  }, [showLibrary])
   useEffect(() => {
     const change = () => setRoute(location.hash)
     change()
@@ -808,9 +814,11 @@ function App() {
           <span>VideoReDoc{settings.data?.version && <small className="brand-version">v{settings.data.version}</small>}</span>
         </a>
         <nav aria-label={t('navMain')} className="nav-items">
-          <a href="#" className={!reading ? 'current' : ''}><Layers3 size={17} /> {t('navWorkspace')}</a>
+          <a href="#" className={!reading && !chatting ? 'current' : ''}><Layers3 size={17} /> {t('navWorkspace')}</a>
           <a href="#documents" className={reading ? 'current' : ''}
             onClick={() => window.scrollTo({ top: 0 })}><BookOpen size={17} /> {t('navDocuments')}</a>
+          <a href="#chat" className={chatting ? 'current' : ''}
+            onClick={() => window.scrollTo({ top: 0 })}><Sparkles size={17} /> {t('navAiChat')}</a>
         </nav>
         <div className="header-controls">
           <button type="button" className="button cli-check-btn" disabled={!settings.data}
@@ -874,7 +882,7 @@ function App() {
             title={t('aboutBtn')} aria-label={t('aboutBtn')} onClick={() => setAboutModalOpen(true)}>
             <Info size={15} aria-hidden="true" />
           </button>
-          <button type="button" className="button" disabled={!settings.data || stopping}
+          <button type="button" className="button shutdown-btn" disabled={!settings.data || stopping}
             title={t('shutdownServer')} aria-label={t('shutdownServer')} onClick={() => void stopServer()}>
             <Power size={15} aria-hidden="true" />
           </button>
@@ -884,11 +892,13 @@ function App() {
       {shutdownError && <p className="model-error" role="alert">{shutdownError}</p>}
     </header>
     {settings.data?.server_outdated && <p className="server-outdated" role="alert">{t('serverOutdated')}</p>}
-    {reading ? <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}>
-      <Documents id={job} settings={settings.data} onConnectAi={() => openCliSetup('required')} />
-    </Suspense> :
-      <Workspace settings={settings.data} changingModel={savingModel} onConnectAi={() => openCliSetup('required')} />}
-    <footer className="app-footer">
+    {libraryMounted && <div hidden={!showLibrary}>
+      <Suspense fallback={<main className="page">{t('loadingDocument')}</main>}>
+        <Documents id={job} mode={chatting ? 'chat' : 'browse'} settings={settings.data} onConnectAi={() => openCliSetup('required')} />
+      </Suspense>
+    </div>}
+    {!showLibrary && <Workspace settings={settings.data} changingModel={savingModel} onConnectAi={() => openCliSetup('required')} />}
+    {!chatting && <footer className="app-footer">
       <div className="app-footer-group">
         <span dir="ltr">© 2026 rahoney · AGPL-3.0</span>
         <span className="app-footer-sep" aria-hidden="true">·</span>
@@ -915,7 +925,7 @@ function App() {
           <a href={SUPPORT_LINKS.ctee} target="_blank" rel="noopener noreferrer">Ctee ({t('supportKorea')})</a>
         </>}
       </div>
-    </footer>
+    </footer>}
     {cliModal && settings.data && <CliSetupModal
       required={cliModal === 'required'}
       providers={providers}

@@ -1289,13 +1289,45 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "POST" and parts == ["library", "bundles"]:
             body = self.read_json()
             members = body.get("members") if isinstance(body.get("members"), list) else []
-            self.send_json(ws.chat_store.save_bundle(str(body.get("id") or "") or None, name=str(body.get("name") or ""), members=members))
+            raw_color = body.get("color")
+            self.send_json(
+                ws.chat_store.save_bundle(
+                    str(body.get("id") or "") or None,
+                    name=str(body.get("name") or ""),
+                    members=members,
+                    color=int(raw_color) if raw_color is not None else None,
+                )
+            )
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "bundles"] and parts[3] == "delete":
             ws.chat_store.delete_bundle(parts[2])
             self.send_json({"ok": True})
         elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "bundles"] and parts[3] == "prune":
             gone = self.read_json().get("gone")
             self.send_json(ws.chat_store.drop_members(parts[2], gone if isinstance(gone, list) else []))
+        elif method == "GET" and parts == ["library", "doc-folders"]:
+            self.send_json(ws.chat_store.list_doc_folders())
+        elif method == "POST" and parts == ["library", "doc-folders"]:
+            body = self.read_json()
+            raw_members = body.get("members")
+            self.send_json(
+                ws.chat_store.save_doc_folder(
+                    str(body.get("id") or "") or None,
+                    name=str(body.get("name") or ""),
+                    color=int(body.get("color") or 0),
+                    members=raw_members if isinstance(raw_members, list) else None,
+                )
+            )
+        elif method == "POST" and parts == ["library", "doc-folders", "move"]:
+            body = self.read_json()
+            self.send_json(
+                ws.chat_store.move_doc_to_folder(
+                    str(body.get("member") or ""),
+                    str(body.get("folder_id") or "") or None,
+                )
+            )
+        elif method == "POST" and len(parts) == 4 and parts[:2] == ["library", "doc-folders"] and parts[3] == "delete":
+            ws.chat_store.delete_doc_folder(parts[2])
+            self.send_json({"ok": True})
         elif method == "GET" and parts == ["share"]:
             self.send_json(ws.share.summary())
         elif method == "POST" and parts == ["share", "save"]:
@@ -1429,6 +1461,7 @@ class Handler(BaseHTTPRequestHandler):
                         "url": str(raw_att.get("url") or "")[:2000],
                         "text": att_text,
                     })
+            scope_val = str(body.get("scope") or "") or None
             export_dir = export_directory(queue.config, create_default=True)
             events = stream_library_chat(
                 ws.search_index,
@@ -1446,12 +1479,12 @@ class Handler(BaseHTTPRequestHandler):
                 output_language=output_language,
                 task=task,
                 instructions=queue.chat_instructions(),
-                scope=str(body.get("scope") or "") or None,
+                scope=scope_val,
                 extra_attachments=extra_attachments or None,
                 folder_id=str(body.get("folder_id") or "") or None,
             )
-            # A chat about chosen documents must not send the others to the AI.
-            self.send_sse(events if doc_ids else ws.describe_videos_after(events, profile))
+            # A chat about chosen documents (or explicitly without documents) must not scan the library in the background.
+            self.send_sse(events if (doc_ids or scope_val == "none") else ws.describe_videos_after(events, profile))
         elif method == "POST" and parts == ["preflight"]:
             self.send_json(ws.preflight(self.read_json().get("items")))
         elif method == "GET" and parts == ["jobs"]:

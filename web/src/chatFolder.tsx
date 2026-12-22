@@ -118,6 +118,7 @@ export function FolderDialog({
         <span>{t('folderDefaultScope')}</span>
         <select value={defaultScope} onChange={e => setDefaultScope(e.target.value)}>
           <option value="">{t('folderDefaultScopeNone')}</option>
+          <option value="none">{t('chatScopeNone')}</option>
           <option value="all">{t('chatScopeAll', { count: documents.length })}</option>
           {bundles.length > 0 && <optgroup label={t('scopeBundles')}>
             {bundles.map(b => <option key={b.id} value={'bundle:' + b.id}>{b.name}</option>)}
