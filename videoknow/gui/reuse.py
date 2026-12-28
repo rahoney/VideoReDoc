@@ -12,6 +12,7 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import Any
 
+from .. import pipeline
 from ..config import (
     DEFAULT_OCR_LANGUAGE,
     DEFAULT_OUTPUT_MODE,
@@ -21,7 +22,15 @@ from ..media import probe, probe_media
 from ..paths import DEFAULT_ASSETS, resolve_stt_model
 from ..pipeline.local import build_local_identity, comparable_local_identity
 from ..storage import digest, file_hash, write_json
-from ..stt import verify_reusable_stt_dir
+from ..stt import STT as STT_PACKAGE_DIR
+from ..stt import (
+    _embedded_meta,
+    _valid_embedded_subtitle,
+    extract_embedded_subtitle,
+    select_embedded_candidate,
+)
+from ..stt import worker as stt_worker
+from ..stt import worker_python as stt_worker_python
 from ..visual import build_visual_local_identity
 
 _MODE_ORDER = ("document", "visual", "subtitle")
@@ -408,6 +417,229 @@ def _build_stt_settings(options: dict[str, Any], *, has_srt: bool) -> tuple[dict
     return settings, use_local_stt
 
 
+def verify_reusable_stt_dir(
+    stt_dir: Path,
+    video: Path,
+    duration: float,
+    srt: Path | None,
+    settings: dict[str, Any],
+    stt_python: Path | None,
+    stt_model: str,
+    *,
+    video_sha256: str | None = None,
+    media: dict[str, Any] | None = None,
+    use_local_stt: bool = False,
+    allow_source_topics: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Return (saved_contract, saved_receipt) iff stt_dir is a hash-verified match for reuse.
+
+    Kept outside videoknow/stt/ so edits to reuse verification never change the
+    STT implementation digest. When allow_source_topics=True (used only by subtitle
+    mode when no topics are set), a prior generated STT that matches every other
+    setting, runtime, and implementation hash except additional topic hints is accepted.
+    """
+    stt_dir = Path(stt_dir)
+    contract = stt_dir / "input.json"
+    receipt = stt_dir / "completed.json"
+    if not contract.is_file() or not receipt.is_file():
+        return None
+    saved_contract = _read_json_safe(contract)
+    saved_receipt = _read_json_safe(receipt)
+    if not saved_contract or not saved_receipt:
+        return None
+
+    expected_video_sha = video_sha256 or file_hash(video)
+    if saved_contract.get("video") != expected_video_sha or saved_contract.get("duration") != duration:
+        return None
+
+    saved_mode = saved_contract.get("mode")
+    has_audio = False
+    audio_stream_index = None
+    if srt is not None:
+        if saved_mode != "provided" or saved_contract.get("srt") != file_hash(srt):
+            return None
+        expected_identity: dict[str, Any] = {
+            "video": expected_video_sha,
+            "duration": duration,
+            "mode": "provided",
+            "srt": saved_contract["srt"],
+        }
+    else:
+        info = media if media is not None else probe_media(video)
+        has_audio = bool(info.get("has_audio"))
+        audio_language = info.get("primary_audio_language")
+        audio_streams = info.get("audio_streams") or []
+        if len(audio_streams) == 1:
+            audio_stream_index = audio_streams[0].get("index")
+        elif len(audio_streams) > 1:
+            defaults = [a for a in audio_streams if a.get("default")]
+            if len(defaults) == 1:
+                audio_stream_index = defaults[0].get("index")
+        allow_embedded = (
+            not use_local_stt
+            and settings["profile"] in ("general", "none")
+            and settings["audio_preset"] == "clean"
+            and not settings["ko_correction"]
+        )
+        candidate = (
+            select_embedded_candidate(
+                info.get("subtitle_streams", []),
+                settings["language"],
+                audio_language=audio_language,
+                has_audio=has_audio,
+            )
+            if allow_embedded
+            else None
+        )
+        if saved_mode == "embedded":
+            if (
+                not allow_embedded
+                or candidate is None
+                or saved_contract.get("embedded_subtitle") != _embedded_meta(candidate)
+            ):
+                return None
+            expected_identity = saved_contract
+        elif saved_mode == "no_audio":
+            if has_audio or candidate is not None:
+                return None
+            expected_identity = {"video": expected_video_sha, "duration": duration, "mode": "no_audio"}
+        elif saved_mode == "generated":
+            if not has_audio:
+                return None
+            saved_settings = saved_contract.get("settings")
+            if not isinstance(saved_settings, dict):
+                return None
+            if saved_settings == settings:
+                expected_settings = settings
+            elif (
+                allow_source_topics
+                and "topics" not in settings
+                and isinstance(saved_settings.get("topics"), list)
+                and bool(saved_settings["topics"])
+                and {k: v for k, v in saved_settings.items() if k != "topics"} == settings
+            ):
+                expected_settings = saved_settings
+            else:
+                return None
+            if (
+                candidate is not None
+                and extract_embedded_subtitle(
+                    video, candidate, duration, has_audio, audio_stream_index=audio_stream_index
+                )
+                is not None
+            ):
+                return None
+            python = stt_worker_python(stt_python)
+            model = Path(stt_model)
+            model_name = str(model.resolve()) if model.is_dir() else stt_model
+            expected_identity = {
+                "video": expected_video_sha,
+                "duration": duration,
+                "mode": "generated",
+                "settings": expected_settings,
+                "runtime": json.loads(stt_worker(python, "inspect", model_name)),
+                "implementation": {
+                    str(p.relative_to(STT_PACKAGE_DIR)): file_hash(p)
+                    for p in sorted(STT_PACKAGE_DIR.rglob("*"))
+                    if p.suffix in (".py", ".json", ".txt")
+                },
+            }
+            if settings["ko_correction"]:
+                pipeline_dir = Path(pipeline.__file__).parent
+                expected_identity["correction_runtime"] = {
+                    p.name: file_hash(p) for p in sorted(pipeline_dir.glob("*.py"))
+                }
+        else:
+            return None
+
+    if saved_contract != expected_identity:
+        return None
+    files = saved_receipt.get("files")
+    transcript_rel = saved_receipt.get("transcript")
+    if (
+        saved_receipt.get("input_sha256") != digest(saved_contract)
+        or not isinstance(files, dict)
+        or not isinstance(transcript_rel, str)
+        or transcript_rel not in files
+    ):
+        return None
+    for name, checksum in files.items():
+        path = stt_dir / name
+        if not path.is_file() or not path.resolve().is_relative_to(stt_dir.resolve()):
+            return None
+        if file_hash(path) != checksum:
+            return None
+    if saved_mode == "embedded":
+        saved_srt = stt_dir / transcript_rel
+        if file_hash(saved_srt) != saved_contract.get("srt"):
+            return None
+        if not _valid_embedded_subtitle(
+            saved_srt, video, duration, has_audio, audio_stream_index=audio_stream_index
+        ):
+            return None
+    return saved_contract, saved_receipt
+
+
+def _copy_reused_subtitle_srt(
+    src_stt: Path,
+    dst_reused: Path,
+    *,
+    source_job_id: str,
+    saved_contract: dict[str, Any],
+    saved_receipt: dict[str, Any],
+) -> Path:
+    """Stage a verified prior topic-hinted SRT into run/reused-stt/ without altering stt/input.json."""
+    src_srt = src_stt / str(saved_receipt["transcript"])
+    if not src_srt.is_file():
+        raise FileNotFoundError(f"STT 자막 파일 누락: {src_srt}")
+    dst_reused.mkdir(parents=True, exist_ok=True)
+    try:
+        dst_srt = dst_reused / "transcript.srt"
+        link_or_copy_file(src_srt, dst_srt)
+        meta: dict[str, Any] = {
+            "source_job_id": source_job_id,
+            "source_topics": list((saved_contract.get("settings") or {}).get("topics") or []),
+            "srt": "transcript.srt",
+            "srt_sha256": file_hash(dst_srt),
+        }
+        src_quality = src_srt.parent / "quality.json"
+        if src_quality.is_file():
+            dst_quality = dst_reused / "quality.json"
+            link_or_copy_file(src_quality, dst_quality)
+            meta["quality"] = "quality.json"
+            meta["quality_sha256"] = file_hash(dst_quality)
+        write_json(dst_reused / "meta.json", meta)
+        return dst_srt
+    except BaseException:
+        shutil.rmtree(dst_reused, ignore_errors=True)
+        raise
+
+
+def load_reused_subtitle_srt(run_dir: Path) -> tuple[Path, Path | None] | None:
+    """Return verified (srt_path, quality_json_path) staged in run/reused-stt/, if present."""
+    reused_dir = Path(run_dir) / "reused-stt"
+    meta = _read_json_safe(reused_dir / "meta.json")
+    if not meta:
+        return None
+    srt_rel = meta.get("srt")
+    expected_sha = meta.get("srt_sha256")
+    if not isinstance(srt_rel, str) or not isinstance(expected_sha, str):
+        return None
+    srt_path = reused_dir / srt_rel
+    if not srt_path.is_file() or not srt_path.resolve().is_relative_to(reused_dir.resolve()):
+        return None
+    if file_hash(srt_path) != expected_sha:
+        return None
+    quality_path: Path | None = None
+    q_rel = meta.get("quality")
+    q_sha = meta.get("quality_sha256")
+    if isinstance(q_rel, str) and isinstance(q_sha, str):
+        cand_q = reused_dir / q_rel
+        if cand_q.is_file() and cand_q.resolve().is_relative_to(reused_dir.resolve()) and file_hash(cand_q) == q_sha:
+            quality_path = cand_q
+    return srt_path, quality_path
+
+
 def _try_stage_stt(
     queue: Any,
     job_id: str,
@@ -421,17 +653,18 @@ def _try_stage_stt(
     options: dict[str, Any],
     assets: Path,
     dst_run: Path,
-) -> tuple[str | None, Path | None, dict[str, Any] | None]:
+) -> tuple[str | None, Path | None, dict[str, Any] | None, str | None]:
     """Find and stage the first hash-verified matching STT directory."""
     from .jobs import file_lock
 
     dst_stt = dst_run / "stt"
     if dst_stt.exists() and any(p.name != ".writer.lock" for p in dst_stt.iterdir()):
-        return None, None, None
+        return None, None, None, None
 
     settings, use_local_stt = _build_stt_settings(options, has_srt=srt is not None)
     stt_model = resolve_stt_model(assets, "large-v3")
 
+    # 1. Exact contract match (works for all modes).
     for cand_id, cand_folder in candidates:
         cand_stt = cand_folder / "run/stt"
         if not (cand_stt / "completed.json").is_file():
@@ -449,17 +682,58 @@ def _try_stage_stt(
                     video_sha256=video_sha256,
                     media=media,
                     use_local_stt=use_local_stt,
+                    allow_source_topics=False,
                 )
                 if verified is None:
                     continue
                 saved_contract, saved_receipt = verified
                 _copy_stt_dir(cand_stt, dst_stt, saved_receipt)
                 staged_srt = dst_stt / saved_receipt["transcript"]
-                return cand_id, staged_srt, saved_contract
+                return cand_id, staged_srt, saved_contract, "exact"
         except (BlockingIOError, OSError, ValueError, RuntimeError):
             shutil.rmtree(dst_stt, ignore_errors=True)
             continue
-    return None, None, None
+
+    # 2. Subtitle-mode fallback: reuse a prior generated STT that differs only by extra topic hints.
+    output_mode = str(options.get("output_mode", DEFAULT_OUTPUT_MODE))
+    if output_mode == "subtitle" and srt is None and "topics" not in settings:
+        dst_reused = dst_run / "reused-stt"
+        if not dst_reused.exists():
+            for cand_id, cand_folder in candidates:
+                cand_stt = cand_folder / "run/stt"
+                if not (cand_stt / "completed.json").is_file():
+                    continue
+                try:
+                    with file_lock(queue.cleanup_locks / cand_id, wait=False, shared=True):
+                        verified = verify_reusable_stt_dir(
+                            cand_stt,
+                            video,
+                            duration,
+                            None,
+                            settings,
+                            None,
+                            stt_model,
+                            video_sha256=video_sha256,
+                            media=media,
+                            use_local_stt=use_local_stt,
+                            allow_source_topics=True,
+                        )
+                        if verified is None:
+                            continue
+                        saved_contract, saved_receipt = verified
+                        staged_srt = _copy_reused_subtitle_srt(
+                            cand_stt,
+                            dst_reused,
+                            source_job_id=cand_id,
+                            saved_contract=saved_contract,
+                            saved_receipt=saved_receipt,
+                        )
+                        return cand_id, staged_srt, saved_contract, "subtitle_from_topic_stt"
+                except (BlockingIOError, OSError, ValueError, RuntimeError):
+                    shutil.rmtree(dst_reused, ignore_errors=True)
+                    continue
+
+    return None, None, None, None
 
 
 def _speech_language_from_stt(stt_contract: dict[str, Any], options: dict[str, Any], srt_path: Path) -> str | None:
@@ -650,7 +924,7 @@ def stage_reusable_artifacts(
 
     reused: dict[str, str] = {}
     dst_run.mkdir(parents=True, exist_ok=True)
-    stt_source, staged_srt, stt_contract = _try_stage_stt(
+    stt_source, staged_srt, stt_contract, stt_reuse_kind = _try_stage_stt(
         queue,
         job_id,
         candidates,
@@ -665,25 +939,29 @@ def stage_reusable_artifacts(
     )
     if stt_source and staged_srt is not None and stt_contract is not None:
         reused["stt"] = stt_source
-        output_mode = str(options.get("output_mode", DEFAULT_OUTPUT_MODE))
-        local_source = _try_stage_local(
-            queue,
-            candidates,
-            output_mode=output_mode,
-            video=video,
-            video_sha256=video_sha256,
-            staged_srt=staged_srt,
-            stt_contract=stt_contract,
-            duration=duration,
-            options=options,
-            assets=assets,
-            dst_run=dst_run,
-        )
-        if local_source:
-            reused["local"] = local_source
+        if stt_reuse_kind == "exact":
+            output_mode = str(options.get("output_mode", DEFAULT_OUTPUT_MODE))
+            local_source = _try_stage_local(
+                queue,
+                candidates,
+                output_mode=output_mode,
+                video=video,
+                video_sha256=video_sha256,
+                staged_srt=staged_srt,
+                stt_contract=stt_contract,
+                duration=duration,
+                options=options,
+                assets=assets,
+                dst_run=dst_run,
+            )
+            if local_source:
+                reused["local"] = local_source
 
     if reused:
-        write_json(dst_run / "reuse-audit.json", {"video_sha256": video_sha256, "reused": reused})
+        audit_payload: dict[str, Any] = {"video_sha256": video_sha256, "reused": reused}
+        if stt_reuse_kind:
+            audit_payload["stt_mode"] = stt_reuse_kind
+        write_json(dst_run / "reuse-audit.json", audit_payload)
         if progress is not None:
             if "local" in reused:
                 progress("이전 작업의 음성 전사·화면 분석 산출물 재활용")

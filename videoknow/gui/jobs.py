@@ -36,7 +36,7 @@ from ..subtitles import (
     resolve_subtitle_export_path, verify_subtitle_export,
 )
 from ..visual import export_visual, finish_visual, prepare_visual, verify_visual_export
-from .reuse import stage_reusable_artifacts
+from .reuse import load_reused_subtitle_srt, stage_reusable_artifacts
 
 _WINDOWS_RESERVED_NAME_RE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.IGNORECASE)
 _EXPORT_NAME_LENGTH = 100
@@ -1016,6 +1016,11 @@ def execute_job(jobs, row, slots, token=None):
                 if row["state"] == "queued":
                     video = checked_file(folder, read(folder / "video.json")["file"])
                     srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
+                    reused_quality = None
+                    if srt is None:
+                        reused_sub = load_reused_subtitle_srt(run)
+                        if reused_sub is not None:
+                            srt, reused_quality = reused_sub
                     plan = prepare_subtitle(
                         video,
                         run,
@@ -1027,6 +1032,7 @@ def execute_job(jobs, row, slots, token=None):
                         use_local_stt=options["use_local_stt"],
                         synthesis_profile=options["synthesis_profile"],
                         document_tags=options.get("document_tags"),
+                        quality_hint_json=reused_quality,
                         progress=engine_progress,
                         stage=stage,
                     )
