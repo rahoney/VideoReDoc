@@ -42,7 +42,7 @@ from .pipeline.local import (
     runtime_files,
     server as local_vlm_server,
 )
-from .pipeline.local_prompts import CLASSIFY_SCHEMA
+from .pipeline.local_prompts import CLASSIFY, CLASSIFY_SCHEMA
 from .pipeline.route import Budget, InputLimit, bounds_data
 from .pipeline.synthesis import call_cli
 from .storage import atomic_text, digest, document_contract, file_hash, output_lock, write_json
@@ -977,15 +977,7 @@ def render_visual_html(
 
 
 _VISUAL_MAX_FRAMES = 40
-_VISUAL_CLASSIFY_PROMPT = (
-    "You are selecting ONLY clean, informative visual study slides to show inside an article. "
-    'Return one exact category in JSON under "category":\n'
-    '"material" ONLY when the frame clearly displays a readable chart, graph, data table, diagram, '
-    "structured slide, code, terminal, or software UI with meaningful visual information;\n"
-    '"camera" for presenter/host/guest face or interview shots (even with subtitles, name plates, studio screens, '
-    "channel logos, or small side text), opening title cards, ending/outro/subscribe screens, ads, or blank/blurry transitions;\n"
-    '"unclear" only if a real chart/UI/slide is partially visible.'
-)
+_VISUAL_CLASSIFY_PROMPT = CLASSIFY
 
 
 def _frame_thumb(path: Path | None):
