@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
+from typing import Any
 
 import pysrt
 
@@ -279,6 +280,40 @@ def _detect_chunk_language(
     return None
 
 
+def _transcribe_with_alignment_fallback(
+    model: WhisperModel,
+    audio_path: Path,
+    *,
+    label: str = "",
+    **kwargs,
+) -> tuple[list[dict], Any]:
+    """Consume model.transcribe safely, falling back to word_timestamps=False on faster-whisper's empty-alignment IndexError."""
+    try:
+        segments, info = model.transcribe(str(audio_path), **kwargs)
+        return [_segment_to_dict(seg) for seg in segments], info
+    except IndexError as exc:
+        if not kwargs.get("word_timestamps") or "boolean index" not in str(exc):
+            raise
+        tag = f" ({label})" if label else ""
+        print(
+            f"[Whisper] 단어 정렬 IndexError{tag}, word_timestamps=False로 재시도: {exc}",
+            flush=True,
+        )
+        fallback_kwargs = dict(kwargs, word_timestamps=False)
+        segments, info = model.transcribe(str(audio_path), **fallback_kwargs)
+        duration = float(getattr(info, "duration", 0.0) or 0.0)
+        clamped: list[dict] = []
+        for seg in segments:
+            item = _segment_to_dict(seg)
+            if duration > 0:
+                if item["start"] >= duration:
+                    continue
+                if item["end"] > duration:
+                    item["end"] = duration
+            clamped.append(item)
+        return clamped, info
+
+
 def _run_whisper(
     model: WhisperModel,
     wav_path: Path,
@@ -316,8 +351,10 @@ def _run_whisper(
         if detected:
             whisper_lang = detected
             prompt = args.initial_prompts_by_language.get(detected, "")
-    segments, info = model.transcribe(
-        str(wav_path),
+    segments_data, info = _transcribe_with_alignment_fallback(
+        model,
+        wav_path,
+        label=wav_path.name,
         language=whisper_lang,
         task="transcribe",
         beam_size=5 if rescue else BEAM_SIZE,
@@ -334,9 +371,6 @@ def _run_whisper(
         vad_parameters=vad_parameters,
         hallucination_silence_threshold=None,
     )
-
-    # The returned segments object is a generator; consuming it performs inference.
-    segments_data = [_segment_to_dict(seg) for seg in segments]
     if args.language == "auto" and not rescue and segments_data:
         counts = args.detected_languages
         counts[info.language] = counts.get(info.language, 0) + sum(
@@ -584,8 +618,10 @@ def _filter_hallucinations(
                     ],
                     check=True,
                 )
-                segs, _ = model.transcribe(
-                    str(clip_path),
+                segs, _ = _transcribe_with_alignment_fallback(
+                    model,
+                    clip_path,
+                    label=f"hallucination-window-{n}",
                     language=whisper_lang,
                     task="transcribe",
                     beam_size=5,
@@ -609,8 +645,8 @@ def _filter_hallucinations(
                     hallucination_silence_threshold=None,
                 )
                 redo: list[dict] = []
-                for seg in segs:
-                    d = _segment_to_dict(seg)
+                for d in segs:
+                    d = dict(d)
                     d["start"] += clip_start
                     d["end"] += clip_start
                     for word in d.get("words", []):
@@ -773,8 +809,10 @@ def _rescue_uncovered_vad_speech(
             flush=True,
         )
         whisper_lang = None if args.language == "auto" else args.language
-        segments, _ = model.transcribe(
-            str(clip_path),
+        segments, _ = _transcribe_with_alignment_fallback(
+            model,
+            clip_path,
+            label=f"vad-rescue-{index}",
             language=whisper_lang,
             task="transcribe",
             beam_size=5,
@@ -791,9 +829,10 @@ def _rescue_uncovered_vad_speech(
             hallucination_silence_threshold=None,
         )
         selected_words: list[dict] = []
+        fallback_segments: list[dict] = []
         template: dict | None = None
-        for segment in segments:
-            data = _segment_to_dict(segment)
+        for data in segments:
+            data = dict(data)
             data["start"] += clip_start
             data["end"] += clip_start
             for word in data.get("words", []):
@@ -801,15 +840,20 @@ def _rescue_uncovered_vad_speech(
                 word["end"] += clip_start
             if template is None:
                 template = data
-            # The ±2s context is only for recognition.  Keep only words that
-            # actually fall inside the uncovered VAD speech interval.
-            selected_words.extend(
-                word
-                for word in data.get("words", [])
-                if speech_start
-                <= (float(word["start"]) + float(word["end"])) / 2.0
-                <= speech_end
-            )
+            if data.get("words"):
+                # The ±2s context is only for recognition.  Keep only words that
+                # actually fall inside the uncovered VAD speech interval.
+                selected_words.extend(
+                    word
+                    for word in data.get("words", [])
+                    if speech_start
+                    <= (float(word["start"]) + float(word["end"])) / 2.0
+                    <= speech_end
+                )
+            else:
+                mid = (float(data["start"]) + float(data["end"])) / 2.0
+                if speech_start <= mid <= speech_end and str(data.get("text", "")).strip():
+                    fallback_segments.append(data)
 
         if selected_words and template is not None:
             selected_words.sort(
@@ -833,6 +877,12 @@ def _rescue_uncovered_vad_speech(
                 count = 1
             else:
                 count = 0
+        elif fallback_segments:
+            for seg in fallback_segments:
+                seg["start"] = max(float(seg["start"]), speech_start)
+                seg["end"] = min(float(seg["end"]), speech_end)
+                rescued.append(seg)
+            count = len(fallback_segments)
         else:
             count = 0
         report_lines.append(
