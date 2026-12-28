@@ -21,6 +21,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from ..assemble import read_srt
+from ..cancel import check_cancelled, current_cancel_token, terminate_process_group
 from ..paths import llama_directory
 from ..media import prepare_frames
 from ..storage import atomic_text, digest, file_hash, write_json
@@ -106,11 +107,20 @@ def server(assets, kind, folder):
         "1",
     ]
     log = folder / f"{kind}-{time.time_ns()}.log"
+    token = current_cancel_token()
+    if token is not None:
+        token.check()
     with log.open("x") as output:
-        proc = subprocess.Popen(cmd, stdout=output, stderr=subprocess.STDOUT, env=env)
+        proc = subprocess.Popen(
+            cmd, stdout=output, stderr=subprocess.STDOUT, env=env, start_new_session=True
+        )
+        if token is not None:
+            token.register_proc(proc)
         try:
             until = time.monotonic() + 180
             while time.monotonic() < until:
+                if token is not None:
+                    token.check()
                 if proc.poll() is not None:
                     raise RuntimeError(f"로컬 {kind} 모델 시작 실패: {log}")
                 model = None
@@ -127,22 +137,21 @@ def server(assets, kind, folder):
                         models.raise_for_status()
                         model = models.json()["data"][0]["id"]
                 except requests.RequestException:
+                    if token is not None:
+                        token.check()
                     if proc.poll() is not None:
                         raise RuntimeError(f"로컬 {kind} 모델 종료: {log}") from None
                 if model is not None:
                     yield (session, url, model, folder / "responses" / kind)
                     return
-                time.sleep(1)
+                time.sleep(0.5)
             raise RuntimeError(f"로컬 {kind} 모델 준비 시간 초과: {log}")
         finally:
             session.close()
+            if token is not None:
+                token.unregister_proc(proc)
             if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=30)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+                terminate_process_group(proc, grace=3.0)
 
 
 def local_image(path, max_size=1024):
@@ -163,6 +172,7 @@ def local_image(path, max_size=1024):
 
 
 def ask(client, content, limit, schema=None):
+    check_cancelled()
     session, url, model, responses = client
     body = {
         "model": model,
@@ -220,6 +230,7 @@ def candidate_times(video, duration):
     targets = {float(t) for t in range(0, math.ceil(duration), 30) if t < duration}
     targets.add(math.floor(max(0, duration - 1) * 10) / 10)
     for start in range(0, math.ceil(duration), 120):
+        check_cancelled()
         if duration - start < 1:
             break
         frames = decode_window(
@@ -702,27 +713,43 @@ def _mark_incremental_material_edits(scenes, *, thumbs=None, caption_band=None, 
 
 def _pool_ocr(paths, total, done, report, *, workers, use_cuda, ocr_language="ko"):
     """OCR in spawned workers; returns None when a CUDA worker cannot prove CUDA."""
+    check_cancelled()
     results: dict[Path, list] = {}
     # A spawned worker isolates CUDA VRAM and releases 100% of GPU memory on exit
     # before MiniCPM-V / LFM3-VL load on constrained GPUs.
     ctx = multiprocessing.get_context("spawn")
-    with ProcessPoolExecutor(
+    executor = ProcessPoolExecutor(
         max_workers=workers,
         mp_context=ctx,
         initializer=_ocr_worker_init,
         initargs=(2, use_cuda, ocr_language),
-    ) as executor:
+    )
+    cancelled = False
+    try:
         if use_cuda:
             status = executor.submit(_ocr_worker_status).result()
             if status["device"] != "cuda":
                 return None, status
         futures = {executor.submit(_ocr_worker_read, str(p)): p for p in paths}
         for fut in as_completed(futures):
+            check_cancelled()
             results[futures[fut]] = fut.result()
             done += 1
             if report:
                 report(done, total)
-    return results, {"device": "cuda" if use_cuda else "cpu", "reason": None, "fix": []}
+        return results, {"device": "cuda" if use_cuda else "cpu", "reason": None, "fix": []}
+    except BaseException:
+        cancelled = True
+        for proc in list(getattr(executor, "_processes", {}).values()):
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    finally:
+        if not cancelled:
+            executor.shutdown(wait=True)
 
 
 def frame_observations(
@@ -790,6 +817,7 @@ def frame_observations(
     observations = []
     previous_pixels, anchor_pixels, tokens = None, None, []
     for index, (at, path) in enumerate(zip(times, paths), 1):
+        check_cancelled()
         with Image.open(path) as image:
             size = image.size
             pixels = np.asarray(image.convert("RGB"))
@@ -871,6 +899,7 @@ def selected_scenes(
         server(assets, "classify", folder) as client,
     ):
         for i, (obs, th) in enumerate(zip(observations, obs_thumbs), 1):
+            check_cancelled()
             obs_caps = (
                 obs.captions
                 | obs.translated_captions
@@ -1111,35 +1140,34 @@ def meanings(client, scenes):
         row["local_meaning"] = result[row["scene_id"]]
 
 
-def extract(
+def comparable_local_identity(value: dict) -> dict:
+    """Normalize local extraction identity for reuse checks (ignoring ocr_device)."""
+    return {k: v for k, v in value.items() if k != "ocr_device"}
+
+
+def build_local_identity(
     video,
     srt,
     duration,
-    folder,
     assets,
     period=None,
     *,
-    stage=None,
     captured=None,
     ocr_language="auto",
     speech_language=None,
+    cues=None,
+    video_sha256=None,
+    srt_sha256=None,
 ):
-    if not srt.is_file():
-        raise ValueError("STT 자막 SRT 파일이 필요합니다")
+    """Build the canonical local extraction input contract shared by extract() and reuse."""
+    from ..media import executable
+
     files = runtime_files(assets)
     if any(not f.is_file() for f in files):
         raise ValueError(f"화면 분석 모델과 llama-server 설치를 확인하세요: {assets}")
-    source_file = folder / "scene_data.json"
-    from ..media import executable
-
-    contract = folder / "local-input.json"
-    previous = read_json(contract) if contract.exists() else None
-    if captured is None and previous is not None:
-        # GUI retries omit capture once the input contract has been written.
-        captured = previous.get("captured_seconds")
-    cues = [{"cue_id": i, **c} for i, c in enumerate(read_srt(srt), 1)]
+    cue_list = cues if cues is not None else [{"cue_id": i, **c} for i, c in enumerate(read_srt(srt), 1)]
     resolved_ocr = resolve_ocr_language(
-        ocr_language, speech_language=speech_language, cues=cues
+        ocr_language, speech_language=speech_language, cues=cue_list
     )
     resolved_ocr_files = ocr_files() if resolved_ocr == "ko" else ocr_files(resolved_ocr)
     gpu_ocr = gpu_ocr_enabled()
@@ -1153,8 +1181,8 @@ def extract(
             p: _pkg_version(p) for p in ("rapidocr", "onnxruntime", "Pillow", "numpy")
         },
         "ffmpeg": file_hash(executable("ffmpeg")),
-        "video": file_hash(video),
-        "srt": file_hash(srt),
+        "video": video_sha256 or file_hash(video),
+        "srt": srt_sha256 or file_hash(srt),
         "sample_seconds": period,
         "captured_seconds": list(captured) if captured is not None else None,
         "duration": duration,
@@ -1166,10 +1194,43 @@ def extract(
     }
     if resolved_ocr != "ko":
         identity["ocr_language"] = resolved_ocr
-    def comparable(value):
-        return {k: v for k, v in value.items() if k != "ocr_device"}
+    return identity, cue_list, resolved_ocr, gpu_ocr
 
-    if previous is not None and comparable(previous) != comparable(identity):
+
+def extract(
+    video,
+    srt,
+    duration,
+    folder,
+    assets,
+    period=None,
+    *,
+    stage=None,
+    captured=None,
+    ocr_language="auto",
+    speech_language=None,
+):
+    check_cancelled()
+    if not srt.is_file():
+        raise ValueError("STT 자막 SRT 파일이 필요합니다")
+    source_file = folder / "scene_data.json"
+    contract = folder / "local-input.json"
+    previous = read_json(contract) if contract.exists() else None
+    if captured is None and previous is not None:
+        # GUI retries omit capture once the input contract has been written.
+        captured = previous.get("captured_seconds")
+    identity, cues, resolved_ocr, gpu_ocr = build_local_identity(
+        video,
+        srt,
+        duration,
+        assets,
+        period,
+        captured=captured,
+        ocr_language=ocr_language,
+        speech_language=speech_language,
+    )
+
+    if previous is not None and comparable_local_identity(previous) != comparable_local_identity(identity):
         raise ValueError("로컬 입력이 변경되었습니다. 새로운 출력 경로를 사용하세요")
     receipt = folder / "extraction.json"
     if source_file.exists():
@@ -1209,6 +1270,7 @@ def extract(
             server(assets, "meaning", folder) as client,
         ):
             for start in range(0, len(detailed), 4):
+                check_cancelled()
                 group = detailed[start : start + 4]
                 try:
                     meanings(client, group)

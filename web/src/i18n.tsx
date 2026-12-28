@@ -300,6 +300,8 @@ const JOB_STATE_KEY: Record<string, MessageKey> = {
   queued: 'stateQueued',
   cloud_queued: 'stateCloudQueued',
   running: 'stateRunning',
+  cancelling: 'stateCancelling',
+  cancelled: 'stateCancelled',
   prepared: 'statePrepared',
   document: 'stateDocument',
   export_queued: 'stateExportQueued',

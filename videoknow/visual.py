@@ -14,6 +14,7 @@ import shutil
 from typing import Any
 
 from .assemble import read_srt
+from .cancel import check_cancelled
 from .config import (
     DEFAULT_OCR_LANGUAGE,
     DEFAULT_OUTPUT_LANGUAGE,
@@ -27,15 +28,18 @@ from .config import (
     output_language_names,
     synthesis_model,
 )
-from .media import prepare_frames, probe, probe_media
+from .media import executable, prepare_frames, probe, probe_media
 from .paths import DEFAULT_ASSETS, resolve_stt_model
 from .pipeline.encoding import representation
 from .pipeline.local import (
+    _pkg_version,
     ask,
     frame_observations,
     gpu_ocr_enabled,
     local_image,
+    ocr_files,
     resolve_ocr_language,
+    runtime_files,
     server as local_vlm_server,
 )
 from .pipeline.local_prompts import CLASSIFY_SCHEMA
@@ -1117,6 +1121,45 @@ def _visual_windows(duration: float, cues: list[dict], *, max_window_sec: float 
     return windows
 
 
+def build_visual_local_identity(
+    video: Path,
+    srt: Path,
+    duration: float,
+    assets: Path,
+    *,
+    sample_seconds: int | None = None,
+    ocr_language: str = "auto",
+    speech_language: str | None = None,
+    cues: list[dict] | None = None,
+    video_sha256: str | None = None,
+    srt_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Build the verifiable input contract for fast visual local extraction."""
+    cue_list = cues if cues is not None else [
+        {"cue_id": idx, "t": round(float(c["t"]), 3), "end": round(float(c["end"]), 3), "text": str(c["text"])}
+        for idx, c in enumerate(read_srt(srt), start=1)
+    ]
+    resolved_ocr = resolve_ocr_language(ocr_language, speech_language=speech_language, cues=cue_list)
+    resolved_ocr_files = ocr_files() if resolved_ocr == "ko" else ocr_files(resolved_ocr)
+    files = runtime_files(Path(assets))
+    return {
+        "mode": "visual_fast",
+        "video": video_sha256 or file_hash(video),
+        "srt": srt_sha256 or file_hash(srt),
+        "duration": duration,
+        "sample_seconds": sample_seconds,
+        "ocr_language": resolved_ocr,
+        "ocr_weights": {k: file_hash(p) for k, p in resolved_ocr_files.items()},
+        "packages": {p: _pkg_version(p) for p in ("rapidocr", "onnxruntime", "Pillow", "numpy")},
+        "ffmpeg": file_hash(executable("ffmpeg")),
+        "assets": {str(f.relative_to(Path(assets))): file_hash(f) for f in files if f.is_file()},
+        "implementation": {
+            "visual.py": file_hash(Path(__file__)),
+            "local.py": file_hash(Path(__file__).parent / "pipeline/local.py"),
+        },
+    }
+
+
 def prepare_visual(
     video,
     out,
@@ -1244,6 +1287,7 @@ def prepare_visual(
                 local_vlm_server(Path(assets), "classify", local_dir) as client,
             ):
                 for idx_obs, obs in enumerate(observations, start=1):
+                    check_cancelled()
                     try:
                         cls = ask(
                             client,
@@ -1296,8 +1340,28 @@ def prepare_visual(
             }
             write_json(local_dir / "scene_data.json", scene_data)
             write_json(local_dir / "extraction.json", {"sha256": digest(scene_data), "fast_visual": True})
+            try:
+                visual_contract = build_visual_local_identity(
+                    video,
+                    final_srt,
+                    duration,
+                    Path(assets),
+                    sample_seconds=sample_seconds,
+                    ocr_language=ocr_language,
+                    speech_language=speech_lang,
+                    cues=cues,
+                    video_sha256=identity["video"],
+                )
+                write_json(local_dir / "visual-input.json", visual_contract)
+            except (OSError, ValueError):
+                pass
         else:
             scene_data = json.loads((local_dir / "scene_data.json").read_text(encoding="utf-8"))
+            extraction_path = local_dir / "extraction.json"
+            if extraction_path.is_file():
+                extraction = json.loads(extraction_path.read_text(encoding="utf-8"))
+                if extraction.get("sha256") and digest(scene_data) != extraction["sha256"]:
+                    raise ValueError("로컬 추출 해시가 일치하지 않습니다. 새 출력 경로를 사용하세요")
 
         context_tokens = Budget.context_tokens if backend == "codex" else 200_000
         budget = Budget(Budget.chars, context_tokens, Budget.output_tokens)
@@ -1457,6 +1521,7 @@ def finish_visual(run: Path, *, stage=None, call_fn=call_cli) -> Path:
     with stage_ctx as report:
         idx = 0
         while pending:
+            check_cancelled()
             report(len(raw_parts), len(raw_parts) + len(pending))
             win = pending.pop(0)
             w_start = float(win["start"])

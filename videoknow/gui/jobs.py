@@ -16,6 +16,7 @@ import sys
 from threading import Lock
 import time
 
+from ..cancel import CancelToken, JobCancelled, cancellation_scope, check_cancelled
 from ..config import (
     DEFAULT_OCR_LANGUAGE, DEFAULT_OUTPUT_LANGUAGE, DEFAULT_OUTPUT_MODE, DEFAULT_SYNTHESIS,
     EMPTY_DOCUMENT_TAGS, OCR_LANGUAGES, OUTPUT_LANGUAGES, OUTPUT_MODES, SPEECH_LANGUAGES,
@@ -35,6 +36,7 @@ from ..subtitles import (
     resolve_subtitle_export_path, verify_subtitle_export,
 )
 from ..visual import export_visual, finish_visual, prepare_visual, verify_visual_export
+from .reuse import stage_reusable_artifacts
 
 _WINDOWS_RESERVED_NAME_RE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.IGNORECASE)
 _EXPORT_NAME_LENGTH = 100
@@ -74,7 +76,7 @@ DOCUMENT_STAGES = (*LOCAL_STAGES, "최종 문서 정리", "근거 확인", "최�
 VISUAL_STAGES = (*VISUAL_LOCAL_STAGES, "시각화 문서 정리", "최종 저장")
 SUBTITLE_LOCAL_STAGES = ("음성 전사", "최종 저장")
 SUBTITLE_TRANSLATE_STAGES = ("음성 전사", "자막 번역", "최종 저장")
-ACTIVE_STATES = frozenset({"queued", "running", "cloud_queued", "export_queued", "cleaning"})
+ACTIVE_STATES = frozenset({"queued", "running", "cloud_queued", "export_queued", "cleaning", "cancelling"})
 LEGACY_LABELS = {
     "O안 합성": "최종 문서 정리",
     "로컬 화면 추출 및 O 경로 계획": "로컬 화면 추출 및 문서 구성 계획",
@@ -127,9 +129,10 @@ def progress_bars(stages, options, state):
 
 
 @contextmanager
-def file_lock(path, *, wait=True):
+def file_lock(path, *, wait=True, shared=False):
+    mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
     with path.open("a+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        fcntl.flock(lock, mode | (0 if wait else fcntl.LOCK_NB))
         yield
 
 
@@ -397,7 +400,7 @@ class Jobs:
             if checked is not None:
                 db.execute("INSERT OR REPLACE INTO setting VALUES('audio_api_checked', ?)", (checked,))
 
-    def update(self, key, *, expected=None, **values):
+    def update(self, key, *, expected=None, allow_overwrite_cancelling=False, **values):
         with self.db() as db:
             sql = ", ".join(f"{name} = ?" for name in values)
             params = (*values.values(), time.time(), key)
@@ -405,7 +408,38 @@ class Jobs:
             if expected is not None:
                 where += " AND state = ? AND destination IS ?"
                 params += expected
+            elif "state" in values and not allow_overwrite_cancelling:
+                where += " AND state NOT IN ('cancelling', 'cancelled')"
             db.execute(f"UPDATE jobs SET {sql}, updated = ? WHERE {where}", params)
+
+    def cancel(self, key):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM jobs WHERE id = ?", (key,)).fetchone()
+            if row is None:
+                raise FileNotFoundError("작업을 찾을 수 없습니다")
+            state = row["state"]
+            if state in {"cancelled", "cancelling"}:
+                return dict(row)
+            now = time.time()
+            if state in {"queued", "cloud_queued", "export_queued", "cloud_wait"}:
+                db.execute(
+                    "UPDATE jobs SET state = 'cancelled', error = ?, updated = ? WHERE id = ?",
+                    ("사용자가 작업을 중단했습니다.", now, key),
+                )
+            elif state == "running":
+                db.execute(
+                    "UPDATE jobs SET state = 'cancelling', error = ?, updated = ? WHERE id = ?",
+                    ("작업 중단을 요청했습니다...", now, key),
+                )
+            else:
+                raise ValueError("현재 상태에서는 작업을 중단할 수 없습니다")
+        return self.get(key)
+
+    def is_cancelling(self, key):
+        with self.db() as db:
+            row = db.execute("SELECT state FROM jobs WHERE id = ?", (key,)).fetchone()
+        return row is not None and row["state"] in {"cancelling", "cancelled"}
 
     def folder(self, key):
         if not isinstance(key, str) or not ID.fullmatch(key):
@@ -540,7 +574,7 @@ class Jobs:
             row = db.execute("SELECT * FROM jobs WHERE id=?", (key,)).fetchone()
             if row is None:
                 raise FileNotFoundError("작업을 찾을 수 없습니다")
-            if action == "resume" and row["state"] in {"prepared", "interrupted", "failed", "quota", "cloud_wait"}:
+            if action == "resume" and row["state"] in {"prepared", "interrupted", "failed", "quota", "cloud_wait", "cancelled"}:
                 options = json.loads(row["options"])
                 if options.get("output_mode") == "subtitle":
                     plan_file = self.folder(key) / "run/subtitle_plan.json"
@@ -823,7 +857,8 @@ def live_session(session):
 def recover(jobs, owner):
     for row in jobs.all():
         key = row["id"]
-        running = row["state"] == "running"
+        running = row["state"] in {"running", "cancelling"}
+        cancelling = row["state"] == "cancelling"
         options = json.loads(row["options"])
         is_subtitle = options.get("output_mode") == "subtitle"
         destination = Path(row["destination"]) if row["destination"] else None
@@ -840,6 +875,15 @@ def recover(jobs, owner):
                 lock = folder / ".writer.lock"
                 if lock.is_file() and lock.read_text() == str(owner.get("session")):
                     lock.unlink()
+        if cancelling:
+            jobs.update(
+                key,
+                expected=expected,
+                allow_overwrite_cancelling=True,
+                state="cancelled",
+                error="사용자가 작업을 중단했습니다.",
+            )
+            continue
         if is_subtitle:
             result_file = run / "subtitle_result.json"
             if destination and destination.is_file() and result_file.is_file():
@@ -882,7 +926,21 @@ def recover(jobs, owner):
             jobs.update(key, expected=expected, state=state, error="이전 실행이 중단되었습니다")
 
 
-def execute_job(jobs, row, slots):
+@contextmanager
+def _acquire_slot(lock):
+    if lock is None:
+        yield
+        return
+    while not lock.acquire(timeout=0.2):
+        check_cancelled()
+    try:
+        check_cancelled()
+        yield
+    finally:
+        lock.release()
+
+
+def execute_job(jobs, row, slots, token=None):
     key = row["id"]
     folder = jobs.folder(key)
     run = folder / "run"
@@ -890,8 +948,10 @@ def execute_job(jobs, row, slots):
     _, backend, _, _ = synthesis_model(options.get("synthesis_profile", DEFAULT_SYNTHESIS))
     states = {} if row["state"] == "queued" else stage_records(row["progress"])
     guard = Lock()
+    active_token = token or CancelToken(key, poll=lambda: jobs.is_cancelling(key))
 
     def progress(label, state="working", done=None, total=None):
+        active_token.check()
         with guard:
             previous = states.get(label, {})
             now = time.time()
@@ -912,8 +972,9 @@ def execute_job(jobs, row, slots):
 
     @contextmanager
     def stage(label, resource):
+        active_token.check()
         progress(label, "waiting")
-        with slots.get(resource, nullcontext()):
+        with _acquire_slot(slots.get(resource)):
             limit = quota_key(backend if label in {"최종 문서 정리", "자막 번역", "시각화 문서 정리"} else "codex")
             if resource == "cloud":
                 with jobs.db() as db:
@@ -921,6 +982,7 @@ def execute_job(jobs, row, slots):
                         raise CloudPaused("선택한 서비스의 사용량 한도 해제를 기다리는 중입니다")
             progress(label)
             def report(done, total):
+                active_token.check()
                 if done == total or time.time() - states[label]["at"] >= 0.4:
                     progress(label, "working", done, total)
 
@@ -934,122 +996,155 @@ def execute_job(jobs, row, slots):
                 finished = states[label]
                 progress(label, "done", finished["done"], finished["total"])
 
-    try:
-        if options.get("output_mode") == "subtitle":
+    with cancellation_scope(active_token):
+        try:
+            active_token.check()
             if row["state"] == "queued":
-                video = checked_file(folder, read(folder / "video.json")["file"])
-                srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
-                plan = prepare_subtitle(
-                    video,
-                    run,
-                    srt=srt,
-                    language=options["language"],
-                    output_language=options["output_language"],
-                    profile=options["profile"],
-                    audio_preset=options["audio_preset"],
-                    use_local_stt=options["use_local_stt"],
-                    synthesis_profile=options["synthesis_profile"],
-                    document_tags=options.get("document_tags"),
+                video_input = checked_file(folder, read(folder / "video.json")["file"])
+                srt_input = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
+                stage_reusable_artifacts(
+                    jobs,
+                    key,
+                    options,
+                    video=video_input,
+                    srt=srt_input,
                     progress=engine_progress,
-                    stage=stage,
                 )
-                mark_finished(("음성 전사",))
-                if plan.get("needs_translation"):
+                active_token.check()
+
+            if options.get("output_mode") == "subtitle":
+                if row["state"] == "queued":
+                    video = checked_file(folder, read(folder / "video.json")["file"])
+                    srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
+                    plan = prepare_subtitle(
+                        video,
+                        run,
+                        srt=srt,
+                        language=options["language"],
+                        output_language=options["output_language"],
+                        profile=options["profile"],
+                        audio_preset=options["audio_preset"],
+                        use_local_stt=options["use_local_stt"],
+                        synthesis_profile=options["synthesis_profile"],
+                        document_tags=options.get("document_tags"),
+                        progress=engine_progress,
+                        stage=stage,
+                    )
+                    mark_finished(("음성 전사",))
+                    if plan.get("needs_translation"):
+                        jobs.update(key, state="cloud_queued")
+                        return
+                    final_srt, plan = finish_subtitle(run, stage=stage)
+                elif row["state"] == "cloud_queued":
+                    mark_finished(("음성 전사",))
+                    final_srt, plan = finish_subtitle(run, stage=stage)
+                    mark_finished(("자막 번역",))
+                else:
+                    result_meta = read(run / "subtitle_result.json")
+                    final_srt = Path(result_meta["srt"])
+                    plan = read(run / "subtitle_plan.json")
+                active_token.check()
+                progress("최종 저장")
+                try:
+                    if row["destination"]:
+                        destination = Path(row["destination"])
+                    else:
+                        directory = export_directory(jobs.config, create_default=True)
+                        destination = resolve_subtitle_export_path(directory, row["name"], plan.get("lang_tag"))
+                    jobs.update(key, destination=str(destination))
+                    checksum = export_subtitle_file(final_srt, destination)
+                    verify_subtitle_export(destination, checksum)
+                except Exception as exc:
+                    jobs.update(key, state="export_failed", error=str(exc))
+                    return
+                progress("최종 저장", "done")
+                jobs.update(key, state="saved", manifest_hash=checksum)
+                return
+
+            if options.get("output_mode") == "visual":
+                if row["state"] == "queued":
+                    video = checked_file(folder, read(folder / "video.json")["file"])
+                    srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
+                    doc_options = {k: v for k, v in options.items() if k != "output_mode"}
+                    prepare_visual(video, run, srt=srt, stage=stage,
+                                   progress=engine_progress, **doc_options)
+                    mark_finished(VISUAL_LOCAL_STAGES)
                     jobs.update(key, state="cloud_queued")
                     return
-                final_srt, plan = finish_subtitle(run, stage=stage)
-            elif row["state"] == "cloud_queued":
-                mark_finished(("음성 전사",))
-                final_srt, plan = finish_subtitle(run, stage=stage)
-                mark_finished(("자막 번역",))
-            else:
-                result_meta = read(run / "subtitle_result.json")
-                final_srt = Path(result_meta["srt"])
-                plan = read(run / "subtitle_plan.json")
-            progress("최종 저장")
-            try:
-                if row["destination"]:
-                    destination = Path(row["destination"])
-                else:
-                    directory = export_directory(jobs.config, create_default=True)
-                    destination = resolve_subtitle_export_path(directory, row["name"], plan.get("lang_tag"))
-                jobs.update(key, destination=str(destination))
-                checksum = export_subtitle_file(final_srt, destination)
-                verify_subtitle_export(destination, checksum)
-            except Exception as exc:
-                jobs.update(key, state="export_failed", error=str(exc))
+                if row["state"] == "cloud_queued":
+                    mark_finished(VISUAL_LOCAL_STAGES)
+                    finish_visual(run, stage=stage)
+                active_token.check()
+                mark_finished(VISUAL_STAGES[:-1])
+                progress("최종 저장")
+                try:
+                    destination = Path(row["destination"]) if row["destination"] else jobs.destination(row)
+                    jobs.update(key, destination=str(destination))
+                    if (destination / "export_manifest.json").is_file():
+                        checksum = verify_visual_export(destination)
+                    else:
+                        checksum = export_visual(run, destination, title=row["name"])
+                        verify_visual_export(destination, checksum)
+                except Exception as exc:
+                    jobs.update(key, state="export_failed", error=str(exc))
+                    return
+                progress("최종 저장", "done")
+                jobs.update(key, state="saved", manifest_hash=checksum)
                 return
-            progress("최종 저장", "done")
-            jobs.update(key, state="saved", manifest_hash=checksum)
-            return
 
-        if options.get("output_mode") == "visual":
             if row["state"] == "queued":
                 video = checked_file(folder, read(folder / "video.json")["file"])
                 srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
                 doc_options = {k: v for k, v in options.items() if k != "output_mode"}
-                prepare_visual(video, run, srt=srt, stage=stage,
-                               progress=engine_progress, **doc_options)
-                mark_finished(VISUAL_LOCAL_STAGES)
-                jobs.update(key, state="cloud_queued")
+                document(video, run, srt=srt, stage=stage, defer_synthesis=True,
+                         progress=engine_progress, **doc_options)
+                mark_finished(LOCAL_STAGES)
+                jobs.update(key, state="prepared" if options["prepare_only"] else "cloud_queued")
                 return
             if row["state"] == "cloud_queued":
-                mark_finished(VISUAL_LOCAL_STAGES)
-                finish_visual(run, stage=stage)
-            mark_finished(VISUAL_STAGES[:-1])
+                check_markdown_export_runtime()
+                mark_finished(LOCAL_STAGES)
+                finish_document(run, stage=stage)
+            active_token.check()
+            mark_finished(DOCUMENT_STAGES[:-1])
             progress("최종 저장")
             try:
                 destination = Path(row["destination"]) if row["destination"] else jobs.destination(row)
                 jobs.update(key, destination=str(destination))
                 if (destination / "export_manifest.json").is_file():
-                    checksum = verify_visual_export(destination)
+                    checksum = verify_export(destination, run=run)
                 else:
-                    checksum = export_visual(run, destination, title=row["name"])
-                    verify_visual_export(destination, checksum)
+                    export(run, destination, title=row["name"])
+                    checksum = verify_export(destination)
+            except MarkdownExportUnavailable as exc:
+                jobs.update(key, state="document", error=f"저장 묶음 확인 대기. {exc}")
+                return
             except Exception as exc:
                 jobs.update(key, state="export_failed", error=str(exc))
                 return
             progress("최종 저장", "done")
             jobs.update(key, state="saved", manifest_hash=checksum)
-            return
-
-        if row["state"] == "queued":
-            video = checked_file(folder, read(folder / "video.json")["file"])
-            srt = checked_file(folder, read(folder / "srt.json")["file"]) if (folder / "srt.json").exists() else None
-            doc_options = {k: v for k, v in options.items() if k != "output_mode"}
-            document(video, run, srt=srt, stage=stage, defer_synthesis=True,
-                     progress=engine_progress, **doc_options)
-            mark_finished(LOCAL_STAGES)
-            jobs.update(key, state="prepared" if options["prepare_only"] else "cloud_queued")
-            return
-        if row["state"] == "cloud_queued":
-            check_markdown_export_runtime()
-            mark_finished(LOCAL_STAGES)
-            finish_document(run, stage=stage)
-        mark_finished(DOCUMENT_STAGES[:-1])
-        progress("최종 저장")
-        try:
-            destination = Path(row["destination"]) if row["destination"] else jobs.destination(row)
-            jobs.update(key, destination=str(destination))
-            if (destination / "export_manifest.json").is_file():
-                checksum = verify_export(destination, run=run)
-            else:
-                export(run, destination, title=row["name"])
-                checksum = verify_export(destination)
-        except MarkdownExportUnavailable as exc:
-            jobs.update(key, state="document", error=f"저장 묶음 확인 대기. {exc}")
-            return
+        except JobCancelled:
+            jobs.update(
+                key,
+                allow_overwrite_cancelling=True,
+                state="cancelled",
+                error="사용자가 작업을 중단했습니다.",
+            )
+        except UsageLimit as exc:
+            jobs.update(key, state="quota", error=str(exc))
+        except CloudPaused as exc:
+            jobs.update(key, state="cloud_wait" if row["state"] == "cloud_queued" else "quota", error=str(exc))
         except Exception as exc:
-            jobs.update(key, state="export_failed", error=str(exc))
-            return
-        progress("최종 저장", "done")
-        jobs.update(key, state="saved", manifest_hash=checksum)
-    except UsageLimit as exc:
-        jobs.update(key, state="quota", error=str(exc))
-    except CloudPaused as exc:
-        jobs.update(key, state="cloud_wait" if row["state"] == "cloud_queued" else "quota", error=str(exc))
-    except Exception as exc:
-        jobs.update(key, state="failed", error=str(exc))
+            if active_token.is_cancelled() or jobs.is_cancelling(key):
+                jobs.update(
+                    key,
+                    allow_overwrite_cancelling=True,
+                    state="cancelled",
+                    error="사용자가 작업을 중단했습니다.",
+                )
+            else:
+                jobs.update(key, state="failed", error=str(exc))
 
 
 def supervise(root, config):
@@ -1063,6 +1158,7 @@ def supervise(root, config):
         recover(jobs, owner)
         write_json(owner_file, dict(boot=boot, session=os.getsid(0)))
         slots = {name: Lock() for name in ("gpu", "cpu", "cloud", "verify")}
+        tokens: dict[str, CancelToken] = {}
         with ThreadPoolExecutor(max_workers=4) as pool:
             lanes = {
                 ("queued", "queued"): (set(), 3),
@@ -1072,14 +1168,35 @@ def supervise(root, config):
             heartbeat = 0
             while True:
                 for ready, (active, limit) in lanes.items():
-                    for future in tuple(active):
+                    for item in tuple(active):
+                        job_id, future = item
                         if future.done():
-                            active.remove(future)
+                            active.remove(item)
+                            tokens.pop(job_id, None)
                             future.result()
                     if len(active) < limit:
                         row = jobs.claim(ready)
                         if row:
-                            active.add(pool.submit(execute_job, jobs, row, slots))
+                            job_id = row["id"]
+                            tok = CancelToken(job_id, poll=lambda jid=job_id: jobs.is_cancelling(jid))
+                            tokens[job_id] = tok
+                            active.add((job_id, pool.submit(execute_job, jobs, row, slots, tok)))
+                # Propagate DB cancellation requests to the specific running job's CancelToken only.
+                with jobs.db() as db:
+                    cancelling_ids = [
+                        r["id"] for r in db.execute("SELECT id FROM jobs WHERE state = 'cancelling'")
+                    ]
+                for cid in cancelling_ids:
+                    tok = tokens.get(cid)
+                    if tok is not None:
+                        tok.trigger()
+                    else:
+                        jobs.update(
+                            cid,
+                            allow_overwrite_cancelling=True,
+                            state="cancelled",
+                            error="사용자가 작업을 중단했습니다.",
+                        )
                 if any(active for active, _ in lanes.values()):
                     idle = time.monotonic()
                     if idle - heartbeat >= 3:
@@ -1089,7 +1206,7 @@ def supervise(root, config):
                 elif time.monotonic() - idle > 4:
                     owner_file.unlink(missing_ok=True)
                     return
-                time.sleep(0.25)
+                time.sleep(0.15)
 
 
 if __name__ == "__main__":

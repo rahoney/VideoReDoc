@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .. import pipeline
 from ..assemble import read_srt
+from ..cancel import JobCancelled, check_cancelled, current_cancel_token, run_cancellable, terminate_process_group
 from ..config import ROOT
 from ..media import TEXT_SUBTITLE_CODECS, executable, probe_media
 from ..storage import atomic_bytes, digest, file_hash, write_json
@@ -309,11 +310,28 @@ def worker(python, *args, log=None, report=None):
         bins.append(env["PATH"])
     env["PATH"] = os.pathsep.join(dict.fromkeys(bins))
     command = [str(python), "-m", "videoknow.stt", *map(str, args)]
+    token = current_cancel_token()
+    if token is not None:
+        token.check()
     if report is not None and log is not None:
         total = None
-        with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+        proc = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+        if token is not None:
+            token.register_proc(proc)
+        try:
+            assert proc.stdout is not None
             for line in proc.stdout:
+                if token is not None:
+                    token.check()
                 log.write(line)
                 log.flush()
                 match = re.search(r"\[STT 진행률\] .*?\((\d+)/(\d+),", line)
@@ -321,12 +339,22 @@ def worker(python, *args, log=None, report=None):
                     current, total = map(int, match.groups())
                     report(current - 1, total)
             code = proc.wait()
+            if token is not None:
+                token.check()
+        except JobCancelled:
+            terminate_process_group(proc, grace=1.5)
+            raise
+        finally:
+            if token is not None:
+                token.unregister_proc(proc)
+            if proc.poll() is None:
+                terminate_process_group(proc, grace=1.0)
         if code:
             raise RuntimeError(f"STT 작업 실패 ({code}): {log.name}")
         if total is not None:
             report(total, total)
         return None
-    proc = subprocess.run(
+    proc = run_cancellable(
         command,
         check=False,
         cwd=ROOT,
@@ -339,6 +367,142 @@ def worker(python, *args, log=None, report=None):
         details = log.name if log else proc.stderr.strip()
         raise RuntimeError(f"STT 작업 실패 ({proc.returncode}): {details}")
     return proc.stdout
+
+
+def verify_reusable_stt_dir(
+    stt_dir,
+    video,
+    duration,
+    srt,
+    settings,
+    stt_python,
+    stt_model,
+    *,
+    video_sha256=None,
+    media=None,
+    use_local_stt=False,
+):
+    """Return (saved_contract, saved_receipt) iff stt_dir is a hash-verified exact match for reuse."""
+    stt_dir = Path(stt_dir)
+    contract = stt_dir / "input.json"
+    receipt = stt_dir / "completed.json"
+    if not contract.is_file() or not receipt.is_file():
+        return None
+    try:
+        saved_contract = json.loads(contract.read_text(encoding="utf-8"))
+        saved_receipt = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(saved_contract, dict) or not isinstance(saved_receipt, dict):
+        return None
+
+    expected_video_sha = video_sha256 or file_hash(video)
+    if saved_contract.get("video") != expected_video_sha or saved_contract.get("duration") != duration:
+        return None
+
+    saved_mode = saved_contract.get("mode")
+    if srt is not None:
+        if saved_mode != "provided" or saved_contract.get("srt") != file_hash(srt):
+            return None
+        expected_identity = {"video": expected_video_sha, "duration": duration, "mode": "provided", "srt": saved_contract["srt"]}
+    else:
+        info = media if media is not None else probe_media(video)
+        has_audio = bool(info.get("has_audio"))
+        audio_language = info.get("primary_audio_language")
+        audio_streams = info.get("audio_streams") or []
+        audio_stream_index = None
+        if len(audio_streams) == 1:
+            audio_stream_index = audio_streams[0].get("index")
+        elif len(audio_streams) > 1:
+            defaults = [a for a in audio_streams if a.get("default")]
+            if len(defaults) == 1:
+                audio_stream_index = defaults[0].get("index")
+        allow_embedded = (
+            not use_local_stt
+            and settings["profile"] in ("general", "none")
+            and settings["audio_preset"] == "clean"
+            and not settings["ko_correction"]
+        )
+        candidate = (
+            select_embedded_candidate(
+                info.get("subtitle_streams", []),
+                settings["language"],
+                audio_language=audio_language,
+                has_audio=has_audio,
+            )
+            if allow_embedded
+            else None
+        )
+        if saved_mode == "embedded":
+            if (
+                not allow_embedded
+                or candidate is None
+                or saved_contract.get("embedded_subtitle") != _embedded_meta(candidate)
+            ):
+                return None
+            expected_identity = saved_contract
+        elif saved_mode == "no_audio":
+            if has_audio or candidate is not None:
+                return None
+            expected_identity = {"video": expected_video_sha, "duration": duration, "mode": "no_audio"}
+        elif saved_mode == "generated":
+            if not has_audio or saved_contract.get("settings") != settings:
+                return None
+            if candidate is not None:
+                # If embedded subtitles are currently eligible and valid, generated STT would not match transcript().
+                if extract_embedded_subtitle(
+                    video, candidate, duration, has_audio, audio_stream_index=audio_stream_index
+                ) is not None:
+                    return None
+            python = worker_python(stt_python)
+            model = Path(stt_model)
+            model_name = str(model.resolve()) if model.is_dir() else stt_model
+            expected_identity = {
+                "video": expected_video_sha,
+                "duration": duration,
+                "mode": "generated",
+                "settings": settings,
+                "runtime": json.loads(worker(python, "inspect", model_name)),
+                "implementation": {
+                    str(p.relative_to(STT)): file_hash(p)
+                    for p in sorted(STT.rglob("*"))
+                    if p.suffix in (".py", ".json", ".txt")
+                },
+            }
+            if settings["ko_correction"]:
+                pipeline_dir = Path(pipeline.__file__).parent
+                expected_identity["correction_runtime"] = {
+                    p.name: file_hash(p) for p in sorted(pipeline_dir.glob("*.py"))
+                }
+        else:
+            return None
+
+    if saved_contract != expected_identity:
+        return None
+    files = saved_receipt.get("files")
+    transcript_rel = saved_receipt.get("transcript")
+    if (
+        saved_receipt.get("input_sha256") != digest(saved_contract)
+        or not isinstance(files, dict)
+        or not isinstance(transcript_rel, str)
+        or transcript_rel not in files
+    ):
+        return None
+    for name, checksum in files.items():
+        path = stt_dir / name
+        if not path.is_file() or not path.resolve().is_relative_to(stt_dir.resolve()):
+            return None
+        if file_hash(path) != checksum:
+            return None
+    if saved_mode == "embedded":
+        saved_srt = stt_dir / transcript_rel
+        if file_hash(saved_srt) != saved_contract.get("srt"):
+            return None
+        if not _valid_embedded_subtitle(
+            saved_srt, video, duration, has_audio, audio_stream_index=audio_stream_index
+        ):
+            return None
+    return saved_contract, saved_receipt
 
 
 def transcript(

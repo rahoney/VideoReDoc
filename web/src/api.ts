@@ -196,6 +196,9 @@ export type YouTubeProbeResult = {
   duration: number | null
   uploader: string | null
   estimated_size: number
+  reusable_job_id?: string | null
+  reusable_size?: number | null
+  reusable_past_modes?: string[]
 }
 export type YouTubeDownloadStatus = {
   id: string
@@ -205,6 +208,20 @@ export type YouTubeDownloadStatus = {
   percent: number
   name: string
   error: string | null
+  reused?: boolean
+  reused_from?: string | null
+}
+export type ReusableSource = {
+  source_job_id: string
+  name: string
+  size: number
+  sha256: string
+  source_kind: 'youtube' | 'upload'
+  youtube_url: string | null
+  last_mode: 'document' | 'visual' | 'subtitle'
+  last_updated: number
+  past_modes: ('document' | 'visual' | 'subtitle')[]
+  available_artifacts: string[]
 }
 export type UpdateLastResult = {
   state: 'succeeded' | 'failed'

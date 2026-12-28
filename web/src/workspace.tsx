@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, FilePlus2, FileText, FolderOpen, HardDrive, Image as ImageIcon, Layers3, LayoutTemplate, Link2, Loader2, Play, RotateCcw, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
+import { Check, ChevronDown, Download, FilePlus2, FileText, FolderOpen, HardDrive, History, Image as ImageIcon, Layers3, LayoutTemplate, Link2, Loader2, Play, RotateCcw, Square, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { api, clock, sizeLabel, upload, type DocumentTagCatalog, type DocumentTags, type PreflightResult, type Settings, type YouTubeDownloadStatus, type YouTubeProbeResult, type YtDlpStatus } from './api'
+import { api, clock, sizeLabel, upload, type DocumentTagCatalog, type DocumentTags, type PreflightResult, type ReusableSource, type Settings, type YouTubeDownloadStatus, type YouTubeProbeResult, type YtDlpStatus } from './api'
 import {
   type Lang,
   OUTPUT_LANGUAGE_CODES,
@@ -59,10 +59,18 @@ const pendingKey = 'videoknow-pending'
 const modeKey = 'videoredoc-mode'
 const MAX_TOPICS = 4
 const MAX_SCREENS = 3
+class DownloadCancelled extends Error {}
+
+function errorText(err: unknown): string {
+  if (err instanceof Error) return err.message
+  return String(err).replace(/^Error:\s*/, '')
+}
+
 type Draft = {
   id: string; name: string; video?: File; srt?: File; srtName?: string
   youtubeUrl?: string; durationSec?: number | null; estimatedSize?: number | null
-  error?: string; options?: Partial<Options>; registered?: boolean
+  reusableSourceJobId?: string; reusableSize?: number; reusablePastModes?: string[]
+  error?: string; notice?: string; options?: Partial<Options>; registered?: boolean
 }
 type Options = {
   output_mode: OutputMode
@@ -151,14 +159,19 @@ function windowsPath(path: string) {
 const diskName = (path: string) => windowsPath(path).match(/^[A-Z]:/)?.[0] ?? (/^Mac/.test(navigator.platform) ? 'Mac' : 'WSL')
 const canOpenDocument = (job: Job) => job.output_mode !== 'subtitle' && ['saved', 'existing', 'cleanup_failed', 'cleaning', 'document', 'export_queued', 'export_failed'].includes(job.state)
 const canDownloadSubtitle = (job: Job) => job.output_mode === 'subtitle' && ['saved', 'cleanup_failed', 'cleaning', 'export_failed'].includes(job.state)
-const canDelete = (job: Job) => !['queued', 'running', 'cloud_queued', 'export_queued', 'cleaning'].includes(job.state)
+const canDelete = (job: Job) => !['queued', 'running', 'cancelling', 'cloud_queued', 'export_queued', 'cleaning'].includes(job.state)
+const canCancelJob = (job: Job) => ['queued', 'running', 'cloud_queued', 'export_queued', 'cloud_wait'].includes(job.state)
 
 export function Workspace({ settings, changingModel, onConnectAi }: {
   settings?: Settings; changingModel: boolean; onConnectAi: () => void
 }) {
   const { lang, t } = useLang()
   const client = useQueryClient()
-  const queue = useQuery({ queryKey: ['jobs'], queryFn: () => api<Job[]>('/jobs'), refetchInterval: 3000 })
+  const queue = useQuery({
+    queryKey: ['jobs'],
+    queryFn: () => api<Job[]>('/jobs'),
+    refetchInterval: query => (query.state.data?.some(job => job.state === 'cancelling') ? 500 : 3000),
+  })
   const jobs = queue.data ?? []
   const [drafts, setDrafts] = useState<Draft[]>(loadPending)
   const [intakeMode, setIntakeModeState] = useState<OutputMode>(loadMode)
@@ -168,7 +181,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
   const [confirm, setConfirm] = useState<'run' | 'cleanup' | 'missing-options' | null>(null)
   const [appliedAll, setAppliedAll] = useState(false)
   const [deleteTargets, setDeleteTargets] = useState<Job[] | null>(null)
-  const [action, setAction] = useState<{ job: Job; type: 'resume' | 'export' } | null>(null)
+  const [action, setAction] = useState<{ job: Job; type: 'resume' | 'export' | 'cancel' } | null>(null)
   const [exportName, setExportName] = useState('')
   const [editDestination, setEditDestination] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -176,20 +189,40 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
   const [intakeError, setIntakeError] = useState('')
   const intakeAlert = useRef<HTMLParagraphElement>(null)
   const [copy, setCopy] = useState<{ id: string; done: number; total: number; registered?: boolean; phase?: 'upload' | 'downloading' | 'merging' }>()
+  const cancelledDownloads = useRef<Set<string>>(new Set())
   const fileInput = useRef<HTMLInputElement>(null)
   const [ytUrl, setYtUrl] = useState('')
   const [probingYt, setProbingYt] = useState(false)
+  const [reusePick, setReusePick] = useState('')
+  const [reuseOpen, setReuseOpen] = useState(false)
+  const reuseBoxRef = useRef<HTMLDivElement>(null)
   const ytStatus = useQuery({
     queryKey: ['youtube-status'],
     queryFn: () => api<YtDlpStatus>('/youtube/status'),
   })
+  const reusableQuery = useQuery({
+    queryKey: ['reusable-sources'],
+    queryFn: () => api<ReusableSource[]>('/reusable-sources'),
+    refetchInterval: 10000,
+  })
+  const reusableSources = reusableQuery.data ?? []
+  const selectedReuseSource = reusableSources.find(item => item.source_job_id === reusePick)
+
+  useEffect(() => {
+    if (!reuseOpen) return
+    const onOutside = (event: MouseEvent) => {
+      if (!reuseBoxRef.current?.contains(event.target as Node)) setReuseOpen(false)
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [reuseOpen])
 
   function saveDrafts(next: Draft[]) {
     setDrafts(next)
     localStorage.setItem(
       pendingKey,
-      JSON.stringify(next.map(({ id, name, srtName, youtubeUrl, durationSec, estimatedSize, options }) => ({
-        id, name, srtName, youtubeUrl, durationSec, estimatedSize, options,
+      JSON.stringify(next.map(({ id, name, srtName, youtubeUrl, durationSec, estimatedSize, reusableSourceJobId, reusableSize, reusablePastModes, options }) => ({
+        id, name, srtName, youtubeUrl, durationSec, estimatedSize, reusableSourceJobId, reusableSize, reusablePastModes, options,
       }))),
     )
   }
@@ -237,7 +270,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
   }
   function attach(id: string, patch: Partial<Draft>) {
     setAppliedAll(false)
-    saveDrafts(drafts.map(row => row.id === id ? { ...row, ...patch, error: undefined } : row))
+    saveDrafts(drafts.map(row => row.id === id ? { ...row, ...patch, error: undefined, notice: undefined } : row))
   }
   function applyOptionsToAll(source: Options) {
     saveDrafts(drafts.map(row => ({
@@ -276,6 +309,32 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     return false
   }
 
+  function renderPastModePills(modes: string[] | undefined) {
+    if (!modes?.length) return null
+    return <span className="reuse-mode-tags">
+      {modes.map(m => (
+        <span key={m}>{renderModePill(m === 'subtitle' ? 'subtitle' : m === 'visual' ? 'visual' : 'document')}</span>
+      ))}
+    </span>
+  }
+
+  function addReusableSource(event: FormEvent) {
+    event.preventDefault()
+    const picked = reusableSources.find(item => item.source_job_id === reusePick)
+    if (!picked) return
+    setIntakeError('')
+    saveDrafts([...drafts, {
+      id: crypto.randomUUID().replaceAll('-', ''),
+      name: picked.name,
+      reusableSourceJobId: picked.source_job_id,
+      reusableSize: picked.size,
+      reusablePastModes: picked.past_modes,
+      options: { output_mode: intakeMode },
+    }])
+    setReusePick('')
+    setReuseOpen(false)
+  }
+
   async function addYoutubeUrl(event: FormEvent) {
     event.preventDefault()
     const raw = ytUrl.trim()
@@ -289,7 +348,10 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
         name: probed.display_name,
         youtubeUrl: probed.canonical_url,
         durationSec: probed.duration,
-        estimatedSize: probed.estimated_size,
+        estimatedSize: probed.reusable_size ?? probed.estimated_size,
+        reusableSourceJobId: probed.reusable_job_id ?? undefined,
+        reusableSize: probed.reusable_size ?? undefined,
+        reusablePastModes: probed.reusable_past_modes?.length ? probed.reusable_past_modes : undefined,
         options: { output_mode: intakeMode },
       }])
       setYtUrl('')
@@ -300,7 +362,17 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     }
   }
 
+  async function cancelActiveDownload(id: string) {
+    cancelledDownloads.current.add(id)
+    try {
+      await api('/youtube/download/' + id + '/cancel', {})
+    } catch {
+      /* ignore if already finished */
+    }
+  }
+
   async function downloadYoutubeDraft(draft: Draft) {
+    cancelledDownloads.current.delete(draft.id)
     const start = await api<YouTubeDownloadStatus>('/youtube/download', {
       id: draft.id,
       url: draft.youtubeUrl,
@@ -308,14 +380,23 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     })
     let current = start
     while (current.state === 'starting' || current.state === 'downloading' || current.state === 'merging') {
+      if (cancelledDownloads.current.has(draft.id)) {
+        throw new DownloadCancelled(t('ytDownloadCancelled'))
+      }
       setCopy({
         id: draft.id,
         done: current.done_bytes,
         total: current.total_bytes || draft.estimatedSize || 0,
         phase: current.state === 'merging' ? 'merging' : 'downloading',
       })
-      await new Promise(resolve => window.setTimeout(resolve, 600))
+      await new Promise(resolve => window.setTimeout(resolve, 400))
+      if (cancelledDownloads.current.has(draft.id)) {
+        throw new DownloadCancelled(t('ytDownloadCancelled'))
+      }
       current = await api<YouTubeDownloadStatus>('/youtube/download/' + draft.id)
+    }
+    if (current.state === 'cancelled' || cancelledDownloads.current.has(draft.id)) {
+      throw new DownloadCancelled(t('ytDownloadCancelled'))
     }
     if (current.state !== 'done') {
       throw new Error(current.error || '유튜브 다운로드에 실패했습니다.')
@@ -337,18 +418,22 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     setIntakeError('')
     let remaining = [...drafts]
     try {
-      const readyToCheck = drafts.filter(draft => (draft.video || draft.youtubeUrl) && (!draft.srtName || draft.srt))
+      const readyToCheck = drafts.filter(draft => (draft.video || draft.youtubeUrl || draft.reusableSourceJobId) && (!draft.srtName || draft.srt))
       let preflight: PreflightResult | undefined
       if (readyToCheck.length > 0) {
         preflight = await api<PreflightResult>('/preflight', {
           items: readyToCheck.map(draft => {
             const opts = normalizeOptions(draft.options, lang, intakeMode)
+            const isReusedOnly = Boolean(draft.reusableSourceJobId && !draft.video && !draft.youtubeUrl)
             return {
               id: draft.id,
               name: draft.name,
-              size: (draft.video?.size ?? draft.estimatedSize ?? 50_000_000) + (draft.srt?.size ?? 0),
+              size: (draft.video?.size ?? draft.reusableSize ?? draft.estimatedSize ?? 50_000_000) + (draft.srt?.size ?? 0),
               has_srt: !!draft.srt,
               is_youtube: Boolean(draft.youtubeUrl && !draft.video),
+              youtube_url: draft.youtubeUrl ?? undefined,
+              is_reused: isReusedOnly,
+              source_job_id: isReusedOnly ? draft.reusableSourceJobId : undefined,
               options: toApiOptions(opts, profileId),
             }
           }),
@@ -359,14 +444,27 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
       }
       for (const draft of drafts) {
         try {
-          if ((!draft.video && !draft.youtubeUrl) || (draft.srtName && !draft.srt)) {
+          if ((!draft.video && !draft.youtubeUrl && !draft.reusableSourceJobId) || (draft.srtName && !draft.srt)) {
             throw new Error(t('errReselectFiles'))
           }
           const check = preflight?.items[draft.id]
           if (check && !check.ok) {
             throw new Error(check.errors.join(' · '))
           }
-          if (draft.youtubeUrl && !draft.video) {
+          remaining = remaining.map(row => row.id === draft.id ? { ...row, error: undefined, notice: undefined } : row)
+          saveDrafts(remaining)
+          if (draft.reusableSourceJobId && !draft.video && !draft.youtubeUrl) {
+            await api('/inputs/reuse', {
+              id: draft.id,
+              source_job_id: draft.reusableSourceJobId,
+              name: draft.name,
+            })
+            if (draft.srt) {
+              const srtTotal = draft.srt.size
+              setCopy({ id: draft.id, done: 0, total: srtTotal, phase: 'upload' })
+              await upload(draft.id, 'srt', draft.srt, done => setCopy({ id: draft.id, done, total: srtTotal, phase: 'upload' }))
+            }
+          } else if (draft.youtubeUrl && !draft.video) {
             await downloadYoutubeDraft(draft)
             if (draft.srt) {
               const srtTotal = draft.srt.size
@@ -388,18 +486,29 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
           remaining = remaining.filter(row => row.id !== draft.id)
           saveDrafts(remaining)
           void client.invalidateQueries({ queryKey: ['jobs'] })
+          void client.invalidateQueries({ queryKey: ['reusable-sources'] })
         } catch (err) {
           const registered = preflight?.items[draft.id]?.registered || draft.registered
-          remaining = remaining.map(row => row.id === draft.id ? { ...row, error: String(err), registered } : row)
+          if (err instanceof DownloadCancelled) {
+            remaining = remaining.map(row => row.id === draft.id
+              ? { ...row, error: undefined, notice: err.message, registered }
+              : row)
+          } else {
+            remaining = remaining.map(row => row.id === draft.id
+              ? { ...row, error: errorText(err), notice: undefined, registered }
+              : row)
+          }
           saveDrafts(remaining)
+          void client.invalidateQueries({ queryKey: ['reusable-sources'] })
         }
       }
     } catch (err) {
-      setIntakeError(String(err))
+      setIntakeError(errorText(err))
     } finally {
       setBusy(false)
       setCopy(undefined)
       void client.invalidateQueries({ queryKey: ['settings'] })
+      void client.invalidateQueries({ queryKey: ['reusable-sources'] })
     }
   }
   const eligible = jobs.filter((job): job is Job & { work_directory: string } => Boolean(job.work_directory))
@@ -429,6 +538,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
       setBusy(false)
       void client.invalidateQueries({ queryKey: ['jobs'] })
       void client.invalidateQueries({ queryKey: ['settings'] })
+      void client.invalidateQueries({ queryKey: ['reusable-sources'] })
     }
   }
   async function deleteJobs() {
@@ -446,7 +556,15 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
       setBusy(false)
       void client.invalidateQueries({ queryKey: ['jobs'] })
       void client.invalidateQueries({ queryKey: ['settings'] })
+      void client.invalidateQueries({ queryKey: ['reusable-sources'] })
     }
+  }
+  async function cancelJobNow(job: Job) {
+    setBusy(true); setError('')
+    try {
+      await api('/jobs/' + job.id + '/cancel', {})
+    } catch (err) { setError(String(err)) }
+    finally { setBusy(false); void client.invalidateQueries({ queryKey: ['jobs'] }) }
   }
   async function runAction() {
     if (!action) return
@@ -457,7 +575,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     } catch (err) { setError(String(err)) }
     finally { setBusy(false); void client.invalidateQueries({ queryKey: ['jobs'] }) }
   }
-  const pending = jobs.filter(job => ['queued', 'running', 'export_queued', 'cloud_wait', 'cloud_queued'].includes(job.state)).length
+  const pending = jobs.filter(job => ['queued', 'running', 'cancelling', 'export_queued', 'cloud_wait', 'cloud_queued'].includes(job.state)).length
   const finishedRemovable = jobs.filter(job => ['saved', 'existing'].includes(job.state))
   const model = settings?.synthesis_models.find(option => option.id === settings.synthesis_profile)
   const normalizedDrafts = drafts.map(draft => normalizeOptions(draft.options, lang, intakeMode))
@@ -542,25 +660,80 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
           </button>
         </form>
       </div>
+      <div className="reuse-intake-box">
+        <div className="yt-intake-head">
+          <strong className="yt-intake-title"><History size={16} aria-hidden="true" /> {t('reuseIntakeLabel')}</strong>
+        </div>
+        <form className="reuse-intake-form" onSubmit={addReusableSource}>
+          <div className="reuse-picker" ref={reuseBoxRef}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && reuseOpen) {
+                event.stopPropagation()
+                setReuseOpen(false)
+              }
+            }}>
+            <button type="button" className="reuse-picker-trigger"
+              disabled={busy || !reusableSources.length}
+              aria-haspopup="listbox"
+              aria-expanded={reuseOpen}
+              aria-label={t('reuseIntakeLabel')}
+              onClick={() => setReuseOpen(open => !open)}>
+              {selectedReuseSource ? <>
+                {renderPastModePills(selectedReuseSource.past_modes)}
+                <span className="reuse-option-name">{selectedReuseSource.name}</span>
+                <span className="reuse-option-size">{sizeLabel(selectedReuseSource.size)}</span>
+              </> : <span className="reuse-picker-placeholder">
+                {reusableSources.length ? t('reusePlaceholder') : t('reuseEmpty')}
+              </span>}
+              <ChevronDown size={15} className="reuse-picker-chevron" aria-hidden="true" />
+            </button>
+            {reuseOpen && reusableSources.length > 0 && <div className="reuse-picker-menu" role="listbox" aria-label={t('reuseIntakeLabel')}>
+              {reusableSources.map(item => {
+                const isSelected = item.source_job_id === reusePick
+                return <button type="button" key={item.source_job_id} role="option" aria-selected={isSelected}
+                  className={'reuse-picker-option' + (isSelected ? ' is-selected' : '')}
+                  onClick={() => { setReusePick(item.source_job_id); setReuseOpen(false) }}>
+                  {renderPastModePills(item.past_modes)}
+                  <span className="reuse-option-name" title={item.name}>{item.name}</span>
+                  <span className="reuse-option-size">{sizeLabel(item.size)}</span>
+                  {isSelected && <Check size={14} className="reuse-option-check" aria-hidden="true" />}
+                </button>
+              })}
+            </div>}
+          </div>
+          <button type="submit" className="button secondary" disabled={busy || !reusePick}>
+            <History size={15} aria-hidden="true" />
+            <span>{t('reuseAddBtn')}</span>
+          </button>
+        </form>
+      </div>
       {intakeError && <p ref={intakeAlert} className="alert error whitespace-pre-wrap" role="alert">{intakeError}</p>}
       {drafts.length > 0 && <ul className="draft-list">{drafts.map((row, idx) => {
         const rowOptions = normalizedDrafts[idx]
         const complete = isOptionsComplete(rowOptions)
+        const isReusedOnly = Boolean(row.reusableSourceJobId && !row.video && !row.youtubeUrl)
+        const isYtReuse = Boolean(row.youtubeUrl && row.reusableSourceJobId)
         return <li key={row.id}>
         <div className="min-w-0 flex-1">
           <strong className="file-name">
             {renderModePill(rowOptions.output_mode)}
-            {row.youtubeUrl && <span className="srt-pill yt-pill">{t('ytBadge')}</span>} {row.name}
+            {row.youtubeUrl && <span className="srt-pill yt-pill">{t('ytBadge')}</span>}
+            {isYtReuse && <span className="srt-pill yt-reuse-pill">{t('ytReuseBadge')}</span>}
+            {isReusedOnly && <span className="srt-pill reuse-pill">{t('reuseBadge')}</span>} {row.name}
           </strong>
-          <p>
+          <p className="draft-meta">
+            {row.reusablePastModes?.length ? <span className="draft-past-wrap">{renderPastModePills(row.reusablePastModes)}</span> : null}
             {row.video
               ? sizeLabel(row.video.size)
-              : row.youtubeUrl
-                ? [row.durationSec ? clock(row.durationSec) : '', row.estimatedSize ? '~' + sizeLabel(row.estimatedSize) : ''].filter(Boolean).join(' · ')
-                : ''}
+              : isReusedOnly
+                ? (row.reusableSize ? sizeLabel(row.reusableSize) : '')
+                : row.youtubeUrl
+                  ? [row.durationSec ? clock(row.durationSec) : '', row.reusableSize ? sizeLabel(row.reusableSize) : (row.estimatedSize ? '~' + sizeLabel(row.estimatedSize) : '')].filter(Boolean).join(' · ')
+                  : ''}
             {row.srtName ? ' · ' + row.srtName : ' · ' + t('autoStt')} · {formatLanguageName(rowOptions.output_language, lang)}
             {!complete && <span className="error"> · {t('optionsRequiredBadge')}</span>}
           </p>
+          {row.notice && <p role="status" className="draft-notice">{row.notice}</p>}
           {row.error && <p role="alert" className="error">{row.error}</p>}
           {copy?.id === row.id && <div className="copy-progress">
             {copy.phase === 'merging'
@@ -569,9 +742,13 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
                 <progress value={copy.total > 0 ? copy.done : undefined} max={copy.total > 0 ? copy.total : undefined} />
                 <span>{copy.phase === 'downloading' ? t('ytDownloading') + ' ' : ''}{copy.total > 0 ? `${sizeLabel(copy.done)} / ${sizeLabel(copy.total)}` : sizeLabel(copy.done)}</span>
               </>}
+            {(copy.phase === 'downloading' || copy.phase === 'merging') && <button type="button" className="button secondary danger copy-stop-btn"
+              onClick={() => void cancelActiveDownload(row.id)}>
+              <Square size={12} aria-hidden="true" /><span>{t('stopDownloadBtn')}</span>
+            </button>}
           </div>}
         </div>
-        {!row.video && !row.youtubeUrl && <label className="button secondary pick-label">{t('reselectVideo')}<input type="file" accept="video/*,.mkv,.mts,.m2ts" disabled={busy}
+        {!row.video && !row.youtubeUrl && !row.reusableSourceJobId && <label className="button secondary pick-label">{t('reselectVideo')}<input type="file" accept="video/*,.mkv,.mts,.m2ts" disabled={busy}
           onChange={event => { const video = event.currentTarget.files?.[0]; if (video?.name === row.name) { setIntakeError(''); attach(row.id, { video }) } else setIntakeError(t('errSameVideo')) }} /></label>}
         <button className={complete ? 'button ghost' : 'button secondary'} disabled={busy} aria-expanded={editing === row.id}
           onClick={() => { setAppliedAll(false); setEditing(editing === row.id ? undefined : row.id) }}>{t('optionsBtn')}</button>
@@ -647,7 +824,19 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
           <td><div className="row-actions">
             {canOpenDocument(job) && <a className="button secondary" href={'#document=' + job.id}>{t('openDocument')}</a>}
             {canDownloadSubtitle(job) && <a className="button secondary" href={'/api/jobs/' + job.id + '/subtitle'}><Download size={15} /> {t('downloadSrt')}</a>}
-            {['prepared', 'failed', 'interrupted', 'quota', 'cloud_wait'].includes(job.state) && <button className="button secondary" disabled={busy} onClick={() => setAction({ job, type: 'resume' })}><RotateCcw size={15} />{job.state === 'prepared' ? t('startSynthesis') : t('resume')}</button>}
+            {canCancelJob(job) && <button className="button secondary danger" disabled={busy}
+              onClick={() => {
+                if (job.state === 'running') {
+                  setError('')
+                  setAction({ job, type: 'cancel' })
+                } else {
+                  void cancelJobNow(job)
+                }
+              }}><Square size={13} aria-hidden="true" />{t('stopBtn')}</button>}
+            {job.state === 'cancelling' && <button className="button secondary" disabled>
+              <Loader2 size={14} className="spin" aria-hidden="true" />{t('stoppingBtn')}
+            </button>}
+            {['prepared', 'failed', 'interrupted', 'cancelled', 'quota', 'cloud_wait'].includes(job.state) && <button className="button secondary" disabled={busy} onClick={() => setAction({ job, type: 'resume' })}><RotateCcw size={15} />{job.state === 'prepared' ? t('startSynthesis') : t('resume')}</button>}
             {['export_failed', 'document'].includes(job.state) && <button className="button secondary" disabled={busy} onClick={() => { setExportName(''); setAction({ job, type: 'export' }) }}>{t('retryExport')}</button>}
             {canDelete(job) && <button className="button ghost danger" disabled={busy} onClick={() => setDeleteTargets([job])}>{t('remove')}</button>}
           </div></td>
@@ -743,9 +932,11 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
           <button className="button primary" disabled={busy}>{t('save')}</button></div>
       </form>
     </Modal>}
-    {action && <Modal title={action.type === 'export' ? t('modalRetryExportTitle') : t('modalResumeTitle')} onClose={() => !busy && setAction(null)}>
+    {action && <Modal title={action.type === 'export' ? t('modalRetryExportTitle') : action.type === 'cancel' ? t('modalCancelTitle') : t('modalResumeTitle')} onClose={() => !busy && setAction(null)}>
       <p>{action.job.name}</p>
-      {action.type === 'resume' ? (action.job.prepare_only && action.job.state !== 'prepared') || (action.job.output_mode === 'subtitle' && action.job.output_language === 'original') ?
+      {action.type === 'cancel' ?
+        <p>{t('modalCancelDesc')}</p> :
+      action.type === 'resume' ? (action.job.prepare_only && action.job.state !== 'prepared') || (action.job.output_mode === 'subtitle' && action.job.output_language === 'original') ?
         <p>{t('modalResumeLocal')}</p> :
         action.job.output_mode === 'subtitle' ?
           <p>{t('modalResumeTranslatePrefix')}<strong>{action.job.synthesis_label}</strong>{t('modalResumeTranslateSuffix')}</p> :
@@ -753,7 +944,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
         <label className="settings-label">{action.job.output_mode === 'subtitle' ? t('modalSubtitleFilenameLabel') : t('modalSubfolderLabel')}<input value={exportName} onChange={e => setExportName(e.target.value)} /></label>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="dialog-actions"><button className="button secondary" disabled={busy} onClick={() => setAction(null)}>{t('cancel')}</button>
-        <button className="button primary" disabled={busy} onClick={() => void runAction()}>{action.type === 'export' ? t('exportBtn') : t('runBtn')}</button></div>
+        <button className={action.type === 'cancel' ? 'button danger-fill' : 'button primary'} disabled={busy} onClick={() => void runAction()}>{action.type === 'export' ? t('exportBtn') : action.type === 'cancel' ? t('stopBtn') : t('runBtn')}</button></div>
     </Modal>}
   </main>
 }

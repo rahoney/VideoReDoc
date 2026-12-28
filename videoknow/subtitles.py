@@ -10,6 +10,7 @@ import re
 
 import pysrt
 
+from .cancel import check_cancelled
 from .config import (
     DEFAULT_SYNTHESIS,
     OUTPUT_LANGUAGES,
@@ -376,6 +377,7 @@ def translate_srt(
         report(0, total)
         prev_context: list[dict] = []
         for idx, batch in enumerate(batches):
+            check_cancelled()
             chunk_dir = work_dir / "translate" / f"chunk-{idx:04d}"
             chunk_map = _translate_batch(
                 batch,

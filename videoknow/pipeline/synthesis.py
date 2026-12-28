@@ -18,6 +18,7 @@ from dataclasses import asdict
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from ..cancel import JobCancelled, check_cancelled, run_cancellable
 from ..config import has_document_tags
 from ..custom_ai import (
     CustomApiError,
@@ -472,7 +473,7 @@ def _codex_seed(scope: dict, shared: str, budget, model: str, effort: str) -> di
             (seed_dir / "events.jsonl").open("x") as stdout,
             (seed_dir / "stderr.txt").open("x") as stderr,
         ):
-            proc = subprocess.run(
+            proc = run_cancellable(
                 cmd,
                 input=seed_prompt,
                 text=True,
@@ -480,7 +481,11 @@ def _codex_seed(scope: dict, shared: str, budget, model: str, effort: str) -> di
                 stdout=stdout,
                 stderr=stderr,
                 timeout=1800,
+                runner=subprocess.run,
             )
+    except JobCancelled:
+        write_json(seed_dir / "receipt.json", {"status": "cancelled"})
+        raise
     except (subprocess.TimeoutExpired, FileNotFoundError):
         scope["seeds"][key] = None
         return None
@@ -526,6 +531,7 @@ def read_cli_receipt(directory, identity):
 
 
 def call_cli(directory, prompt, budget, model, effort, *, backend, previous=None):
+    check_cancelled()
     if isinstance(backend, str) and backend.startswith("custom:"):
         provider = custom_provider_by_backend(backend)
         if provider is None:
@@ -661,7 +667,7 @@ def call_cli(directory, prompt, budget, model, effort, *, backend, previous=None
                 (directory / "events.jsonl").open("x") as stdout,
                 (directory / "stderr.txt").open("x") as stderr,
             ):
-                proc = subprocess.run(
+                proc = run_cancellable(
                     cmd,
                     input=stdin,
                     text=True,
@@ -669,7 +675,11 @@ def call_cli(directory, prompt, budget, model, effort, *, backend, previous=None
                     stdout=stdout,
                     stderr=stderr,
                     timeout=1800,
+                    runner=subprocess.run,
                 )
+        except JobCancelled:
+            write_json(receipt, {"status": "cancelled"})
+            raise
         except subprocess.TimeoutExpired as exc:
             write_json(receipt, {"status": "timeout"})
             raise RuntimeError(f"{label} 호출 시간 초과: {directory}") from exc

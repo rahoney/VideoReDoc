@@ -24,6 +24,11 @@ from urllib.parse import parse_qs, urlparse, urlunparse
 
 from .config import ROOT
 from .gui.jobs import VIDEO_EXTENSIONS, Jobs, checked_file, file_lock, read
+from .gui.reuse import (
+    find_reusable_youtube_video,
+    list_reusable_sources,
+    reuse_video_to_job,
+)
 from .media import executable
 from .paths import default_assets
 from .storage import write_json
@@ -637,6 +642,24 @@ def validate_youtube_url(raw_url: str) -> str:
     return urlunparse(normalized)
 
 
+def extract_youtube_video_id(canonical_url: str) -> str | None:
+    """Extract the YouTube video ID from a validated YouTube URL, if determinable."""
+    parsed = urlparse(canonical_url)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path or ""
+    candidate = ""
+    if host == "youtu.be":
+        candidate = path.strip("/").split("/", 1)[0]
+    elif path.rstrip("/") == "/watch":
+        candidate = parse_qs(parsed.query).get("v", [""])[0].strip()
+    else:
+        for prefix in ("/shorts/", "/live/", "/embed/", "/v/"):
+            if path.startswith(prefix):
+                candidate = path[len(prefix) :].split("/", 1)[0]
+                break
+    return candidate if candidate and _VIDEO_ID_RE.fullmatch(candidate) else None
+
+
 def _supports_js_runtimes(cmd_prefix: list[str]) -> bool:
     cache_key = " ".join(cmd_prefix)
     if cache_key in _HELP_CACHE:
@@ -658,6 +681,7 @@ def _supports_js_runtimes(cmd_prefix: list[str]) -> bool:
 
 def _extra_runtime_args(cmd_prefix: list[str]) -> list[str]:
     args: list[str] = []
+    ffmpeg_path: str | None = None
     try:
         ffmpeg_path = executable("ffmpeg")
     except OSError, ValueError, RuntimeError:
@@ -930,14 +954,37 @@ class YouTubeManager:
         finally:
             self._update_lock.release()
 
+    def probe(self, url: str, *, timeout: float = 25.0) -> dict[str, Any]:
+        """Probe YouTube metadata and annotate whether a verified local copy can be reused."""
+        info = probe_youtube_video(url, root=self.root, timeout=timeout)
+        match = find_reusable_youtube_video(
+            self.queue,
+            info.get("video_id"),
+            info.get("canonical_url"),
+            verify_hash=False,
+        )
+        if match is not None:
+            receipt = match["receipt"]
+            past_modes: list[str] = []
+            for item in list_reusable_sources(self.queue):
+                if item["sha256"] == receipt["sha256"]:
+                    past_modes = list(item["past_modes"])
+                    break
+            info["reusable_job_id"] = match["job_id"]
+            info["reusable_size"] = int(receipt["size"])
+            info["reusable_past_modes"] = past_modes
+        else:
+            info["reusable_job_id"] = None
+            info["reusable_size"] = None
+            info["reusable_past_modes"] = []
+        return info
+
     def start_download(
         self, job_id: str, url: str, display_name: str
     ) -> dict[str, Any]:
         folder = self.queue.folder(job_id)
         canonical = validate_youtube_url(url)
-        cmd, _, _ = resolve_ytdlp_command(self.root)
-        if not cmd:
-            raise ValueError("유튜브 다운로더(yt-dlp)를 먼저 설치하세요.")
+        video_id = extract_youtube_video_id(canonical)
 
         receipt_path = folder / "video.json"
         if receipt_path.is_file():
@@ -952,6 +999,8 @@ class YouTubeManager:
                     "percent": 100.0,
                     "name": str(saved["name"]),
                     "error": None,
+                    "reused": bool(saved.get("reused_from")),
+                    "reused_from": saved.get("reused_from"),
                 }
                 with self._lock:
                     self._tasks[job_id] = snapshot
@@ -966,6 +1015,39 @@ class YouTubeManager:
         safe_name = display_name.strip() or _sanitize_display_name(
             "youtube_video", "", ".mp4"
         )
+
+        # Reuse an existing verified download for the same YouTube video without invoking yt-dlp.
+        reusable = find_reusable_youtube_video(
+            self.queue, video_id, canonical, verify_hash=True
+        )
+        if reusable is not None:
+            try:
+                saved = reuse_video_to_job(
+                    self.queue,
+                    job_id,
+                    reusable["job_id"],
+                    display_name=safe_name,
+                )
+                snapshot = {
+                    "id": job_id,
+                    "state": "done",
+                    "done_bytes": int(saved["size"]),
+                    "total_bytes": int(saved["size"]),
+                    "percent": 100.0,
+                    "name": str(saved["name"]),
+                    "error": None,
+                    "reused": True,
+                    "reused_from": reusable["job_id"],
+                }
+                with self._lock:
+                    self._tasks[job_id] = snapshot
+                return dict(snapshot)
+            except (OSError, ValueError, KeyError):
+                pass
+
+        cmd, _, _ = resolve_ytdlp_command(self.root)
+        if not cmd:
+            raise ValueError("유튜브 다운로더(yt-dlp)를 먼저 설치하세요.")
         with self._lock:
             existing = self._tasks.get(job_id)
             if existing and existing["state"] in {"starting", "downloading", "merging"}:
@@ -1183,15 +1265,19 @@ class YouTubeManager:
                 digest = _sha256_file(downloaded)
                 downloaded.replace(target)
                 final_name = Path(display_name).stem + ext
-                write_json(
-                    folder / "video.json",
-                    {
-                        "name": final_name,
-                        "size": size,
-                        "file": final_file,
-                        "sha256": digest,
+                video_id = extract_youtube_video_id(canonical_url)
+                receipt_payload: dict[str, Any] = {
+                    "name": final_name,
+                    "size": size,
+                    "file": final_file,
+                    "sha256": digest,
+                    "source": {
+                        "kind": "youtube",
+                        "video_id": video_id,
+                        "canonical_url": canonical_url,
                     },
-                )
+                }
+                write_json(folder / "video.json", receipt_payload)
                 self._set_task(
                     job_id,
                     state="done",
