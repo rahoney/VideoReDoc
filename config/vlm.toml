@@ -36,7 +36,7 @@ fallback = ["gemini_flash"]
 
 [profiles.claude_sonnet]
 backend = "claude"
-model = "claude-sonnet-5-5"
+model = "claude-sonnet-5-6"
 effort = "low"
 efforts = ["low", "medium", "high"]
 timeout = 400

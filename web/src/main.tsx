@@ -211,7 +211,7 @@ function CliSetupModal({ required, providers, customConfigs, testing, testError,
           <label className="custom-field">
             <span>{t('customAiModelLabel')}</span>
             <input type="text" value={model} disabled={busyAny}
-              placeholder={mode === 'local' ? 'qwen3:8b' : mode === 'anthropic' ? 'claude-sonnet-4-5' : mode === 'gemini' ? 'gemini-2.5-pro' : 'deepseek-chat'}
+              placeholder={mode === 'local' ? 'qwen3:8b' : mode === 'anthropic' ? 'claude-sonnet-5-6' : mode === 'gemini' ? 'gemini-2.5-pro' : 'deepseek-chat'}
               onChange={e => setModel(e.target.value)} />
             <small className="custom-field-hint">{t('customAiModelHint')}</small>
           </label>
