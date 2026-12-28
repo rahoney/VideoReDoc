@@ -54,6 +54,7 @@ export const tr: Messages = {
   reuseAddBtn: 'Video ekle',
   reuseBadge: 'Yeniden işle',
   reusePastModes: 'Önceki: {modes}',
+  editTitleBtn: 'Video başlığını düzenle',
   stopBtn: 'Durdur',
   stoppingBtn: 'Durduruluyor…',
   stopDownloadBtn: 'Durdur',

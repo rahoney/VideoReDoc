@@ -54,6 +54,7 @@ export const zhHant: Messages = {
   reuseAddBtn: '加入清單',
   reuseBadge: '重做',
   reusePastModes: '歷史工作 {modes}',
+  editTitleBtn: '編輯影片標題',
   stopBtn: '停止',
   stoppingBtn: '停止中…',
   stopDownloadBtn: '停止',

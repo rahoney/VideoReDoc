@@ -54,6 +54,7 @@ export const id: Messages = {
   reuseAddBtn: 'Tambah video',
   reuseBadge: 'Proses ulang',
   reusePastModes: 'Sebelumnya: {modes}',
+  editTitleBtn: 'Ubah judul video',
   stopBtn: 'Hentikan',
   stoppingBtn: 'Menghentikan…',
   stopDownloadBtn: 'Hentikan',

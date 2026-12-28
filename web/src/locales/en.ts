@@ -52,6 +52,7 @@ export const en = {
   reuseAddBtn: 'Add to list',
   reuseBadge: 'Rework',
   reusePastModes: 'Past: {modes}',
+  editTitleBtn: 'Edit video title',
   stopBtn: 'Stop',
   stoppingBtn: 'Stopping…',
   stopDownloadBtn: 'Stop',

@@ -314,8 +314,8 @@ export async function api<T>(path: string, body?: object): Promise<T> {
   return value as T
 }
 
-export function upload(id: string, role: string, file: File, progress: (n: number) => void) {
-  const query = new URLSearchParams({ id, role, name: file.name })
+export function upload(id: string, role: string, file: File, progress: (n: number) => void, customName?: string) {
+  const query = new URLSearchParams({ id, role, name: customName ?? file.name })
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', '/api/inputs?' + query)

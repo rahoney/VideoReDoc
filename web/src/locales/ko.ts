@@ -54,6 +54,7 @@ export const ko: Messages = {
   reuseAddBtn: '영상 추가',
   reuseBadge: '재작업',
   reusePastModes: '과거 작업 {modes}',
+  editTitleBtn: '영상 제목 수정',
   stopBtn: '중단',
   stoppingBtn: '중단 중…',
   stopDownloadBtn: '중단',

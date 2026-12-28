@@ -887,6 +887,13 @@ label.scope-search, .chat-controls label.scope-search { display: flex; align-ite
 .reuse-option-check { flex: none; color: var(--accent); }
 .draft-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
 .draft-past-wrap { display: inline-flex; align-items: center; margin-inline-end: .25rem; }
+.draft-title-row { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.draft-title-row .file-name { min-width: 0; }
+.draft-edit-btn { flex: none; width: 1.7rem; height: 1.7rem; min-height: 0; padding: 0; border-radius: .38rem; color: var(--muted); }
+.draft-edit-btn:hover:not(:disabled) { color: var(--accent); background: #e8f4ee; }
+.draft-title-form { display: flex; align-items: center; gap: .35rem; width: 100%; }
+.draft-title-input { flex: 1; min-width: 10rem; min-height: 2rem; padding: .24rem .6rem; border: 1px solid var(--accent); border-radius: .42rem; background: #fff; color: #192b27; font-size: .9rem; font-weight: 600; }
+.draft-title-input:focus { outline: 2px solid #086d5533; }
 
 /* About button, About modal, and subtle 1-line bottom footer */
 .about-btn { min-height: 2.15rem; min-width: 2.15rem; padding: .28rem .52rem; color: #b7d3c8; background: #223e36; border: 1px solid #527068; }

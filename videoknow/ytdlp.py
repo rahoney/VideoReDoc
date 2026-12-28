@@ -701,10 +701,9 @@ def _sanitize_display_name(title: str, video_id: str, ext: str = ".mp4") -> str:
     clean = _UNSAFE_FILENAME_RE.sub("_", str(title or "").strip())
     clean = re.sub(r"\s+", " ", clean).strip(" .")
     if not clean:
-        clean = "youtube_video"
+        clean = video_id if video_id and _VIDEO_ID_RE.fullmatch(video_id) else "youtube_video"
     clean = clean[:90].rstrip(" .")
-    suffix = f" [{video_id}]" if video_id and _VIDEO_ID_RE.fullmatch(video_id) else ""
-    return f"{clean}{suffix}{ext}"
+    return f"{clean}{ext}"
 
 
 def _estimate_size_bytes(info: dict[str, Any]) -> int:
@@ -1157,10 +1156,14 @@ class YouTubeManager:
                     "--no-part",
                     "--newline",
                     "--no-color",
+                    "--concurrent-fragments",
+                    "4",
+                    "--http-chunk-size",
+                    "10M",
                     "--progress-template",
                     "download:vrd:%(progress.downloaded_bytes)s:%(progress.total_bytes)s:%(progress.total_bytes_estimate)s",
                     "-f",
-                    "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b[height<=1080]/b",
+                    "bv*[height<=1080][fps<=30][ext=mp4]+ba[ext=m4a]/bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080][fps<=30]+ba/bv*[height<=1080]+ba/b[height<=1080]/b",
                     "--merge-output-format",
                     "mp4/mkv",
                     "-o",

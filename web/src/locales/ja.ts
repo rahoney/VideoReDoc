@@ -54,6 +54,7 @@ export const ja: Messages = {
   reuseAddBtn: '動画を追加',
   reuseBadge: '再作業',
   reusePastModes: '過去作業 {modes}',
+  editTitleBtn: '動画タイトルを編集',
   stopBtn: '中止',
   stoppingBtn: '中止中…',
   stopDownloadBtn: '中止',

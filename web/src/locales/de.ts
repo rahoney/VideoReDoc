@@ -54,6 +54,7 @@ export const de: Messages = {
   reuseAddBtn: 'Video hinzufügen',
   reuseBadge: 'Neu',
   reusePastModes: 'Bisher: {modes}',
+  editTitleBtn: 'Videotitel bearbeiten',
   stopBtn: 'Stoppen',
   stoppingBtn: 'Wird gestoppt…',
   stopDownloadBtn: 'Stoppen',

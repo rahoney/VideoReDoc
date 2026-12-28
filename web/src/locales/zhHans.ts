@@ -54,6 +54,7 @@ export const zhHans: Messages = {
   reuseAddBtn: '添加到列表',
   reuseBadge: '重做',
   reusePastModes: '历史任务 {modes}',
+  editTitleBtn: '编辑视频标题',
   stopBtn: '停止',
   stoppingBtn: '正在停止…',
   stopDownloadBtn: '停止',

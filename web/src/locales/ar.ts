@@ -54,6 +54,7 @@ export const ar: Messages = {
   reuseAddBtn: 'إضافة الفيديو',
   reuseBadge: 'إعادة',
   reusePastModes: 'السابق: {modes}',
+  editTitleBtn: 'تعديل عنوان الفيديو',
   stopBtn: 'إيقاف',
   stoppingBtn: 'جارٍ الإيقاف…',
   stopDownloadBtn: 'إيقاف',

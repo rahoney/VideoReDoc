@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronDown, Download, FilePlus2, FileText, FolderOpen, HardDrive, History, Image as ImageIcon, Layers3, LayoutTemplate, Link2, Loader2, Play, RotateCcw, Square, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
+import { Check, ChevronDown, Download, FilePlus2, FileText, FolderOpen, HardDrive, History, Image as ImageIcon, Layers3, LayoutTemplate, Link2, Loader2, Pencil, Play, RotateCcw, Square, Subtitles, Trash2, UploadCloud, X } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { api, clock, sizeLabel, upload, type DocumentTagCatalog, type DocumentTags, type PreflightResult, type ReusableSource, type Settings, type YouTubeDownloadStatus, type YouTubeProbeResult, type YtDlpStatus } from './api'
 import {
@@ -66,8 +66,23 @@ function errorText(err: unknown): string {
   return String(err).replace(/^Error:\s*/, '')
 }
 
+function splitVideoTitle(name: string): { stem: string; ext: string } {
+  const match = name.match(extensions)
+  if (!match) return { stem: name, ext: '.mp4' }
+  return { stem: name.slice(0, -match[0].length), ext: match[0] }
+}
+
+function sanitizeVideoTitle(raw: string): string {
+  return raw
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[ .]+|[ .]+$/g, '')
+    .slice(0, 90)
+}
+
 type Draft = {
-  id: string; name: string; video?: File; srt?: File; srtName?: string
+  id: string; name: string; originalFileName?: string; video?: File; srt?: File; srtName?: string
   youtubeUrl?: string; durationSec?: number | null; estimatedSize?: number | null
   reusableSourceJobId?: string; reusableSize?: number; reusablePastModes?: string[]
   error?: string; notice?: string; options?: Partial<Options>; registered?: boolean
@@ -176,6 +191,9 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
   const [drafts, setDrafts] = useState<Draft[]>(loadPending)
   const [intakeMode, setIntakeModeState] = useState<OutputMode>(loadMode)
   const [editing, setEditing] = useState<string>()
+  const [renamingId, setRenamingId] = useState<string>()
+  const [renameText, setRenameText] = useState('')
+  const renameInputRef = useRef<HTMLInputElement>(null)
   const [drag, setDrag] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [confirm, setConfirm] = useState<'run' | 'cleanup' | 'missing-options' | null>(null)
@@ -221,8 +239,8 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     setDrafts(next)
     localStorage.setItem(
       pendingKey,
-      JSON.stringify(next.map(({ id, name, srtName, youtubeUrl, durationSec, estimatedSize, reusableSourceJobId, reusableSize, reusablePastModes, options }) => ({
-        id, name, srtName, youtubeUrl, durationSec, estimatedSize, reusableSourceJobId, reusableSize, reusablePastModes, options,
+      JSON.stringify(next.map(({ id, name, originalFileName, srtName, youtubeUrl, durationSec, estimatedSize, reusableSourceJobId, reusableSize, reusablePastModes, options }) => ({
+        id, name, originalFileName, srtName, youtubeUrl, durationSec, estimatedSize, reusableSourceJobId, reusableSize, reusablePastModes, options,
       }))),
     )
   }
@@ -264,9 +282,29 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
     saveDrafts([...drafts, ...videos.map(video => ({
       id: crypto.randomUUID().replaceAll('-', ''),
       name: video.name,
+      originalFileName: video.name,
       video,
       options: { output_mode: intakeMode },
     }))])
+  }
+  function startRenameDraft(row: Draft) {
+    setRenamingId(row.id)
+    setRenameText(splitVideoTitle(row.name).stem)
+    window.setTimeout(() => {
+      renameInputRef.current?.focus()
+      renameInputRef.current?.select()
+    }, 0)
+  }
+  function commitRenameDraft(row: Draft) {
+    const cleaned = sanitizeVideoTitle(renameText)
+    if (cleaned) {
+      const { ext } = splitVideoTitle(row.name)
+      const nextName = cleaned + ext
+      if (nextName !== row.name) {
+        attach(row.id, { name: nextName })
+      }
+    }
+    setRenamingId(undefined)
   }
   function attach(id: string, patch: Partial<Draft>) {
     setAppliedAll(false)
@@ -474,7 +512,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
           } else if (draft.video) {
             const progress = { id: draft.id, total: draft.video.size + (draft.srt?.size ?? 0), registered: check?.registered, phase: 'upload' as const }
             setCopy({ ...progress, done: 0 })
-            await upload(draft.id, 'video', draft.video, done => setCopy({ ...progress, done }))
+            await upload(draft.id, 'video', draft.video, done => setCopy({ ...progress, done }), draft.name)
             if (draft.srt) {
               const offset = draft.video.size
               await upload(draft.id, 'srt', draft.srt, done => setCopy({ ...progress, done: offset + done }))
@@ -715,12 +753,32 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
         const isYtReuse = Boolean(row.youtubeUrl && row.reusableSourceJobId)
         return <li key={row.id}>
         <div className="min-w-0 flex-1">
-          <strong className="file-name">
+          {renamingId === row.id ? <form className="draft-title-form" onSubmit={event => { event.preventDefault(); commitRenameDraft(row) }}>
             {renderModePill(rowOptions.output_mode)}
-            {row.youtubeUrl && <span className="srt-pill yt-pill">{t('ytBadge')}</span>}
-            {isYtReuse && <span className="srt-pill yt-reuse-pill">{t('ytReuseBadge')}</span>}
-            {isReusedOnly && <span className="srt-pill reuse-pill">{t('reuseBadge')}</span>} {row.name}
-          </strong>
+            <input ref={renameInputRef} type="text" className="draft-title-input" value={renameText} maxLength={90}
+              aria-label={t('editTitleBtn')}
+              onChange={event => setRenameText(event.target.value)}
+              onBlur={() => commitRenameDraft(row)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  setRenamingId(undefined)
+                }
+              }} />
+          </form> : <div className="draft-title-row">
+            <strong className="file-name">
+              {renderModePill(rowOptions.output_mode)}
+              {row.youtubeUrl && <span className="srt-pill yt-pill">{t('ytBadge')}</span>}
+              {isYtReuse && <span className="srt-pill yt-reuse-pill">{t('ytReuseBadge')}</span>}
+              {isReusedOnly && <span className="srt-pill reuse-pill">{t('reuseBadge')}</span>} {row.name}
+            </strong>
+            <button type="button" className="icon-button draft-edit-btn" disabled={busy}
+              title={t('editTitleBtn')} aria-label={t('editTitleBtn')}
+              onClick={() => startRenameDraft(row)}>
+              <Pencil size={14} aria-hidden="true" />
+            </button>
+          </div>}
           <p className="draft-meta">
             {row.reusablePastModes?.length ? <span className="draft-past-wrap">{renderPastModePills(row.reusablePastModes)}</span> : null}
             {row.video
@@ -749,7 +807,7 @@ export function Workspace({ settings, changingModel, onConnectAi }: {
           </div>}
         </div>
         {!row.video && !row.youtubeUrl && !row.reusableSourceJobId && <label className="button secondary pick-label">{t('reselectVideo')}<input type="file" accept="video/*,.mkv,.mts,.m2ts" disabled={busy}
-          onChange={event => { const video = event.currentTarget.files?.[0]; if (video?.name === row.name) { setIntakeError(''); attach(row.id, { video }) } else setIntakeError(t('errSameVideo')) }} /></label>}
+          onChange={event => { const video = event.currentTarget.files?.[0]; const expected = row.originalFileName ?? row.name; if (video?.name === expected) { setIntakeError(''); attach(row.id, { video }) } else setIntakeError(t('errSameVideo')) }} /></label>}
         <button className={complete ? 'button ghost' : 'button secondary'} disabled={busy} aria-expanded={editing === row.id}
           onClick={() => { setAppliedAll(false); setEditing(editing === row.id ? undefined : row.id) }}>{t('optionsBtn')}</button>
         <button aria-label={t('removeItem', { name: row.name })} className="icon-button" disabled={busy} onClick={() => void discard(row)}><X size={18} /></button>

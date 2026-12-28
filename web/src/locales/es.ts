@@ -54,6 +54,7 @@ export const es: Messages = {
   reuseAddBtn: 'Añadir video',
   reuseBadge: 'Reprocesar',
   reusePastModes: 'Previo: {modes}',
+  editTitleBtn: 'Editar título del video',
   stopBtn: 'Detener',
   stoppingBtn: 'Deteniendo…',
   stopDownloadBtn: 'Detener',
