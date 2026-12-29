@@ -10,6 +10,7 @@ import re
 
 import pysrt
 
+from .cancel import check_cancelled
 from .config import (
     DEFAULT_SYNTHESIS,
     OUTPUT_LANGUAGES,
@@ -376,6 +377,7 @@ def translate_srt(
         report(0, total)
         prev_context: list[dict] = []
         for idx, batch in enumerate(batches):
+            check_cancelled()
             chunk_dir = work_dir / "translate" / f"chunk-{idx:04d}"
             chunk_map = _translate_batch(
                 batch,
@@ -430,6 +432,7 @@ def prepare_subtitle(
     synthesis_profile: str = DEFAULT_SYNTHESIS,
     assets: Path = DEFAULT_ASSETS,
     document_tags: dict | None = None,
+    quality_hint_json: Path | None = None,
     progress=lambda stage: None,
     stage=None,
 ) -> dict:
@@ -487,11 +490,12 @@ def prepare_subtitle(
         )
 
     quality_file = final_srt.parent / "quality.json"
-    source_lang = detect_srt_language(
-        final_srt, quality_file if identity.get("mode") == "generated" else None
-    )
+    quality_source = quality_file if identity.get("mode") == "generated" else quality_hint_json
+    source_lang = detect_srt_language(final_srt, quality_source)
     if source_lang is None and effective_lang != "auto":
         source_lang = effective_lang
+    elif source_lang is None and language != "auto":
+        source_lang = language
     translate_needed = needs_translation(source_lang, output_language)
     try:
         cue_count = len(pysrt.open(str(final_srt), encoding="utf-8"))

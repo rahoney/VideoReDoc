@@ -6,10 +6,10 @@ No OCR, embedding model or image interpretation. Only selected stills are saved.
 from __future__ import annotations
 
 import hashlib
-import subprocess
 
 import numpy as np
 
+from ..cancel import check_cancelled, run_cancellable
 from ..media import executable
 
 SETTINGS = dict(
@@ -222,7 +222,8 @@ def decode_window(video, start, end, settings=None):
         "gray",
         "-",
     ]
-    response = subprocess.run(args, capture_output=True, check=True)
+    check_cancelled()
+    response = run_cancellable(args, capture_output=True, check=True)
     size = settings["width"] * settings["height"]
     if not response.stdout or len(response.stdout) % size:
         raise ValueError("불완전한 로컬 비교 스트림")

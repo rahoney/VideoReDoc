@@ -4,10 +4,11 @@ import json
 import math
 import os
 import shutil
-import subprocess
 import sys
 from contextlib import suppress
 from pathlib import Path
+
+from .cancel import check_cancelled, run_cancellable
 
 
 def _python_bin_dirs() -> tuple[Path, ...]:
@@ -51,7 +52,7 @@ def normalize_language(tag):
 
 
 def probe_media(video):
-    r = subprocess.run(
+    r = run_cancellable(
         [
             executable('ffprobe'), '-v', 'error',
             '-show_entries',
@@ -133,7 +134,7 @@ def candidates(video,duration,*,start=0.,end=None):
     end=duration if end is None else end
     if not 0<=start<end<=duration:raise ValueError('후보 탐색 시각 범위 오류')
     span=end-start
-    r=subprocess.run([executable('ffmpeg'),'-v','error','-ss',str(start),'-i',str(video),'-t',str(span),'-vf','fps=1,scale=320:180','-f','rawvideo','-pix_fmt','gray','-'],capture_output=True,check=True)
+    r=run_cancellable([executable('ffmpeg'),'-v','error','-ss',str(start),'-i',str(video),'-t',str(span),'-vf','fps=1,scale=320:180','-f','rawvideo','-pix_fmt','gray','-'],capture_output=True,check=True)
     size=320*180
     if len(r.stdout)%size:raise ValueError('불완전한 프레임 스트림')
     hashes=[imagehash.phash(Image.fromarray(np.frombuffer(r.stdout[i:i+size],np.uint8).reshape(180,320)),hash_size=16) for i in range(0,len(r.stdout),size)]
@@ -157,13 +158,14 @@ def candidates(video,duration,*,start=0.,end=None):
 def prepare_frames(video,out,times,width=1280,quality=85,*,progress=None):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     for i,t in enumerate(times,1):
+        check_cancelled()
         target=out/f't{t:07.1f}.webp'
         if target.exists():
             if progress:progress(i,len(times))
             continue
         temp=out/f'.t{t:07.1f}.tmp.webp'
         try:
-            subprocess.run([executable('ffmpeg'),'-v','error','-ss',str(t),'-i',str(video),'-frames:v','1',
+            run_cancellable([executable('ffmpeg'),'-v','error','-ss',str(t),'-i',str(video),'-frames:v','1',
                             '-vf',f'scale={width}:-2','-c:v','libwebp','-quality',str(quality),'-y',str(temp)],check=True)
             if not temp.exists():raise ValueError(f'영상에서 {t}초 프레임을 얻지 못했습니다')
             temp.replace(target)
@@ -228,7 +230,7 @@ def focused_candidates(video,duration,*,start=0.,end=None):
     import numpy as np
     end=duration if end is None else end
     if not 0<=start<end<=duration:raise ValueError('후보 탐색 시각 범위 오류')
-    r=subprocess.run([executable('ffmpeg'),'-v','error','-ss',str(start),'-i',str(video),'-t',str(end-start),
+    r=run_cancellable([executable('ffmpeg'),'-v','error','-ss',str(start),'-i',str(video),'-t',str(end-start),
                       '-vf','fps=1,scale=384:216','-f','rawvideo','-pix_fmt','gray','-'],capture_output=True,check=True)
     size=384*216
     if len(r.stdout)%size:raise ValueError('불완전한 프레임 스트림')

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .. import pipeline
 from ..assemble import read_srt
+from ..cancel import JobCancelled, check_cancelled, current_cancel_token, run_cancellable, terminate_process_group
 from ..config import ROOT
 from ..media import TEXT_SUBTITLE_CODECS, executable, probe_media
 from ..storage import atomic_bytes, digest, file_hash, write_json
@@ -309,11 +310,28 @@ def worker(python, *args, log=None, report=None):
         bins.append(env["PATH"])
     env["PATH"] = os.pathsep.join(dict.fromkeys(bins))
     command = [str(python), "-m", "videoknow.stt", *map(str, args)]
+    token = current_cancel_token()
+    if token is not None:
+        token.check()
     if report is not None and log is not None:
         total = None
-        with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+        proc = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+        if token is not None:
+            token.register_proc(proc)
+        try:
+            assert proc.stdout is not None
             for line in proc.stdout:
+                if token is not None:
+                    token.check()
                 log.write(line)
                 log.flush()
                 match = re.search(r"\[STT 진행률\] .*?\((\d+)/(\d+),", line)
@@ -321,12 +339,22 @@ def worker(python, *args, log=None, report=None):
                     current, total = map(int, match.groups())
                     report(current - 1, total)
             code = proc.wait()
+            if token is not None:
+                token.check()
+        except JobCancelled:
+            terminate_process_group(proc, grace=1.5)
+            raise
+        finally:
+            if token is not None:
+                token.unregister_proc(proc)
+            if proc.poll() is None:
+                terminate_process_group(proc, grace=1.0)
         if code:
             raise RuntimeError(f"STT 작업 실패 ({code}): {log.name}")
         if total is not None:
             report(total, total)
         return None
-    proc = subprocess.run(
+    proc = run_cancellable(
         command,
         check=False,
         cwd=ROOT,

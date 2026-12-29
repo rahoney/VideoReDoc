@@ -35,7 +35,7 @@
 ## About VideoReDoc
 
 > [!TIP]
-> **Latest version: `v1.5.1`** — Upgraded AI Chat & Documents, YouTube URL download & one-click safe updates, and improved document generation performance ([Releases](https://github.com/rahoney/VideoReDoc/releases)).
+> **Latest version: `v1.5.2`** — Video & artifact reuse, rework picker, live job/download cancel, title edit & faster YouTube downloads, ad-scene filtering, and Claude 5.6 ([Releases](https://github.com/rahoney/VideoReDoc/releases)).
 
 VideoReDoc turns speech and on-screen content into **knowledge documents** you can read without rewatching the video. It works with lectures, interviews, stories, talks, and screen-heavy technical sessions.
 

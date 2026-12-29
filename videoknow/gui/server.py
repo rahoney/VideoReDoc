@@ -48,6 +48,9 @@ from .jobs import (
     ACTIVE_STATES, Jobs, checked_file, installed_runtime, progress_bars, read, stage_records, submission_options,
     subtitle_may_translate,
 )
+from .reuse import (
+    can_hardlink_same_fs, find_reusable_youtube_video, list_reusable_sources, reuse_video_to_job,
+)
 
 
 def _to_windows_path(path: Path, wslpath: str) -> str:
@@ -420,7 +423,7 @@ class Workspace:
         first = True
         while True:
             if self.worker is None or self.worker.poll() is not None:
-                if first or any(row["state"] in {"queued", "cloud_queued", "export_queued", "running"}
+                if first or any(row["state"] in {"queued", "cloud_queued", "export_queued", "running", "cancelling"}
                                 for row in self.queue.all()):
                     self.kick()
             first = False
@@ -452,7 +455,7 @@ class Workspace:
             time.sleep(20)
 
     def processing_videos(self):
-        return any(row["state"] in {"queued", "cloud_queued", "export_queued", "running"} for row in self.queue.all())
+        return any(row["state"] in {"queued", "cloud_queued", "export_queued", "running", "cancelling"} for row in self.queue.all())
 
     def describe_videos_after(self, events, profile):
         """Pass on a chat's events. If it used the library, let the same AI describe videos that have no note yet."""
@@ -547,18 +550,45 @@ class Workspace:
                         item_errors.append(f"실행 환경에서 {label.split(' · ')[0]} CLI({backend})를 찾을 수 없습니다.")
                     if options["ko_correction"] and not available["codex"]:
                         item_errors.append("한국어 AI 교정에는 Codex CLI(codex)가 필요합니다.")
+            is_reused = bool(item.get("is_reused"))
+            source_job_id = str(item.get("source_job_id") or "").strip() or None
+            reusable_ready = False
+            if is_reused:
+                if not source_job_id:
+                    item_errors.append("재작업 원본 작업 정보를 찾을 수 없습니다.")
+                else:
+                    try:
+                        src_folder = self.queue.folder(source_job_id)
+                        src_video_meta = read(src_folder / "video.json")
+                        checked_file(src_folder, src_video_meta["file"])
+                        reusable_ready = True
+                    except (OSError, ValueError, KeyError):
+                        item_errors.append("선택한 작업의 원본 영상이 이미 정리되었거나 존재하지 않습니다.")
             if bool(item.get("is_youtube")):
                 try:
                     has_video = (self.queue.folder(key) / "video.json").is_file()
                 except ValueError:
                     has_video = False
+                yt_url = str(item.get("youtube_url") or "").strip()
+                if not has_video and yt_url:
+                    try:
+                        canonical = ytdlp.validate_youtube_url(yt_url)
+                        vid = ytdlp.extract_youtube_video_id(canonical)
+                        if find_reusable_youtube_video(self.queue, vid, canonical, verify_hash=False) is not None:
+                            has_video = True
+                            reusable_ready = True
+                    except ValueError:
+                        pass
                 if not has_video and not self.youtube.is_available():
                     item_errors.append("유튜브 다운로더(yt-dlp)를 먼저 설치하세요.")
             size = item.get("size")
             if type(size) is not int or size < 1:
                 item_errors.append("영상 파일 크기를 확인할 수 없습니다.")
             elif not item_errors:
-                needed = max(0, size - _already_copied_bytes(self.queue, key, has_srt))
+                if reusable_ready and can_hardlink_same_fs(self.queue.data, self.queue.data):
+                    needed = 0
+                else:
+                    needed = max(0, size - _already_copied_bytes(self.queue, key, has_srt))
                 if needed > work_free:
                     item_errors.append("작업 디스크 여유 공간이 부족합니다.")
                 else:
@@ -812,9 +842,9 @@ class Workspace:
                     row["subtitle_filename"] = Path(row["destination"]).name
             else:
                 row.setdefault("output_mode", "document")
-            if row["state"] in {"running", "cloud_queued", "export_queued"}:
+            if row["state"] in {"running", "cancelling", "cloud_queued", "export_queued"}:
                 row["bars"] = progress_bars(row["progress"], options, row["state"])
-            if heartbeat and row["state"] == "running":
+            if heartbeat and row["state"] in {"running", "cancelling"}:
                 row["heartbeat"] = float(heartbeat["value"])
             if job["state"] in {"saved", "cleanup_failed"} and not job["cleaned"]:
                 folder = self.queue.folder(job["id"])
@@ -923,7 +953,7 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     _QUIET_GET_PATHS = frozenset(
-        {"/api/health", "/api/jobs", "/api/settings", "/api/library/chats", "/api/update/status", "/api/youtube/status"}
+        {"/api/health", "/api/jobs", "/api/settings", "/api/library/chats", "/api/update/status", "/api/youtube/status", "/api/reusable-sources"}
     )
 
     def log_request(self, code="-", size="-"):
@@ -1193,7 +1223,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(ws.youtube.rollback_binary())
         elif method == "POST" and parts == ["youtube", "probe"]:
             body = self.read_json()
-            self.send_json(ytdlp.probe_youtube_video(str(body.get("url") or ""), root=ws.youtube.root))
+            self.send_json(ws.youtube.probe(str(body.get("url") or "")))
         elif method == "POST" and parts == ["youtube", "download"]:
             body = self.read_json()
             self.send_json(
@@ -1485,6 +1515,8 @@ class Handler(BaseHTTPRequestHandler):
             )
             # A chat about chosen documents (or explicitly without documents) must not scan the library in the background.
             self.send_sse(events if (doc_ids or scope_val == "none") else ws.describe_videos_after(events, profile))
+        elif method == "GET" and parts == ["reusable-sources"]:
+            self.send_json(list_reusable_sources(queue))
         elif method == "POST" and parts == ["preflight"]:
             self.send_json(ws.preflight(self.read_json().get("items")))
         elif method == "GET" and parts == ["jobs"]:
@@ -1514,6 +1546,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("파일의 크기와 바이너리 입력이 필요합니다")
             key, role, name = (query[field][0] for field in ("id", "role", "name"))
             self.send_json(queue.upload(key, role, name, self.rfile, int(self.headers["Content-Length"])))
+        elif method == "POST" and parts == ["inputs", "reuse"]:
+            body = self.read_json()
+            self.send_json(
+                reuse_video_to_job(
+                    queue,
+                    str(body.get("id") or ""),
+                    str(body.get("source_job_id") or ""),
+                    display_name=str(body.get("name") or "") or None,
+                )
+            )
         elif method == "POST" and parts == ["inputs", "discard"]:
             discard_id = self.read_json()["id"]
             ws.youtube.cancel_download(discard_id)
@@ -1559,6 +1601,10 @@ class Handler(BaseHTTPRequestHandler):
                 if row is None:
                     raise FileNotFoundError("작업을 찾을 수 없습니다")
                 self.send_json(row)
+            elif method == "POST" and len(parts) == 3 and parts[2] == "cancel":
+                if int(self.headers.get("Content-Length") or "0") > 0:
+                    self.read_json()
+                self.send_json(queue.cancel(key), 202)
             elif method == "POST" and len(parts) == 3 and parts[2] in {"resume", "export"}:
                 if parts[2] == "resume":
                     job = queue.get(key)

@@ -1,10 +1,10 @@
 """Instructions for local visual extraction."""
 
 CLASSIFY = """Look for visual material that cannot be understood from speech or plain text alone. Return one of these exact categories in a JSON object under "category":
-"camera" for presenter(s), studio, large face shots, subtitles, topic headlines, sponsor/ad/outro/subscribe banners, disclaimers, or plain text-only bullet/quote overlays beside a speaker;
-"material" for a chart, graph, table, map, diagram, illustration, evidence photo, software UI (menus, buttons, settings, controls), source code, terminal, or live hands-on manipulation/demonstration;
+"camera" for presenter(s), studio camera shots (including sponsor/brand/ETF backdrop walls behind speakers and printed ad/product/event placards on the desk), large face shots, subtitles, topic headlines, channel/program corner cards, sponsor/ad/outro/subscribe banners, disclaimers, or plain text-only bullet/quote overlays beside a speaker;
+"material" for a chart, graph, table, map, diagram, document/post screenshot, illustration, evidence photo, software UI (menus, buttons, settings, controls), source code, terminal, or visual/screen demonstration;
 "unclear" if an apparent visual material (chart, table, UI, diagram, or code) is ambiguous.
-Subtitles, channel logos, ads, or spoken-text summaries belong to "camera" in any language. A chart, table, diagram, code, or UI beside a presenter belongs to "material"."""
+Sponsor walls behind presenters, desk ad placards, subtitles, channel logos, ads, or spoken-text summaries belong to "camera" in any language. A chart, graph, table, diagram, code, UI, or screen demo beside a presenter belongs to "material"."""
 
 CLASSIFY_SCHEMA = {
     "type": "object",

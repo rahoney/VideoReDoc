@@ -258,7 +258,7 @@ class YtDlpTests(unittest.TestCase):
             )
             self.assertEqual(info["video_id"], "abc123XYZ")
             self.assertEqual(
-                info["display_name"], "Sample_ Lecture _ Chart_ [abc123XYZ].mp4"
+                info["display_name"], "Sample_ Lecture _ Chart_.mp4"
             )
             self.assertEqual(info["duration"], 185)
             self.assertEqual(info["estimated_size"], 4096)

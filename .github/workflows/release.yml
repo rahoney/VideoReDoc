@@ -27,10 +27,10 @@ jobs:
       publish_tag: ${{ steps.meta.outputs.publish_tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up uv and Python 3.14
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
@@ -85,7 +85,7 @@ jobs:
             -v
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -106,7 +106,7 @@ jobs:
           (cd release-dist && sha256sum -c SHA256SUMS.txt)
 
       - name: Upload intermediate bundle and Windows installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: videoredoc-v${{ steps.meta.outputs.version }}-bundle-and-windows
           path: release-dist/*
@@ -146,10 +146,10 @@ jobs:
     needs: bundle
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download verified bundle and Windows installer
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: videoredoc-v${{ needs.bundle.outputs.version }}-bundle-and-windows
           path: release-dist
@@ -167,7 +167,7 @@ jobs:
           (cd release-dist && shasum -a 256 -c SHA256SUMS.txt)
 
       - name: Upload final release assets artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: videoredoc-v${{ needs.bundle.outputs.version }}-release-assets
           path: release-dist/*
