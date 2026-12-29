@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .. import pipeline
 from ..assemble import read_srt
-from ..cancel import JobCancelled, check_cancelled, current_cancel_token, run_cancellable, terminate_process_group
+from ..cancel import JobCancelled, current_cancel_token, run_cancellable, terminate_process_group
 from ..config import ROOT
 from ..media import TEXT_SUBTITLE_CODECS, executable, probe_media
 from ..storage import atomic_bytes, digest, file_hash, write_json
@@ -362,6 +362,7 @@ def worker(python, *args, log=None, report=None):
         stdout=log or subprocess.PIPE,
         stderr=log or subprocess.PIPE,
         text=True,
+        runner=subprocess.run,
     )
     if proc.returncode:
         details = log.name if log else proc.stderr.strip()

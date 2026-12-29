@@ -13,6 +13,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import Any
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
 
 class JobCancelled(BaseException):
     """Raised when the current background job has been cancelled by the user.
@@ -175,8 +177,9 @@ def run_cancellable(
         token.check()
 
     # Preserve direct subprocess.run semantics (and unittest mocks) when outside a cancel scope
-    # or when the caller's subprocess.run has been explicitly patched in tests.
-    if runner is not None and (token is None or runner is not subprocess.run):
+    # or when subprocess.run has been explicitly patched in tests.
+    effective_runner = subprocess.run if runner is None else runner
+    if token is None or effective_runner is not _ORIG_SUBPROCESS_RUN:
         kwargs: dict[str, Any] = {
             "cwd": cwd,
             "env": env,
@@ -198,7 +201,7 @@ def run_cancellable(
             kwargs["encoding"] = encoding
         if errors is not None:
             kwargs["errors"] = errors
-        return runner(list(cmd), **kwargs)
+        return effective_runner(list(cmd), **kwargs)
 
     if capture_output:
         if stdout is not None or stderr is not None:
